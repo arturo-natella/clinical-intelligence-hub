@@ -266,7 +266,7 @@ def test_visit_prep_add_survives_legacy_string_entries(monkeypatch):
     monkeypatch.setattr(app_module, "_profile_data", {
         "analysis": {"questions_for_doctor": ["legacy plain string question"]},
     })
-    monkeypatch.setattr(app_module, "_save_symptoms_to_vault", lambda: True)
+    monkeypatch.setattr(app_module, "_save_profile_to_vault", lambda: True)
 
     client = app_module.app.test_client()
     resp = client.post("/api/questions", json={"question": "New question?"})

@@ -268,14 +268,21 @@ class MonitoringScheduler:
     # ── Profile Loading ────────────────────────────────
 
     def _load_profile(self):
-        """Load patient profile from encrypted vault."""
+        """Load the patient profile the app opens on unlock."""
         if self._profile:
             return
 
         try:
             from src.encryption import EncryptedVault
             vault = EncryptedVault(self.data_dir, self._passphrase)
-            profile_data = vault.load_profile()
+            profile_id = vault.profile_to_open()
+            if profile_id is None and vault.list_profiles():
+                logger.warning(
+                    "Several patient profiles and none chosen — skipping monitoring"
+                )
+                return
+            # No profiles at all: a vault saved before profiles existed.
+            profile_data = vault.load_profile(profile_id)
             if profile_data:
                 self._profile = PatientProfile(**profile_data)
         except Exception as e:

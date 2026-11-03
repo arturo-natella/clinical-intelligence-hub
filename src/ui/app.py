@@ -506,8 +506,9 @@ def unlock_vault():
         profiles = vault.list_profiles()
 
         # Auto-activate if there's exactly one profile
-        if len(profiles) == 1:
-            _active_profile_id = profiles[0]["id"]
+        profile_to_open = vault.profile_to_open()
+        if profile_to_open:
+            _active_profile_id = profile_to_open
             vault.active_profile_id = _active_profile_id
             profile = vault.load_profile(_active_profile_id)
             if profile:
@@ -1766,12 +1767,11 @@ def set_location():
 
     _profile_data["demographics"]["location"] = location
 
-    # Save to vault
+    if not _save_profile_to_vault():
+        return jsonify({"error": "Location could not be saved"}), 500
+
     try:
-        from src.encryption import EncryptedVault
         from src.analysis.environmental_sources import update_environmental_sync_settings
-        vault = EncryptedVault(DATA_DIR, _passphrase)
-        vault.save_profile(_profile_data)
         update_environmental_sync_settings(
             DATA_DIR,
             {
@@ -2858,9 +2858,7 @@ def questions():
         "source": data.get("source", "user"),
     }
     questions_list.append(new_q)
-
-    # Persist to vault (reuses symptom saver — it saves the full profile)
-    _save_symptoms_to_vault()
+    _save_profile_to_vault()
 
     return jsonify({"ok": True, "added": new_q})
 
@@ -4007,21 +4005,6 @@ def _fuzzy_symptom_match(name: str, symptoms: list) -> dict | None:
     return None
 
 
-def _save_symptoms_to_vault():
-    """Persist current symptoms back to the encrypted vault."""
-    if not _passphrase or not _profile_data:
-        return
-    try:
-        from src.encryption import EncryptedVault
-        vault = EncryptedVault(DATA_DIR, _passphrase)
-        vault.save_profile(_profile_data)
-    except Exception as e:
-        logger.error(
-            "Failed to save symptoms to vault (error_type=%s)",
-            type(e).__name__,
-        )
-
-
 def _compute_counter_stats(symptom: dict) -> list[dict]:
     """Compute aggregate statistics for each counter definition."""
     stats = []
@@ -4104,7 +4087,7 @@ def create_symptom():
     archived_match = _fuzzy_symptom_match(name, symptoms)
     if archived_match:
         archived_match["archived"] = False
-        _save_symptoms_to_vault()
+        _save_profile_to_vault()
         result = dict(archived_match)
         result["restored"] = True
         result["restored_name"] = archived_match["symptom_name"]
@@ -4144,7 +4127,7 @@ def create_symptom():
         })
 
     symptoms.append(new_symptom)
-    _save_symptoms_to_vault()
+    _save_profile_to_vault()
 
     return jsonify(new_symptom), 201
 
@@ -4188,7 +4171,7 @@ def delete_symptom(symptom_id):
     if len(timeline["symptoms"]) == before:
         return jsonify({"error": "Symptom not found"}), 404
 
-    _save_symptoms_to_vault()
+    _save_profile_to_vault()
     return jsonify({"status": "deleted"})
 
 
@@ -4204,7 +4187,7 @@ def toggle_archive_symptom(symptom_id):
     for s in timeline.get("symptoms", []):
         if s.get("symptom_id") == symptom_id:
             s["archived"] = not s.get("archived", False)
-            _save_symptoms_to_vault()
+            _save_profile_to_vault()
             return jsonify({"symptom_id": symptom_id, "archived": s["archived"]})
 
     return jsonify({"error": "Symptom not found"}), 404
@@ -4248,7 +4231,7 @@ def add_episode(symptom_id):
     }
 
     symptom.setdefault("episodes", []).append(episode)
-    _save_symptoms_to_vault()
+    _save_profile_to_vault()
 
     return jsonify(episode), 201
 
@@ -4278,7 +4261,7 @@ def delete_episode(symptom_id, episode_id):
     if len(symptom["episodes"]) == before:
         return jsonify({"error": "Episode not found"}), 404
 
-    _save_symptoms_to_vault()
+    _save_profile_to_vault()
     return jsonify({"status": "deleted"})
 
 
@@ -4322,7 +4305,7 @@ def add_counter(symptom_id):
     }
 
     symptom.setdefault("counter_definitions", []).append(counter)
-    _save_symptoms_to_vault()
+    _save_profile_to_vault()
 
     return jsonify(counter), 201
 
@@ -4358,7 +4341,7 @@ def toggle_counter_archive(symptom_id, counter_id):
 
     counter["archived"] = not counter.get("archived", False)
     counter["date_archived"] = _dt.now().isoformat() if counter["archived"] else None
-    _save_symptoms_to_vault()
+    _save_profile_to_vault()
 
     return jsonify(counter)
 

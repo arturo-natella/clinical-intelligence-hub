@@ -132,6 +132,14 @@ class EncryptedVault:
             logger.warning("Profile index corrupted — returning empty list")
             return []
 
+    def profile_to_open(self) -> Optional[str]:
+        """The profile to open without asking: the only one, if there is one.
+
+        With several, choosing is the patient's call.
+        """
+        profiles = self.list_profiles()
+        return profiles[0]["id"] if len(profiles) == 1 else None
+
     def create_profile(self, name: str) -> str:
         """Create a new empty profile. Returns the profile_id."""
         profile_id = uuid.uuid4().hex[:8]
