@@ -14,12 +14,16 @@ Security model:
   - Salt stored alongside ciphertext (unique per encryption)
   - API keys stored in an encrypted vault file (shared across profiles)
   - Profile index is unencrypted (contains only names + IDs, no PII)
+  - Vault files are replaced atomically, so a crash never leaves a torn file
 """
 
+import errno
+import fcntl
 import json
 import logging
 import os
 import secrets
+import stat
 import uuid
 from datetime import datetime
 from pathlib import Path
@@ -92,6 +96,61 @@ def decrypt_data(encrypted: bytes, passphrase: str) -> bytes:
     aesgcm = AESGCM(key)
 
     return aesgcm.decrypt(nonce, ciphertext, None)
+
+
+def _flush_to_disk(fd: int):
+    """Flush written data all the way to stable storage.
+
+    On macOS, fsync() only hands the data to the drive, which can still lose
+    or reorder it on power loss; F_FULLFSYNC also flushes the drive's cache.
+    Falls back to fsync() where F_FULLFSYNC is unsupported, but never hides
+    a real I/O error behind that fallback.
+    """
+    if hasattr(fcntl, 'F_FULLFSYNC'):
+        try:
+            fcntl.fcntl(fd, fcntl.F_FULLFSYNC)
+            return
+        except OSError as e:
+            if e.errno not in (errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOTTY, errno.EINVAL):
+                raise
+    os.fsync(fd)
+
+
+def _atomic_write(path: Path, data: bytes):
+    """Replace the file at path with data: all of it or none of it.
+
+    The data goes to a temp file in the same directory, is flushed to disk,
+    and only then renamed over the target with os.replace(), which is atomic.
+    A crash or failed write at any point leaves the previous file intact.
+    The target keeps its permissions; a new file gets the mode open() gives.
+    The temp name doesn't end in ".enc", so a leftover one is never mistaken
+    for a vault file (verify_passphrase() tries every profiles/*.enc).
+    """
+    try:
+        mode = stat.S_IMODE(os.stat(path).st_mode)
+    except FileNotFoundError:
+        mode = None
+
+    tmp_path = path.with_name(f".{path.name}.{secrets.token_hex(8)}.tmp")
+    tmp_file = open(tmp_path, 'xb')
+    try:
+        with tmp_file:
+            if mode is not None:
+                os.fchmod(tmp_file.fileno(), mode)
+            tmp_file.write(data)
+            tmp_file.flush()
+            _flush_to_disk(tmp_file.fileno())
+        os.replace(tmp_path, path)
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+    # Make the rename itself durable
+    dir_fd = os.open(path.parent, os.O_RDONLY)
+    try:
+        _flush_to_disk(dir_fd)
+    finally:
+        os.close(dir_fd)
 
 
 class EncryptedVault:
@@ -169,8 +228,7 @@ class EncryptedVault:
         json_bytes = json.dumps(profile_data, indent=2, default=str).encode('utf-8')
         encrypted = encrypt_data(json_bytes, self._passphrase)
 
-        with open(path, 'wb') as f:
-            f.write(encrypted)
+        _atomic_write(path, encrypted)
 
         self._update_access_time(pid)
         logger.debug(
@@ -278,8 +336,7 @@ class EncryptedVault:
         json_bytes = json.dumps(keys).encode('utf-8')
         encrypted = encrypt_data(json_bytes, self._passphrase)
 
-        with open(self._vault_path, 'wb') as f:
-            f.write(encrypted)
+        _atomic_write(self._vault_path, encrypted)
         logger.info("API keys encrypted and saved to vault")
 
     def load_api_keys(self) -> dict:
@@ -367,8 +424,7 @@ class EncryptedVault:
     def _save_index(self, index: list[dict]):
         """Write the profile index to disk."""
         self._profiles_dir.mkdir(parents=True, exist_ok=True)
-        with open(self._index_path, 'w') as f:
-            json.dump(index, f, indent=2)
+        _atomic_write(self._index_path, json.dumps(index, indent=2).encode('utf-8'))
 
     def _update_access_time(self, profile_id: str):
         """Update last_accessed timestamp in the profile index."""
@@ -384,8 +440,7 @@ class EncryptedVault:
         """Save to the old single-file format (backward compat)."""
         json_bytes = json.dumps(profile_data, indent=2, default=str).encode('utf-8')
         encrypted = encrypt_data(json_bytes, self._passphrase)
-        with open(self._legacy_profile_path, 'wb') as f:
-            f.write(encrypted)
+        _atomic_write(self._legacy_profile_path, encrypted)
         logger.debug("Profile saved (legacy format)")
 
     def _legacy_load(self) -> Optional[dict]:
