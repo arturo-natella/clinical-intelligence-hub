@@ -221,20 +221,32 @@ function getLabGlossaryEntry(name) {
     return null;
 }
 
+// Whole words only: "ast" must not match inside "asthma" or "last", nor
+// "bun" inside "bundle". A last word of 4+ letters may be plural
+// ("pharmacogenomics"); short lab abbreviations must match exactly.
+function glossaryKeyInText(paddedText, key) {
+    if (paddedText.indexOf(" " + key + " ") !== -1) return true;
+    var lastWord = key.slice(key.lastIndexOf(" ") + 1);
+    if (lastWord.length < 4) return false;
+    return paddedText.indexOf(" " + key + "s ") !== -1
+        || paddedText.indexOf(" " + key + "es ") !== -1;
+}
+
 function getClinicalGlossaryEntry(text) {
     var normalized = normalizeLabGlossaryKey(text);
     if (!normalized) return null;
+    var padded = " " + normalized + " ";
 
     var labKeys = Object.keys(LAB_GLOSSARY);
     for (var i = 0; i < labKeys.length; i++) {
-        if (normalized.indexOf(labKeys[i]) !== -1) {
+        if (glossaryKeyInText(padded, labKeys[i])) {
             return LAB_GLOSSARY[labKeys[i]].summary;
         }
     }
 
     var clinicalKeys = Object.keys(CLINICAL_GLOSSARY);
     for (var j = 0; j < clinicalKeys.length; j++) {
-        if (normalized.indexOf(clinicalKeys[j]) !== -1) {
+        if (glossaryKeyInText(padded, clinicalKeys[j])) {
             return CLINICAL_GLOSSARY[clinicalKeys[j]];
         }
     }
