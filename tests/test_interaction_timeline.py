@@ -15,6 +15,8 @@ import sys
 from datetime import date, timedelta
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from src.analysis.interaction_timeline import (
@@ -23,6 +25,11 @@ from src.analysis.interaction_timeline import (
     _drug_matches,
     _static_lookup,
 )
+from src.validation import ddinter
+
+# The analyzer asks DDinter, then RxNorm, before its static table. Both answer
+# nothing here, so the static-table assertions below don't depend on them.
+pytestmark = pytest.mark.usefixtures("interaction_apis_offline")
 
 
 # ── Helper: build medication dict ─────────────────────────────
@@ -498,6 +505,44 @@ def test_precomputed_interactions_used():
     zone = result["overlap_zones"][0]
     assert "alpha and beta" in zone["interaction"]["description"].lower()
     assert zone["interaction"]["severity"] == "moderate"
+
+
+# ── Remote Lookup Tests ───────────────────────────────────────
+
+def test_ddinter_record_takes_precedence_over_static_table(monkeypatch):
+    """A DDinter answer is used instead of the static table, mapped to our fields."""
+    urls = []
+
+    def fake_api_get(url, **kwargs):
+        urls.append(url)
+        return {
+            "severity": "Moderate",
+            "description": "Canned DDinter record",
+            "mechanism": "CYP2C9 inhibition",
+            "management": "Monitor INR",
+        }
+
+    monkeypatch.setattr(ddinter, "api_get", fake_api_get)
+
+    result = InteractionTimelineAnalyzer().analyze(
+        medications=[
+            _med("Warfarin", "2024-01-01"),
+            _med("Ibuprofen", "2024-03-01", "2024-06-30"),
+        ],
+        interactions=[],
+        symptoms=[],
+        genetics=[],
+    )
+
+    # The static table rates this pair critical; DDinter's rating wins.
+    assert result["overlap_zones"][0]["interaction"] == {
+        "description": "Canned DDinter record",
+        "severity": "moderate",
+        "mechanism": "CYP2C9 inhibition",
+        "management": "Monitor INR",
+        "source": "DDinter 2.0",
+    }
+    assert urls == [f"{ddinter.DDI_CHECK_URL}?drug1=Warfarin&drug2=Ibuprofen"]
 
 
 # ── Summary Tests ─────────────────────────────────────────────

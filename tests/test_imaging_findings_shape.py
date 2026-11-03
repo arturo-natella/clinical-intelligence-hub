@@ -12,6 +12,7 @@ These tests pin both halves of the fix:
     because vault profiles written before the fix still carry them.
 """
 
+from src.analysis import ai_matcher
 from src.analysis.diagnostic_engine.cross_specialty import CrossSpecialtyEngine
 from src.analysis.snowball_engine import SnowballEngine
 from src.ui import app as app_module
@@ -190,11 +191,13 @@ def test_snowball_endpoint_succeeds_with_demo_profile(monkeypatch):
     monkeypatch.setattr(
         app_module, "_profile_data", app_module._build_demo_profile()
     )
-    # Keep the test hermetic: no local-LLM discovery pass, no vault write.
-    # Snapshot persistence has its own coverage in test_deep_insight_persistence.
+    # Keep the test hermetic: no local-LLM discovery pass or synonym lookups
+    # (the matcher keeps to its synonym table, as when Ollama is down), no vault
+    # write. Snapshot persistence has its own coverage in test_deep_insight_persistence.
     monkeypatch.setattr(
         SnowballEngine, "_discover_conditions", lambda self, corpus, scored: {}
     )
+    monkeypatch.setattr(ai_matcher, "call_local_text_model", lambda *args, **kwargs: None)
     monkeypatch.setattr(app_module, "_save_profile_to_vault", lambda: True)
 
     client = app_module.app.test_client()
