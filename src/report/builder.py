@@ -1131,10 +1131,12 @@ class ReportBuilder:
                     self._doc.add_paragraph(
                         "    Findings not documented: " + ", ".join(map(str, missing[:5]))
                     )
-                ruled_out = condition.get("ruled_out", [])
-                if ruled_out:
+                # The engine emits ruled_out as a bool and does not record which
+                # finding ruled the condition out, so there is nothing to list.
+                if condition.get("ruled_out"):
                     self._doc.add_paragraph(
-                        "    Contrary evidence: " + ", ".join(map(str, ruled_out[:5]))
+                        "    Contrary evidence: a finding in your records may work "
+                        "against this possibility."
                     )
         self._add_deep_insight_sources(snapshot)
 
