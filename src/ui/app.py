@@ -299,11 +299,12 @@ def _purge_local_patient_data() -> dict:
     Wipes:
       - uploaded source files copied into MedPrep
       - generated reports saved under data/reports
-      - encrypted patient profiles (legacy + multi-profile)
+      - encrypted patient profiles (legacy + multi-profile) and the temp
+        files an interrupted save left
       - SQLite patient-state database and WAL/SHM sidecars
 
     Preserves:
-      - encrypted API key vault
+      - encrypted API key vault and its temp files
       - downloaded model assets bundled with the app
     """
     global _profile_data, _active_profile_id, _demo_mode, _profile_data_before_demo
@@ -328,6 +329,12 @@ def _purge_local_patient_data() -> dict:
     if profiles_dir.exists():
         shutil.rmtree(profiles_dir)
         removed.append("profiles")
+
+    # Delete temp files an interrupted save left beside the legacy profile.
+    # The API key vault's temp files stay with the keys.
+    for leftover in sorted(DATA_DIR.glob(".patient_profile.enc.*.tmp")):
+        leftover.unlink()
+        removed.append(leftover.name)
 
     _active_profile_id = None
     _demo_mode = False
@@ -696,6 +703,11 @@ def reset_vault():
         if fpath.exists():
             fpath.unlink()
             removed.append(fname)
+    # ...and the temp files an interrupted save left beside them
+    for pattern in (".patient_profile.enc.*.tmp", ".api_vault.enc.*.tmp"):
+        for leftover in sorted(DATA_DIR.glob(pattern)):
+            leftover.unlink()
+            removed.append(leftover.name)
 
     # Delete all multi-profile encrypted data
     profiles_dir = DATA_DIR / "profiles"
