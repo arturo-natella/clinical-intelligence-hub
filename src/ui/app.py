@@ -560,6 +560,9 @@ def create_profile():
     if not _passphrase:
         return jsonify({"error": "Vault not unlocked"}), 401
 
+    if _pipeline_running():
+        return jsonify({"error": "Cannot create a profile while analysis is running"}), 409
+
     data = request.get_json(silent=True) or {}
     name = data.get("name", "").strip()
     if not name:
@@ -682,6 +685,9 @@ def reset_vault():
     global _passphrase, _profile_data, _active_profile_id
     global _demo_mode, _profile_data_before_demo
     global _demo_was_persisted
+
+    if _pipeline_running():
+        return jsonify({"error": "Cannot reset the vault while analysis is running"}), 409
 
     _passphrase = _DEV_BYPASS_SENTINEL if _passphrase_bypass_enabled() else None
     _profile_data = None
@@ -1549,6 +1555,10 @@ def _run_pipeline(input_files: list[Path]):
             survives crashes or browser refreshes.
             """
             global _profile_data
+            if _active_profile_id != run_profile_id:
+                # Another patient's profile is open. The pipeline's own saves
+                # still reach the run's profile.
+                return
             if _profile_data is None:
                 _profile_data = snapshot
             else:

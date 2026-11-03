@@ -114,7 +114,8 @@ def _as_saved(written: dict, stored: dict) -> dict:
 
 
 def _medication_names(profile: dict) -> list[str]:
-    return [m["name"] for m in profile["clinical_timeline"]["medications"]]
+    timeline = profile.get("clinical_timeline") or {}
+    return [m["name"] for m in timeline.get("medications", [])]
 
 
 # ── App-owned data survives the pipeline's round trip ─────────
@@ -428,25 +429,104 @@ def test_every_save_after_a_change_made_during_a_run_keeps_it(monkeypatch, tmp_p
     assert final["analysis"]["lab_trajectories"]["data"] == {"trend": "synthetic"}
 
 
-def test_a_profile_started_during_a_run_keeps_its_entries_out_of_it(
-    monkeypatch, tmp_path,
-):
+# ── A run belongs to the profile it started on ────────────────
+#
+# The run's results go into the profile the patient has open, so nothing may
+# switch or wipe that profile until the run ends.
+
+
+def _run_seen_by_the_app(monkeypatch, app_module):
+    """Let the app see the run, which these tests drive on their own thread."""
+    monkeypatch.setattr(app_module, "_pipeline_thread", threading.current_thread())
+
+
+def test_a_profile_cannot_be_created_during_a_run(monkeypatch, tmp_path):
     app_module, vault, profile_id = _configure_app(
         monkeypatch, tmp_path, _saved_profile()
     )
     client = app_module.app.test_client()
+    responses = []
 
     def patient_starts_another_profile():
-        client.post("/api/profiles", json={"name": "Another synthetic patient"})
-        client.post("/api/symptoms", json={"symptom_name": "Another patient's symptom"})
+        responses.append(
+            client.post("/api/profiles", json={"name": "Another synthetic patient"})
+        )
 
     _stub_slow_passes(monkeypatch, during_extraction=patient_starts_another_profile)
+    _run_seen_by_the_app(monkeypatch, app_module)
+
+    app_module._run_pipeline([tmp_path / RECORD])
+
+    assert responses[0].status_code == 409
+    assert responses[0].get_json() == {
+        "error": "Cannot create a profile while analysis is running"
+    }
+    assert app_module._pipeline_progress["pass"] == "complete"
+    assert [p["id"] for p in vault.list_profiles()] == [profile_id]
+    assert app_module._active_profile_id == profile_id
+    findings = ["Synthetic Medication", "Synthetic New Finding"]
+    assert _medication_names(app_module._profile_data) == findings
+    assert _medication_names(vault.load_profile(profile_id)) == findings
+
+
+def test_the_vault_cannot_be_reset_during_a_run(monkeypatch, tmp_path):
+    app_module, vault, profile_id = _configure_app(
+        monkeypatch, tmp_path, _saved_profile()
+    )
+    client = app_module.app.test_client()
+    responses = []
+
+    def patient_resets_the_vault():
+        responses.append(client.post("/api/vault/reset"))
+
+    _stub_slow_passes(monkeypatch, during_extraction=patient_resets_the_vault)
+    _run_seen_by_the_app(monkeypatch, app_module)
+
+    app_module._run_pipeline([tmp_path / RECORD])
+
+    assert responses[0].status_code == 409
+    assert responses[0].get_json() == {
+        "error": "Cannot reset the vault while analysis is running"
+    }
+    assert app_module._pipeline_progress["pass"] == "complete"
+    assert app_module._passphrase == PASSPHRASE
+    assert app_module._active_profile_id == profile_id
+    assert [p["id"] for p in vault.list_profiles()] == [profile_id]
+    assert _medication_names(vault.load_profile(profile_id)) == [
+        "Synthetic Medication", "Synthetic New Finding",
+    ]
+
+
+def test_a_run_keeps_to_the_profile_it_started_on(monkeypatch, tmp_path):
+    """Should another profile ever become active mid-run, nothing mixes.
+
+    Every way to switch profiles is refused during a run, so this test
+    switches the app's state directly.
+    """
+    app_module, vault, profile_id = _configure_app(
+        monkeypatch, tmp_path, _saved_profile()
+    )
+    client = app_module.app.test_client()
+    other_id = vault.create_profile("Another synthetic patient")
+
+    def another_profile_becomes_active():
+        monkeypatch.setattr(app_module, "_active_profile_id", other_id)
+        monkeypatch.setattr(app_module, "_profile_data", {})
+        client.post("/api/symptoms", json={"symptom_name": "Another patient's symptom"})
+
+    _stub_slow_passes(monkeypatch, during_extraction=another_profile_becomes_active)
 
     _run_analysis_to_completion(app_module, tmp_path)
 
     saved = vault.load_profile(profile_id)
+    other = app_module._profile_data
     assert saved["clinical_timeline"]["symptoms"] == []
     assert _medication_names(saved) == ["Synthetic Medication", "Synthetic New Finding"]
+    assert [s["symptom_name"] for s in other["clinical_timeline"]["symptoms"]] == [
+        "Another patient's symptom",
+    ]
+    assert _medication_names(other) == []
+    assert _medication_names(vault.load_profile(other_id) or {}) == []
 
 
 # ── A saved profile the run cannot read is never overwritten ──
