@@ -299,8 +299,8 @@ def _purge_local_patient_data() -> dict:
     Wipes:
       - uploaded source files copied into MedPrep
       - generated reports saved under data/reports
-      - encrypted patient profiles (legacy + multi-profile) and the temp
-        files an interrupted save left
+      - encrypted patient profiles (legacy + multi-profile), the backup the
+        legacy migration left, and the temp files an interrupted save left
       - SQLite patient-state database and WAL/SHM sidecars
 
     Preserves:
@@ -318,11 +318,15 @@ def _purge_local_patient_data() -> dict:
 
     removed = []
 
-    # Delete legacy single-file profile
+    # Delete legacy single-file profile and the backup its migration left
     vault = EncryptedVault(DATA_DIR, _passphrase)
     if (DATA_DIR / "patient_profile.enc").exists():
         vault.clear_patient_profile()
         removed.append("patient_profile.enc")
+    migrated_backup = DATA_DIR / "patient_profile.enc.migrated"
+    if migrated_backup.exists():
+        migrated_backup.unlink()
+        removed.append("patient_profile.enc.migrated")
 
     # Delete all multi-profile data (encrypted profiles + index)
     profiles_dir = DATA_DIR / "profiles"
@@ -698,7 +702,7 @@ def reset_vault():
     _demo_was_persisted = False
 
     removed = []
-    for fname in ["patient_profile.enc", "api_vault.enc"]:
+    for fname in ["patient_profile.enc", "patient_profile.enc.migrated", "api_vault.enc"]:
         fpath = DATA_DIR / fname
         if fpath.exists():
             fpath.unlink()

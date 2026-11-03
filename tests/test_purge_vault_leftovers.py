@@ -1,11 +1,15 @@
 """The two "delete my data" actions remove every vault file they promise to.
 
 /api/session/clear deletes the patient's records and keeps the API keys.
-/api/vault/reset deletes every encrypted file, API keys included. Vault
-writes go through a temp file that is renamed into place (680a480), so a
-save cut short by a crash or power cut leaves ".<vault file>.<16 hex>.tmp"
-in the data folder. The legacy profile's temp file holds a whole encrypted
-copy of a patient profile.
+/api/vault/reset deletes every encrypted file, API keys included. Two kinds
+of file in the data folder hold a whole encrypted copy of a patient profile
+and are easy to miss:
+
+- patient_profile.enc.migrated, the backup the legacy profile's migration
+  leaves behind.
+- ".<vault file>.<16 hex>.tmp": vault writes go through a temp file that is
+  renamed into place (680a480), so a save cut short by a crash or power cut
+  leaves one behind.
 
 Every record here is synthetic.
 """
@@ -32,11 +36,14 @@ def _write_temp(data_dir, name, plaintext):
 
 
 def _vault_with_leftovers(data_dir):
-    """A vault in use, plus the temp files two interrupted saves left."""
+    """A vault in use, with the migration backup an older release left
+    and the temp files two interrupted saves left."""
     vault = EncryptedVault(data_dir, PASSPHRASE)
     profile_id = vault.create_profile("Synthetic profile")
     vault.save_profile(SYNTHETIC_PROFILE, profile_id)
     vault.save_profile(SYNTHETIC_PROFILE)  # the legacy single-file profile
+    vault.migrate_legacy_profile()  # renames it to patient_profile.enc.migrated
+    vault.save_profile(SYNTHETIC_PROFILE)  # and a newer legacy file
     vault.set_api_key("gemini", "synthetic-test-key")
     _write_temp(data_dir, PROFILE_TEMP, b'{"demographics": {"name": "Synthetic Patient"}}')
     _write_temp(data_dir, API_KEYS_TEMP, b'{"gemini": "synthetic-test-key"}')
@@ -118,6 +125,21 @@ def test_resetting_the_vault_removes_every_vault_file_and_temp_file(monkeypatch,
     removed = response.get_json()["removed"]
     assert PROFILE_TEMP in removed
     assert API_KEYS_TEMP in removed
+
+
+@pytest.mark.parametrize("route", ["/api/session/clear", "/api/vault/reset"])
+def test_purges_delete_the_backup_the_legacy_migration_left(monkeypatch, tmp_path, route):
+    vault = EncryptedVault(tmp_path, PASSPHRASE)
+    vault.save_profile(SYNTHETIC_PROFILE)  # the legacy single-file profile
+    profile_id = vault.migrate_legacy_profile()
+    assert (tmp_path / "patient_profile.enc.migrated").exists()
+    client = _client_for(monkeypatch, tmp_path, profile_id)
+
+    response = client.post(route)
+
+    assert response.status_code == 200
+    assert not (tmp_path / "patient_profile.enc.migrated").exists()
+    assert "patient_profile.enc.migrated" in response.get_json()["removed"]
 
 
 @pytest.mark.parametrize("route", ["/api/session/clear", "/api/vault/reset"])
