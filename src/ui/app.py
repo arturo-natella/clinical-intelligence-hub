@@ -1566,7 +1566,13 @@ def _run_pipeline(input_files: list[Path]):
         )
         profile = pipeline.run(input_files)
 
-        _profile_data = profile.model_dump(mode="json")
+        finished = profile.model_dump(mode="json")
+        # The tracker log belongs to the app: the pipeline only carries the
+        # copy it loaded when the run began, so readings logged or deleted
+        # while it ran exist only in _profile_data.
+        if _profile_data and "vitals_log" in _profile_data:
+            finished["vitals_log"] = _profile_data["vitals_log"]
+        _profile_data = finished
         _save_profile_to_vault()
 
     except Exception as e:
@@ -1574,7 +1580,7 @@ def _run_pipeline(input_files: list[Path]):
         logger.error("Pipeline thread failed (error_type=%s)", error_type)
         _broadcast_progress({
             "pass": "error",
-            "message": f"Analysis failed ({error_type})",
+            "message": getattr(e, "user_message", f"Analysis failed ({error_type})"),
             "percent": -1,
             "timestamp": time.time(),
         })
