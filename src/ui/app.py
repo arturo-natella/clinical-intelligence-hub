@@ -613,10 +613,17 @@ def activate_profile(profile_id):
     if not any(p["id"] == profile_id for p in profiles):
         return jsonify({"error": "Profile not found"}), 404
 
-    # Load the new profile
+    # Load the new profile before switching to it: if its file can't be read,
+    # the open profile stays open, so no save can land in that file
+    try:
+        profile = vault.load_profile(profile_id)
+    except Exception:
+        return jsonify({
+            "error": "This profile could not be opened: its file can't be read. "
+                     "Nothing was changed.",
+        }), 500
     vault.active_profile_id = profile_id
     _active_profile_id = profile_id
-    profile = vault.load_profile(profile_id)
     _profile_data = profile or {}
     _demo_mode = False
     _profile_data_before_demo = None

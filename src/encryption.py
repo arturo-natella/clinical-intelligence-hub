@@ -380,41 +380,27 @@ class EncryptedVault:
     def verify_passphrase(self) -> bool:
         """
         Verify the passphrase is correct by attempting to decrypt existing data.
-        Returns True if passphrase works or if no data exists yet.
+        Returns True if it decrypts any vault file, or if no data exists yet.
+
+        A wrong passphrase fails on every file, but a damaged file fails on its
+        own (decryption can't tell the two apart), so one file that won't
+        decrypt doesn't make the passphrase wrong.
         """
-        # Check API vault
-        if self._vault_path.exists():
+        vault_files = [self._vault_path, self._legacy_profile_path, *self._profile_files()]
+        found = False
+        for path in vault_files:
+            if not path.exists():
+                continue
+            found = True
             try:
-                with open(self._vault_path, 'rb') as f:
-                    encrypted = f.read()
-                decrypt_data(encrypted, self._passphrase)
+                decrypt_data(path.read_bytes(), self._passphrase)
                 return True
             except Exception:
-                return False
+                continue
 
-        # Check legacy profile
-        if self._legacy_profile_path.exists():
-            try:
-                with open(self._legacy_profile_path, 'rb') as f:
-                    encrypted = f.read()
-                decrypt_data(encrypted, self._passphrase)
-                return True
-            except Exception:
-                return False
-
-        # Check any profile in profiles dir
-        if self._profiles_dir.exists():
-            for enc_file in self._profiles_dir.glob("*.enc"):
-                try:
-                    with open(enc_file, 'rb') as f:
-                        encrypted = f.read()
-                    decrypt_data(encrypted, self._passphrase)
-                    return True
-                except Exception:
-                    return False
-
-        # No existing data — any passphrase is fine for first run
-        return True
+        # Nothing decrypted: the passphrase is wrong, unless there's no data
+        # yet (first run), when any passphrase is fine
+        return not found
 
     # ── Session Reset ─────────────────────────────────────
 

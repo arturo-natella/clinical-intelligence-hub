@@ -1,13 +1,15 @@
 """A damaged vault file costs only itself.
 
 Writes are atomic, but a file can still be damaged afterwards: a disk error, a
-sync tool, a torn write from before writes were atomic. A damaged profile index
-must not hide the profiles, or be replaced by a list that leaves them out.
+sync tool, a torn write from before writes were atomic. That damage must not
+hide the other profiles, turn the right passphrase into "Incorrect passphrase",
+or let the app save another profile's records over the damaged file.
 
 Scratch directories and synthetic data only.
 """
 
 import json
+from copy import deepcopy
 
 import pytest
 
@@ -32,6 +34,10 @@ def _cut_off(path):
     """Keep the first half of a file, the way a torn write leaves it."""
     data = path.read_bytes()
     path.write_bytes(data[: len(data) // 2])
+
+
+def _profile_files(tmp_path):
+    return sorted((tmp_path / "profiles").glob("*.enc"))
 
 
 def _listed_ids(vault):
@@ -117,3 +123,139 @@ def test_files_that_are_not_profiles_are_not_listed(tmp_path):
     (profiles / "index.json").unlink()
 
     assert _listed_ids(vault) == sorted([first, second])
+
+
+# ── A damaged file and the passphrase check ────────────────
+
+
+def _damaged_api_vault(vault, tmp_path):
+    vault.save_api_keys({"gemini": "synthetic-key"})
+    _cut_off(tmp_path / "api_vault.enc")
+
+
+def _damaged_legacy_profile(vault, tmp_path):
+    vault.save_profile(PROFILE_B)  # no profile open: the single-file vault
+    _cut_off(tmp_path / "patient_profile.enc")
+
+
+def _damaged_profile(vault, tmp_path):
+    damaged = vault.create_profile("Synthetic profile B")
+    vault.save_profile(PROFILE_B, damaged)
+    _cut_off(tmp_path / "profiles" / f"{damaged}.enc")
+
+
+DAMAGED_FILES = {
+    "api key vault": _damaged_api_vault,
+    "legacy profile": _damaged_legacy_profile,
+    "profile": _damaged_profile,
+}
+
+
+@pytest.mark.parametrize("damaged", ["api key vault", "legacy profile"])  # a profile: next test
+def test_one_damaged_file_does_not_reject_the_right_passphrase(tmp_path, damaged):
+    vault = EncryptedVault(tmp_path, PASSPHRASE)
+    vault.save_profile(PROFILE_A, vault.create_profile("Synthetic profile A"))
+    DAMAGED_FILES[damaged](vault, tmp_path)
+
+    assert EncryptedVault(tmp_path, PASSPHRASE).verify_passphrase() is True
+
+
+def test_whichever_profile_is_damaged_the_right_passphrase_is_accepted(tmp_path):
+    """Each is damaged in turn, so one of them is the file a check reads first.
+
+    The folder lists files in no fixed order (APFS orders them by a hash of
+    the name), so damaging just one would only sometimes be the first read.
+    """
+    _two_saved_profiles(tmp_path)
+
+    for path in _profile_files(tmp_path):
+        intact = path.read_bytes()
+        _cut_off(path)
+        accepted = EncryptedVault(tmp_path, PASSPHRASE).verify_passphrase()
+        path.write_bytes(intact)
+
+        assert accepted is True, path.name
+
+
+@pytest.mark.parametrize("damaged", DAMAGED_FILES)
+def test_wrong_passphrase_is_rejected_beside_a_damaged_file(tmp_path, damaged):
+    vault = EncryptedVault(tmp_path, PASSPHRASE)
+    vault.save_profile(PROFILE_A, vault.create_profile("Synthetic profile A"))
+    DAMAGED_FILES[damaged](vault, tmp_path)
+
+    assert EncryptedVault(tmp_path, "synthetic-wrong-passphrase").verify_passphrase() is False
+
+
+def test_first_run_accepts_any_passphrase(tmp_path):
+    assert EncryptedVault(tmp_path, PASSPHRASE).verify_passphrase() is True
+
+
+# ── The app with a damaged profile ─────────────────────────
+
+
+@pytest.fixture
+def app_module(monkeypatch, tmp_path):
+    import src.ui.app as app_module
+
+    monkeypatch.delenv("MEDPREP_SKIP_PASSPHRASE", raising=False)
+    monkeypatch.setattr(app_module, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(app_module, "UPLOAD_DIR", tmp_path / "uploads")
+    monkeypatch.setattr(app_module, "REPORTS_DIR", tmp_path / "reports")
+    monkeypatch.setattr(app_module, "_passphrase", None)
+    monkeypatch.setattr(app_module, "_active_profile_id", None)
+    monkeypatch.setattr(app_module, "_profile_data", None)
+    monkeypatch.setattr(app_module, "_demo_mode", False)
+    monkeypatch.setattr(app_module, "_profile_data_before_demo", None)
+    monkeypatch.setattr(app_module, "_demo_was_persisted", False)
+    monkeypatch.setattr(app_module, "_pipeline_thread", None)
+    return app_module
+
+
+def test_unlock_beside_a_damaged_profile_accepts_the_right_passphrase(app_module, tmp_path):
+    _, first, second = _two_saved_profiles(tmp_path)
+
+    for path in _profile_files(tmp_path):  # each damaged in turn, as above
+        intact = path.read_bytes()
+        _cut_off(path)
+        with app_module.app.test_client() as client:
+            response = client.post("/api/unlock", json={"passphrase": PASSPHRASE})
+        path.write_bytes(intact)
+
+        assert response.status_code == 200, (path.name, response.get_json())
+        assert sorted(p["id"] for p in response.get_json()["profiles"]) == sorted([first, second])
+
+
+def _open_first_with_second_damaged(app_module, tmp_path, monkeypatch):
+    vault, first, second = _two_saved_profiles(tmp_path)
+    damaged_file = tmp_path / "profiles" / f"{second}.enc"
+    _cut_off(damaged_file)
+    monkeypatch.setattr(app_module, "_passphrase", PASSPHRASE)
+    monkeypatch.setattr(app_module, "_active_profile_id", first)
+    monkeypatch.setattr(app_module, "_profile_data", deepcopy(PROFILE_A))
+    return vault, first, second, damaged_file
+
+
+def test_opening_a_damaged_profile_leaves_the_open_profile_open(app_module, tmp_path, monkeypatch):
+    _, first, second, _ = _open_first_with_second_damaged(app_module, tmp_path, monkeypatch)
+
+    with app_module.app.test_client() as client:
+        response = client.post(f"/api/profiles/{second}/activate")
+
+    assert app_module._active_profile_id == first
+    assert app_module._profile_data == PROFILE_A
+    assert response.status_code == 500
+    assert "could not be opened" in response.get_json()["error"]
+
+
+def test_saving_after_a_failed_open_never_writes_into_the_damaged_file(app_module, tmp_path, monkeypatch):
+    vault, first, second, damaged_file = _open_first_with_second_damaged(
+        app_module, tmp_path, monkeypatch
+    )
+    damaged = damaged_file.read_bytes()
+
+    with app_module.app.test_client() as client:
+        client.post(f"/api/profiles/{second}/activate")
+    assert app_module._save_profile_to_vault() is True
+
+    assert damaged_file.read_bytes() == damaged
+    assert vault.load_profile(first) == PROFILE_A
