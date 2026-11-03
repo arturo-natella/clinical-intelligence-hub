@@ -465,12 +465,63 @@ def _matches_builtin_demo_profile(profile: dict | None) -> bool:
         and profile.get("clinical_timeline") == sample.get("clinical_timeline")
     )
 
+
+def _open_vault(vault) -> list[dict]:
+    """Open the patient's records once the passphrase checks out.
+
+    Shared by the unlock screen and the launcher's automatic unlock, so both
+    open the same profile. Stray copies older releases saved outside the
+    profile are folded back into it first, a vault saved before profiles
+    existed is migrated, and the profile opens on its own when it is the
+    only one. Returns the profile list.
+    """
+    global _profile_data, _active_profile_id
+    global _demo_mode, _profile_data_before_demo
+    global _demo_was_persisted
+
+    _demo_mode = False
+    _profile_data_before_demo = None
+    _demo_was_persisted = False
+
+    try:
+        from src.profile_recovery import fold_stray_copies
+
+        fold_stray_copies(vault, _build_demo_profile())
+    except Exception as e:
+        # Recovery must never keep the patient out of their records.
+        logger.error(
+            "Stray profile copies were not folded (error_type=%s)",
+            type(e).__name__,
+        )
+
+    # Migrate legacy single-file profile if it exists
+    migrated_id = vault.migrate_legacy_profile()
+    if migrated_id:
+        logger.info("Migrated legacy profile to multi-profile system")
+
+    profiles = vault.list_profiles()
+
+    # Auto-activate if there's exactly one profile
+    profile_to_open = vault.profile_to_open()
+    if profile_to_open:
+        _active_profile_id = profile_to_open
+        vault.active_profile_id = _active_profile_id
+        profile = vault.load_profile(_active_profile_id)
+        if profile:
+            _profile_data = profile
+
+    if _matches_builtin_demo_profile(_profile_data):
+        _demo_mode = True
+        _demo_was_persisted = True
+        logger.warning("Legacy built-in sample data detected in active profile")
+
+    return profiles
+
+
 @app.route("/api/unlock", methods=["POST"])
 def unlock_vault():
     """Unlock the encrypted vault with a passphrase."""
-    global _passphrase, _profile_data, _active_profile_id
-    global _demo_mode, _profile_data_before_demo
-    global _demo_was_persisted
+    global _passphrase
 
     data = request.get_json(silent=True) or {}
     passphrase = data.get("passphrase", "")
@@ -498,30 +549,7 @@ def unlock_vault():
             return jsonify({"error": "Incorrect passphrase"}), 401
 
         _passphrase = passphrase
-        _demo_mode = False
-        _profile_data_before_demo = None
-        _demo_was_persisted = False
-
-        # Migrate legacy single-file profile if it exists
-        migrated_id = vault.migrate_legacy_profile()
-        if migrated_id:
-            logger.info("Migrated legacy profile to multi-profile system")
-
-        profiles = vault.list_profiles()
-
-        # Auto-activate if there's exactly one profile
-        profile_to_open = vault.profile_to_open()
-        if profile_to_open:
-            _active_profile_id = profile_to_open
-            vault.active_profile_id = _active_profile_id
-            profile = vault.load_profile(_active_profile_id)
-            if profile:
-                _profile_data = profile
-
-        if _matches_builtin_demo_profile(_profile_data):
-            _demo_mode = True
-            _demo_was_persisted = True
-            logger.warning("Legacy built-in sample data detected in active profile")
+        profiles = _open_vault(vault)
 
         return jsonify({
             "status": "unlocked",
@@ -5157,7 +5185,7 @@ def api_key_status():
 
 def run(host: str = "127.0.0.1", port: int = 5000, debug: bool = False):
     """Start the Flask server."""
-    global _passphrase, _profile_data
+    global _passphrase
 
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
@@ -5176,9 +5204,7 @@ def run(host: str = "127.0.0.1", port: int = 5000, debug: bool = False):
             vault = EncryptedVault(DATA_DIR, env_passphrase)
             if vault.verify_passphrase():
                 _passphrase = env_passphrase
-                profile = vault.load_profile()
-                if profile:
-                    _profile_data = profile
+                _open_vault(vault)
                 logger.info("Vault auto-unlocked from VAULT_PASSPHRASE")
             else:
                 logger.warning("VAULT_PASSPHRASE did not match existing vault")

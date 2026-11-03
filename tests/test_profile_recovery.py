@@ -392,23 +392,17 @@ def test_with_only_my_records_profiles_the_oldest_one_is_kept(tmp_path):
     assert _backups(tmp_path) == [f"{second_id}.enc", "patient_profile.enc.migrated"]
 
 
-# ── Deleting local data deletes every copy ───────────────────
-
-
-@pytest.mark.parametrize("route", ["/api/session/clear", "/api/vault/reset"])
-def test_deleting_local_data_leaves_no_copy_of_the_profile(monkeypatch, tmp_path, route):
+def _app(monkeypatch, tmp_path, passphrase=None):
+    """The app on a scratch vault, as a freshly started server holds it."""
     import src.ui.app as app_module
 
-    vault, _ = _patient_vault(tmp_path, SAVED, COPY)
-    vault.migrate_legacy_profile()  # a "My Records" copy and its migration backup
-    vault.save_profile(COPY)        # and a newer single-file copy
-
     monkeypatch.delenv("MEDPREP_SKIP_PASSPHRASE", raising=False)
+    monkeypatch.delenv("VAULT_PASSPHRASE", raising=False)
     for name, value in (
         ("DATA_DIR", tmp_path),
         ("UPLOAD_DIR", tmp_path / "uploads"),
         ("REPORTS_DIR", tmp_path / "reports"),
-        ("_passphrase", PASSPHRASE),
+        ("_passphrase", passphrase),
         ("_profile_data", None),
         ("_active_profile_id", None),
         ("_pipeline_thread", None),
@@ -417,6 +411,136 @@ def test_deleting_local_data_leaves_no_copy_of_the_profile(monkeypatch, tmp_path
         ("_demo_was_persisted", False),
     ):
         monkeypatch.setattr(app_module, name, value)
+    return app_module
+
+
+# ── Opening the vault reunites the copies ─────────────────────
+
+
+def _unlock_screen(monkeypatch, app_module):
+    response = app_module.app.test_client().post(
+        "/api/unlock", json={"passphrase": PASSPHRASE},
+    )
+    assert response.status_code == 200
+
+
+def _launcher(monkeypatch, app_module):
+    """What start.command does: export the passphrase, then start the server."""
+    monkeypatch.setenv("VAULT_PASSPHRASE", PASSPHRASE)
+    monkeypatch.setattr(app_module, "_recover_orphaned_pipeline_runs", lambda: None)
+    monkeypatch.setattr(app_module, "_start_environmental_sync_worker", lambda: None)
+    monkeypatch.setattr(app_module.app, "run", lambda **kwargs: None)
+    app_module.run()
+
+
+OPENERS = [
+    pytest.param(_unlock_screen, id="unlock screen"),
+    pytest.param(_launcher, id="start.command"),
+]
+
+
+def _listed(app_module):
+    listed = app_module.app.test_client().get("/api/profiles").get_json()
+    return sorted(p["name"] for p in listed["profiles"]), listed["active_profile_id"]
+
+
+@pytest.mark.parametrize("open_vault", OPENERS)
+def test_opening_the_vault_reunites_a_stray_copy_with_the_profile(
+    monkeypatch, tmp_path, open_vault,
+):
+    app_module = _app(monkeypatch, tmp_path)
+    vault, profile_id = _patient_vault(tmp_path, SAVED, COPY)
+
+    open_vault(monkeypatch, app_module)
+
+    assert _listed(app_module) == (["Synthetic patient"], profile_id)
+    assert _symptom_ids(app_module._profile_data) == ["s1", "s2"]
+
+
+@pytest.mark.parametrize("open_vault", OPENERS)
+def test_after_opening_the_vault_saves_reach_the_profile(
+    monkeypatch, tmp_path, open_vault,
+):
+    app_module = _app(monkeypatch, tmp_path)
+    vault = _vault(tmp_path)
+    profile_id = vault.create_profile("Synthetic patient")
+    vault.save_profile(SAVED, profile_id)
+
+    open_vault(monkeypatch, app_module)
+    response = app_module.app.test_client().post(
+        "/api/symptoms", json={"symptom_name": "Synthetic new symptom"},
+    )
+
+    assert response.status_code == 201
+    assert [
+        s["symptom_name"]
+        for s in vault.load_profile(profile_id)["clinical_timeline"]["symptoms"]
+    ] == ["Synthetic symptom s1", "Synthetic new symptom"]
+    assert not (tmp_path / "patient_profile.enc").exists()
+
+
+@pytest.mark.parametrize("open_vault", OPENERS)
+def test_a_vault_saved_before_profiles_opens_as_my_records(
+    monkeypatch, tmp_path, open_vault,
+):
+    app_module = _app(monkeypatch, tmp_path)
+    _vault(tmp_path).save_profile(SAVED)
+
+    open_vault(monkeypatch, app_module)
+
+    names, active = _listed(app_module)
+    assert names == ["My Records"] and active is not None
+    assert _symptom_ids(app_module._profile_data) == ["s1"]
+
+
+@pytest.mark.parametrize("open_vault", OPENERS)
+def test_a_copy_that_may_not_be_the_patients_stays_its_own_profile(
+    monkeypatch, tmp_path, open_vault,
+):
+    # Nothing proves it is the same person: shown separately, opened by choice.
+    app_module = _app(monkeypatch, tmp_path)
+    _patient_vault(tmp_path, SAVED, _profile(symptoms=[_symptom("s9")]))
+
+    open_vault(monkeypatch, app_module)
+
+    assert _listed(app_module) == (["My Records", "Synthetic patient"], None)
+
+
+def test_sample_patient_records_never_join_the_profile(monkeypatch, tmp_path):
+    app_module = _app(monkeypatch, tmp_path)
+    sample_symptom = app_module._build_demo_profile()["clinical_timeline"]["symptoms"][0]
+    copy = _profile(symptoms=[_symptom("s1"), _symptom("s2"), sample_symptom])
+    vault, profile_id = _patient_vault(tmp_path, SAVED, copy)
+
+    _unlock_screen(monkeypatch, app_module)
+
+    assert _symptom_ids(vault.load_profile(profile_id)) == ["s1"]
+
+
+def test_a_recovery_failure_never_blocks_unlock(monkeypatch, tmp_path):
+    import src.profile_recovery as recovery
+
+    def disk_failure(vault, sample):
+        raise OSError("synthetic disk failure")
+
+    monkeypatch.setattr(recovery, "fold_stray_copies", disk_failure)
+    app_module = _app(monkeypatch, tmp_path)
+    _patient_vault(tmp_path, SAVED, COPY)
+
+    _unlock_screen(monkeypatch, app_module)
+
+    assert app_module._passphrase == PASSPHRASE
+
+
+# ── Deleting local data deletes every copy ───────────────────
+
+
+@pytest.mark.parametrize("route", ["/api/session/clear", "/api/vault/reset"])
+def test_deleting_local_data_leaves_no_copy_of_the_profile(monkeypatch, tmp_path, route):
+    vault, _ = _patient_vault(tmp_path, SAVED, COPY)
+    vault.migrate_legacy_profile()  # a "My Records" copy and its migration backup
+    vault.save_profile(COPY)        # and a newer single-file copy
+    app_module = _app(monkeypatch, tmp_path, passphrase=PASSPHRASE)
 
     assert app_module.app.test_client().post(route).status_code == 200
 

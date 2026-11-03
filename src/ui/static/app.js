@@ -362,7 +362,8 @@ var App = {
                 if (status.has_profile) {
                     App.loadAllData();
                 }
-                if (App._profiles.length === 0 && !App._demoMode) {
+                // The same choice unlock() makes: pick a profile unless one is open.
+                if (!App._activeProfileId && App._profiles.length !== 1 && !App._demoMode) {
                     App.showProfileSelector();
                 }
 
