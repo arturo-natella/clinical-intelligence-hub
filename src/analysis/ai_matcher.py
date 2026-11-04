@@ -164,13 +164,14 @@ class AIMatcher:
       1. Built-in synonym table (instant, always available)
       2. Local Ollama assistant model (good quality, on-device)
 
-    The synonym table handles ~80% of cases. LLM calls only fire
-    for unmatched patterns where semantic understanding is needed.
+    The synonym table handles ~80% of cases. The local model is asked
+    only through expand_terms(), many terms per call, never once per
+    lookup: a Snowball request resolves ~1,000 condition patterns.
     """
 
     def __init__(self, api_key: str = None):
         self._api_key = api_key
-        self._cache = {}  # cache LLM synonym resolutions
+        self._cache = {}  # local-model synonyms by term, from expand_terms()
 
     def semantic_match(
         self, finding_text: str, patterns: list, corpus: list
@@ -198,10 +199,14 @@ class AIMatcher:
         return matched
 
     def resolve_synonyms(self, term: str) -> list:
-        """Return known synonyms for a clinical term."""
+        """Return known synonyms for a clinical term.
+
+        Reads the table and what expand_terms() fetched; never calls the
+        model itself.
+        """
         term_lower = term.lower().strip()
 
-        # Check cache
+        # Check local-model synonyms
         if term_lower in self._cache:
             return self._cache[term_lower]
 
@@ -216,12 +221,70 @@ class AIMatcher:
                 if s != term_lower
             ]
 
-        # Local LLM expansion for terms not in our table
-        if not result:
-            result = self._llm_synonyms(term_lower)
-
-        self._cache[term_lower] = result
         return result
+
+    def unknown_terms(self, terms: list) -> list:
+        """Terms that neither the table nor an earlier expand_terms() covers.
+
+        Lowercased and de-duplicated, in the order given.
+        """
+        unknown, seen = [], set()
+        for term in terms:
+            term_lower = str(term).lower().strip()
+            if (term_lower and term_lower not in seen
+                    and term_lower not in _REVERSE_SYNONYMS
+                    and term_lower not in self._cache):
+                seen.add(term_lower)
+                unknown.append(term_lower)
+        return unknown
+
+    def expand_terms(self, terms: list) -> bool:
+        """Ask the local model for synonyms of many terms in ONE call.
+
+        Only unknown_terms() are sent. Each one sent gets a cache entry,
+        empty when the model offered nothing, so no term is sent twice.
+        Returns False when the model gave no answer at all (Ollama down or
+        the model not installed): don't try it again for the same request.
+        """
+        batch = self.unknown_terms(terms)
+        if not batch:
+            return True
+
+        # JSON mode makes models answer with one object, so the list of
+        # terms is wrapped in one (a bare array came back as its first
+        # entry only).
+        prompt = (
+            "List clinical synonyms, abbreviations, and alternate names for "
+            "each medical term below. Include common abbreviations, ICD-style "
+            "names, and patient-facing terms. Maximum 5 synonyms per term.\n"
+            'Return ONLY a JSON object of the form {"terms": [{"term": "...", '
+            '"synonyms": ["..."]}]} with one entry per term, each term exactly '
+            "as written. No explanation.\n\n"
+            "Terms:\n" + "\n".join(f"- {term}" for term in batch)
+        )
+        system_prompt = (
+            "You are a clinical terminology assistant inside a local-first medical records tool. "
+            "Return strict JSON and do not claim to have searched the web."
+        )
+        text = call_local_text_model(
+            prompt,
+            system_prompt=system_prompt,
+            num_predict=60 * len(batch),
+            temperature=0.1,
+            json_mode=True,
+        )
+        if text is None:
+            return False
+
+        # The first "[" through the last "]" is the "terms" array.
+        answers = {}
+        for entry in parse_json_array_from_text(text) or []:
+            if isinstance(entry, dict) and isinstance(entry.get("synonyms"), list):
+                answers[str(entry.get("term", "")).lower().strip()] = entry["synonyms"]
+        for term in batch:
+            cleaned = (s.lower().strip() for s in answers.get(term, []) if isinstance(s, str))
+            self._cache[term] = [s for s in dict.fromkeys(cleaned) if s and s != term]
+        return True
 
     def assess_demographic_weight(
         self, condition_id: str, age: int = None, sex: str = None
@@ -291,39 +354,6 @@ class AIMatcher:
                 return True
 
         return False
-
-    def _llm_synonyms(self, term: str) -> list:
-        """Resolve synonyms via the local assistant model."""
-        result = self._local_model_synonyms(term)
-        if result:
-            return result
-
-        return []
-
-    def _local_model_synonyms(self, term: str) -> list:
-        """Resolve clinical synonyms via the local assistant model."""
-        prompt = (
-            f"List clinical synonyms, abbreviations, and alternate names "
-            f"for the medical term: \"{term}\". "
-            f"Return ONLY a JSON array of strings, no explanation. "
-            f"Include common abbreviations, ICD-style names, and patient-facing terms. "
-            f"Maximum 10 synonyms."
-        )
-        system_prompt = (
-            "You are a clinical terminology assistant inside a local-first medical records tool. "
-            "Return strict JSON and do not claim to have searched the web."
-        )
-        text = call_local_text_model(
-            prompt,
-            system_prompt=system_prompt,
-            num_predict=300,
-            temperature=0.1,
-            json_mode=True,
-        )
-        result = parse_json_array_from_text(text or "")
-        if isinstance(result, list):
-            return [s.lower().strip() for s in result if isinstance(s, str)]
-        return []
 
     def corpus_match(self, pattern: str, corpus: list) -> dict:
         """Check if a pattern matches anything in the corpus using synonym awareness.

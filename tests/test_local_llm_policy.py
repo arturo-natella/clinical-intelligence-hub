@@ -82,10 +82,14 @@ def test_ai_matcher_uses_local_model_for_unmapped_terms(monkeypatch):
     monkeypatch.setattr(
         matcher_module,
         "call_local_text_model",
-        lambda *args, **kwargs: '["orthostasis", "postural dizziness"]',
+        lambda *args, **kwargs: (
+            '{"terms":[{"term":"orthostatic intolerance syndrome",'
+            '"synonyms":["orthostasis","postural dizziness"]}]}'
+        ),
     )
 
     matcher = matcher_module.AIMatcher()
+    matcher.expand_terms(["orthostatic intolerance syndrome"])
     result = matcher.resolve_synonyms("orthostatic intolerance syndrome")
 
     assert "orthostasis" in result
