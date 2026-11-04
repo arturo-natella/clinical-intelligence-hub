@@ -4,6 +4,7 @@ import ast
 import logging
 from pathlib import Path
 
+from src.analysis.interaction_timeline import InteractionTimelineAnalyzer
 from src.extraction.preprocessor import Preprocessor
 from src.imaging.image_pipeline import ImagePipeline
 from src.privacy.redactor import Redactor
@@ -68,6 +69,27 @@ def test_redaction_logs_neither_source_filename_nor_original_pii(caplog):
     assert "[PHONE_REDACTED]" in result
 
 
+def test_interaction_timeline_logs_no_medication_names(caplog):
+    caplog.set_level(logging.DEBUG, logger="CIH-InteractionTimeline")
+
+    result = InteractionTimelineAnalyzer().analyze(
+        medications=[
+            {"name": "Warfarin", "start_date": "2024-01-01", "end_date": None,
+             "status": "active"},
+            {"name": "Ibuprofen", "start_date": "2024-03-01",
+             "end_date": "2024-06-30", "status": "active"},
+        ],
+        interactions=[],
+        symptoms=[],
+        genetics=[],
+    )
+
+    rendered = _rendered_logs(caplog).lower()
+    assert result["overlap_zones"]  # the static table matched the pair
+    assert "warfarin" not in rendered
+    assert "ibuprofen" not in rendered
+
+
 def test_logger_calls_do_not_directly_interpolate_patient_values_or_errors():
     """Keep direct PHI/error objects out of logger and progress calls.
 
@@ -77,6 +99,8 @@ def test_logger_calls_do_not_directly_interpolate_patient_values_or_errors():
     """
     sensitive_names = {
         "drug_name",
+        "drug_a",
+        "drug_b",
         "med_name",
         "dx_name",
         "diagnosis_name",

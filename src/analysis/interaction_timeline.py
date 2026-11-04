@@ -555,8 +555,7 @@ class InteractionTimelineAnalyzer:
         result = _static_lookup(drug_a, drug_b)
         if result:
             logger.info(
-                "InteractionTimeline: using static fallback for %s + %s",
-                drug_a, drug_b,
+                "InteractionTimeline: using static fallback for a medication pair"
             )
             return result
 
