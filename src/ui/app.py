@@ -55,6 +55,7 @@ _active_profile_id: str = None
 _demo_mode: bool = False
 _profile_data_before_demo: dict = None
 _demo_was_persisted: bool = False
+_unreadable_profile_id: str = None  # the profile unlock could not open
 _environmental_sync_worker = None
 _pipeline_paused: threading.Event = threading.Event()
 _pipeline_paused.set()  # Not paused by default (set = running)
@@ -473,15 +474,16 @@ def _open_vault(vault) -> list[dict]:
     open the same profile. Stray copies older releases saved outside the
     profile are folded back into it first, a vault saved before profiles
     existed is migrated, and the profile opens on its own when it is the
-    only one. Returns the profile list.
+    only one and its file can be read. Returns the profile list.
     """
     global _profile_data, _active_profile_id
     global _demo_mode, _profile_data_before_demo
-    global _demo_was_persisted
+    global _demo_was_persisted, _unreadable_profile_id
 
     _demo_mode = False
     _profile_data_before_demo = None
     _demo_was_persisted = False
+    _unreadable_profile_id = None
 
     try:
         from src.profile_recovery import fold_stray_copies
@@ -501,14 +503,25 @@ def _open_vault(vault) -> list[dict]:
 
     profiles = vault.list_profiles()
 
-    # Auto-activate if there's exactly one profile
+    # Auto-activate if there's exactly one profile. Load it before opening
+    # it: if its file can't be read, nothing opens, so no save can land in
+    # that file, and the profile picker says why.
     profile_to_open = vault.profile_to_open()
     if profile_to_open:
-        _active_profile_id = profile_to_open
-        vault.active_profile_id = _active_profile_id
-        profile = vault.load_profile(_active_profile_id)
-        if profile:
-            _profile_data = profile
+        try:
+            profile = vault.load_profile(profile_to_open)
+        except Exception as e:
+            _unreadable_profile_id = profile_to_open
+            logger.error(
+                "Vault opened with no profile: its file could not be read "
+                "(error_type=%s)",
+                type(e).__name__,
+            )
+        else:
+            _active_profile_id = profile_to_open
+            vault.active_profile_id = _active_profile_id
+            if profile:
+                _profile_data = profile
 
     if _matches_builtin_demo_profile(_profile_data):
         _demo_mode = True
@@ -577,9 +590,18 @@ def list_profiles():
     from src.encryption import EncryptedVault
     vault = EncryptedVault(DATA_DIR, _passphrase)
     profiles = vault.list_profiles()
+    # Why unlock opened nothing, until a profile is open or that one is gone
+    unreadable = _active_profile_id is None and any(
+        p["id"] == _unreadable_profile_id for p in profiles
+    )
     return jsonify({
         "profiles": profiles,
         "active_profile_id": _active_profile_id,
+        "profile_error": (
+            "Your profile could not be opened: its file can't be read. "
+            "Nothing was changed."
+            if unreadable else None
+        ),
     })
 
 
@@ -3555,6 +3577,11 @@ def _save_profile_to_vault():
     try:
         from src.encryption import EncryptedVault
         vault = EncryptedVault(DATA_DIR, _passphrase)
+        if _active_profile_id is None and vault.list_profiles():
+            # With no profile open the vault would write its single-file
+            # copy, which the next unlock lists as another "My Records".
+            logger.warning("Profile not saved: no profile is open")
+            return False
         vault.active_profile_id = _active_profile_id
         vault.save_profile(_profile_data)
         return True
