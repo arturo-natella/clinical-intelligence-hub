@@ -1,4 +1,4 @@
-"""The two "delete my data" actions remove every vault file they promise to.
+"""The two "delete my data" actions remove every patient file they promise to.
 
 /api/session/clear deletes the patient's records and keeps the API keys.
 /api/vault/reset deletes every encrypted file, API keys included. Two kinds
@@ -10,6 +10,10 @@ and are easy to miss:
 - ".<vault file>.<16 hex>.tmp": vault writes go through a temp file that is
   renamed into place (680a480), so a save cut short by a crash or power cut
   leaves one behind.
+
+/api/session/clear also deletes two folders outside the vault: the images
+the image pipeline extracts from the records (unencrypted), and the addendum
+documents the monitor builds from the profile.
 
 Every record here is synthetic.
 """
@@ -30,9 +34,28 @@ SYNTHETIC_PROFILE = {
 PROFILE_TEMP = ".patient_profile.enc.0123456789abcdef.tmp"
 API_KEYS_TEMP = ".api_vault.enc.fedcba9876543210.tmp"
 
+# Named the way the monitor's addendum builder names its documents
+ADDENDUM = "addendum_20261103_openfda.docx"
+
 
 def _write_temp(data_dir, name, plaintext):
     (data_dir / name).write_bytes(encrypt_data(plaintext, PASSPHRASE))
+
+
+def _record_with_one_picture(path):
+    """A synthetic one-page record showing a picture big enough that the
+    image pipeline keeps it (small ones are skipped as logos)."""
+    import fitz
+    from PIL import Image
+
+    picture = path.with_suffix(".png")
+    Image.new("RGB", (256, 256), "white").save(picture)
+    doc = fitz.open()
+    page = doc.new_page(width=612, height=792)
+    page.insert_image(fitz.Rect(50, 75, 306, 331), filename=str(picture))
+    doc.save(path)
+    doc.close()
+    picture.unlink()
 
 
 def _vault_with_leftovers(data_dir):
@@ -187,3 +210,37 @@ def test_purges_find_the_temp_files_real_vault_writes_leave(
     left = set(os.listdir(tmp_path))
     assert not profile_temps & left
     assert bool(keys_temps & left) is keys_temp_kept
+
+
+def test_deleting_local_data_removes_images_extracted_from_records(monkeypatch, tmp_path):
+    from src.imaging.image_pipeline import ImagePipeline
+
+    record = tmp_path / "uploads" / "runs" / "synthetic-run" / "Synthetic_Lab_Report.pdf"
+    record.parent.mkdir(parents=True)
+    _record_with_one_picture(record)
+    images = ImagePipeline(tmp_path)._extract_pdf_images(record, record.name)
+    assert len(images) == 1 and images[0].image_path.is_relative_to(tmp_path)
+    client = _client_for(monkeypatch, tmp_path)
+
+    response = client.post("/api/session/clear")
+
+    assert response.status_code == 200
+    assert list(tmp_path.rglob("*.png")) == []
+    removed = response.get_json()["removed"]
+    assert "extracted_images" in removed
+    # The images are named after the uploaded file, so only the folder is listed
+    assert not any("Synthetic_Lab_Report" in entry for entry in removed)
+
+
+def test_deleting_local_data_removes_monitoring_addendums(monkeypatch, tmp_path):
+    # Where the monitor saves the addendums it builds from the profile
+    addendum = tmp_path / "addendums" / ADDENDUM
+    addendum.parent.mkdir()
+    addendum.write_bytes(b"synthetic addendum")
+    client = _client_for(monkeypatch, tmp_path)
+
+    response = client.post("/api/session/clear")
+
+    assert response.status_code == 200
+    assert not addendum.exists()
+    assert "addendums" in response.get_json()["removed"]

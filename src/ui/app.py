@@ -297,8 +297,10 @@ def _purge_local_patient_data() -> dict:
     Remove all local patient-data artifacts while preserving reusable app config.
 
     Wipes:
-      - uploaded source files copied into MedPrep
-      - generated reports saved under data/reports
+      - uploaded source files copied into MedPrep, and the images extracted
+        from them under data/extracted_images
+      - generated reports saved under data/reports, and the monitor's
+        addendum documents under data/addendums
       - encrypted patient profiles (legacy + multi-profile), the backup the
         legacy migration left, and the temp files an interrupted save left
       - SQLite patient-state database and WAL/SHM sidecars
@@ -353,6 +355,14 @@ def _purge_local_patient_data() -> dict:
             shutil.rmtree(directory)
             removed.append(label)
         directory.mkdir(parents=True, exist_ok=True)
+
+    # Their writers recreate these folders when needed. The image names come
+    # from the uploaded files' names, so only the folders are listed.
+    for label in ("extracted_images", "addendums"):
+        directory = DATA_DIR / label
+        if directory.exists():
+            shutil.rmtree(directory)
+            removed.append(label)
 
     db_files = [
         DATA_DIR / "cih.db",
