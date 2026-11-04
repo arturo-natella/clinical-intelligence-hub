@@ -30,11 +30,13 @@ class RxNormClient:
         """
         Resolve a medication name to its standardized RxNorm entry.
 
-        Handles brand names → generic names (e.g., "Glucophage" → "Metformin").
+        Approximate matching tolerates misspellings. A brand name resolves to
+        its brand concept (e.g., "Coumadin" → RxCUI 202421, tty "BN"), not to
+        the generic ingredient.
         """
         try:
             # Try approximate match first (handles misspellings, brand names)
-            params = {"name": name, "maxEntries": "1"}
+            params = {"term": name, "maxEntries": "1"}
             data = self._api_call(f"{RXNORM_BASE}/approximateTerm.json", params)
 
             if not data:
