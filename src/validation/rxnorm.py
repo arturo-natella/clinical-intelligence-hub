@@ -4,7 +4,9 @@ Clinical Intelligence Hub — Pass 5: RxNorm Medication Validation
 Uses the NLM RxNorm REST API to:
   - Standardize medication names (brand → generic mapping)
   - Get RxCUI (RxNorm Concept Unique Identifier)
-  - Check drug interactions via NLM Interaction API
+
+NLM retired its Drug Interaction API in January 2024, so this client
+no longer checks interactions.
 
 Free public API — no API key required.
 
@@ -20,11 +22,10 @@ from typing import Optional
 logger = logging.getLogger("CIH-RxNorm")
 
 RXNORM_BASE = "https://rxnav.nlm.nih.gov/REST"
-INTERACTION_BASE = "https://rxnav.nlm.nih.gov/REST/interaction"
 
 
 class RxNormClient:
-    """NLM RxNorm API client for medication standardization and interactions."""
+    """NLM RxNorm API client for medication standardization."""
 
     def resolve_medication(self, name: str) -> Optional[dict]:
         """
@@ -65,88 +66,6 @@ class RxNormClient:
         except Exception as e:
             logger.error("RxNorm resolution failed (error_type=%s)", type(e).__name__)
             return None
-
-    def get_interactions(self, rxcui: str) -> list[dict]:
-        """
-        Get known drug interactions for a medication by RxCUI.
-        """
-        try:
-            data = self._api_call(
-                f"{INTERACTION_BASE}/interaction/list.json",
-                {"rxcuis": rxcui}
-            )
-
-            if not data:
-                return []
-
-            interactions = []
-            for group in data.get("fullInteractionTypeGroup", []):
-                for interaction_type in group.get("fullInteractionType", []):
-                    for pair in interaction_type.get("interactionPair", []):
-                        description = pair.get("description", "")
-                        severity = pair.get("severity", "N/A")
-
-                        # Extract the interacting drugs
-                        concepts = pair.get("interactionConcept", [])
-                        drug_names = [
-                            c.get("minConceptItem", {}).get("name", "")
-                            for c in concepts
-                        ]
-
-                        interactions.append({
-                            "description": description,
-                            "severity": severity,
-                            "drugs": drug_names,
-                            "source": group.get("sourceName", ""),
-                        })
-
-            return interactions
-
-        except Exception as e:
-            logger.error("RxNorm interaction query failed (error_type=%s)", type(e).__name__)
-            return []
-
-    def check_pairwise_interactions(self, rxcuis: list[str]) -> list[dict]:
-        """
-        Check interactions between multiple medications.
-
-        Uses the NLM interaction list API with multiple RxCUIs.
-        """
-        if len(rxcuis) < 2:
-            return []
-
-        try:
-            rxcui_string = "+".join(rxcuis)
-            data = self._api_call(
-                f"{INTERACTION_BASE}/list.json",
-                {"rxcuis": rxcui_string}
-            )
-
-            if not data:
-                return []
-
-            interactions = []
-            for group in data.get("fullInteractionTypeGroup", []):
-                for interaction_type in group.get("fullInteractionType", []):
-                    for pair in interaction_type.get("interactionPair", []):
-                        concepts = pair.get("interactionConcept", [])
-                        drug_names = [
-                            c.get("minConceptItem", {}).get("name", "")
-                            for c in concepts
-                        ]
-
-                        interactions.append({
-                            "description": pair.get("description", ""),
-                            "severity": pair.get("severity", ""),
-                            "drugs": drug_names,
-                            "source": group.get("sourceName", ""),
-                        })
-
-            return interactions
-
-        except Exception as e:
-            logger.error("RxNorm pairwise check failed (error_type=%s)", type(e).__name__)
-            return []
 
     # ── Helpers ──────────────────────────────────────────────
 

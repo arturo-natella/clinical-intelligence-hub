@@ -1,7 +1,7 @@
 """
 Shared pytest configuration: the suite runs with the network blocked.
 
-The clinical API clients (DDInter, RxNorm, OpenFDA, PubMed, ...) swallow
+The clinical API clients (RxNorm, OpenFDA, PubMed, ...) swallow
 connection errors and fall back, so a test that reached a real server
 still passed, after waiting up to 15 s per call, and its result depended
 on what the server answered. This guard refuses every connection to a
@@ -139,21 +139,3 @@ def _no_network(request):
             "transport instead:\n  " + "\n  ".join(attempts),
             pytrace=False,
         )
-
-
-# ── Remote services, stubbed at their transport ──────────────
-
-
-@pytest.fixture
-def interaction_apis_offline(monkeypatch):
-    """DDInter and RxNorm answer nothing, as when both are unreachable.
-
-    InteractionTimelineAnalyzer, and the report section built on it, then
-    rely on the pipeline's precomputed interactions and the static table.
-    """
-    from src.validation import ddinter, rxnorm
-
-    monkeypatch.setattr(ddinter, "api_get", lambda *args, **kwargs: None)
-    monkeypatch.setattr(
-        rxnorm.RxNormClient, "_api_call", staticmethod(lambda url, params: None)
-    )

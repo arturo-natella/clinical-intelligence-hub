@@ -11,8 +11,6 @@ import tempfile
 from datetime import date, datetime
 from pathlib import Path
 
-import pytest
-
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from src.models import (
@@ -37,10 +35,6 @@ from src.models import (
     Procedure,
     Provenance,
 )
-
-# Report section 7c runs the interaction timeline analyzer over the profile's
-# medications; keep its DDinter and RxNorm lookups offline.
-pytestmark = pytest.mark.usefixtures("interaction_apis_offline")
 
 
 def _sample_profile() -> PatientProfile:

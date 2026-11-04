@@ -10,7 +10,7 @@ Drop your medical records (PDFs, DICOM images, FHIR data, genetic tests) and the
 2. **Detects** findings in medical images (MONAI pre-trained models)
 3. **Redacts** personal information before any cloud processing
 4. **Analyzes** patterns across 29 medical specialties + 7 adjacent domains
-5. **Validates** against 26 clinical databases (FDA, DrugBank, PubMed, ClinVar, OMIM, PharmGKB, and 20 more)
+5. **Validates** against 25 clinical databases (FDA, DrugBank, PubMed, ClinVar, OMIM, PharmGKB, and 19 more)
 6. **Generates** a 10-section report with provenance-traced citations
 7. **Monitors** for new research, drug alerts, and guideline changes
 
@@ -56,7 +56,7 @@ ollama pull gpt-oss:20b          # ~13GB — local assistant/chat
    - **Pass 1.5** — PII redaction (Presidio)
    - **Pass 2** — Gemini 3 Flash cloud analysis (on redacted data only)
    - **Pass 3–4** — Gemini 3 Flash pattern detection and literature synthesis
-   - **Pass 5** — 26-source clinical validation
+   - **Pass 5** — 25-source clinical validation
    - **Pass 6** — Report generation
 3. Progress updates stream in real-time via SSE on the Dashboard.
 
@@ -91,11 +91,11 @@ Click the gear icon in the sidebar to configure your Google API key (needed for 
 
 ## Key Features in Detail
 
-### 26-Source Clinical Validation
+### 25-Source Clinical Validation
 
 Every finding is cross-checked against independent medical databases:
 
-- **Drug & Pharmacology (7)**: OpenFDA, DrugBank, RxNorm, DailyMed, DDinter, PharmGKB, PubChem
+- **Drug & Pharmacology (6)**: OpenFDA, DrugBank, RxNorm, DailyMed, PharmGKB, PubChem
 - **Literature & Evidence (2)**: PubMed (E-utilities), ClinicalTrials.gov
 - **Genetics & Genomics (5)**: ClinVar, dbSNP, gnomAD, OMIM, DisGeNET
 - **Ontology & Terminology (6)**: SNOMED CT, ICD-11, MeSH, HPO, LOINC, UMLS
@@ -194,11 +194,11 @@ src/
 │   └── vision_analyzer.py       # MedGemma 4B image analysis
 ├── privacy/            # PII redaction
 │   └── redactor.py              # Microsoft Presidio + regex
-├── validation/         # 26 independent API clients
-│   ├── validator.py             # Orchestrator (14 validation steps)
+├── validation/         # 25 independent API clients
+│   ├── validator.py             # Orchestrator (13 validation steps)
 │   ├── _http.py                 # Shared HTTP with certifi SSL
 │   ├── openfda.py, drugbank.py, rxnorm.py, ...  # Individual clients
-│   └── (26 source modules)
+│   └── (25 source modules)
 ├── standardization/    # Medical terminology mapping
 │   ├── loinc.py, snomed.py, rxnorm_db.py
 ├── monitoring/         # Continuous alerting
