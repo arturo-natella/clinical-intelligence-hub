@@ -60,6 +60,15 @@ GEMINI_FALLBACK_MAX_DOCUMENT_CHARS = 60_000
 GEMINI_FALLBACK_CHUNK_CHARS = 12_000
 
 
+class SavedProfileUnreadable(Exception):
+    """The vault holds a saved profile this run could not read."""
+
+    user_message = (
+        "Analysis stopped: your saved records could not be opened. "
+        "Nothing was changed."
+    )
+
+
 class Pipeline:
     """
     Orchestrates the 6-pass clinical analysis pipeline.
@@ -198,7 +207,8 @@ class Pipeline:
             self._redacted_fallback_documents = []
             self._progress("init", "Pipeline initialized", 0)
 
-            # Load or create profile
+            # Load or create profile. A saved profile that cannot be read
+            # stops the run here, before start_pipeline_run and any save.
             self._profile = self._load_profile()
 
             run_id = f"run_{time.time_ns()}"
@@ -330,7 +340,11 @@ class Pipeline:
                     )
             error_type = type(e).__name__
             logger.error("Pipeline failed (error_type=%s)", error_type)
-            self._progress("error", f"Pipeline error ({error_type})", -1)
+            self._progress(
+                "error",
+                getattr(e, "user_message", f"Pipeline error ({error_type})"),
+                -1,
+            )
             raise
 
         finally:
@@ -668,6 +682,14 @@ class Pipeline:
             return [cls._sanitize_cloud_metadata(child) for child in value]
         return value
 
+    def _profile_for_cloud(self) -> dict:
+        """The profile as handed to redaction for cloud analysis.
+
+        Tracker readings the patient logged stay local: they never reached
+        cloud analysis before the profile model kept them.
+        """
+        return self._profile.model_dump(mode="json", exclude={"vitals_log"})
+
     def _pass_1_5_redaction(self):
         """Redact PII before cloud analysis.
 
@@ -687,7 +709,7 @@ class Pipeline:
                 raise RuntimeError(
                     "Presidio is required before raw-document cloud fallback"
                 )
-            profile_dict = self._profile.model_dump(mode="json")
+            profile_dict = self._profile_for_cloud()
             self._redacted_profile_dict = self._sanitize_cloud_metadata(
                 redactor.redact_dict(
                     profile_dict,
@@ -805,7 +827,7 @@ class Pipeline:
 
         if fallback_items_added and self._redactor:
             refreshed = self._redactor.redact_dict(
-                self._profile.model_dump(mode="json"),
+                self._profile_for_cloud(),
                 source_file="pipeline_pass_2_refresh",
             )
             redacted = self._sanitize_cloud_metadata(refreshed)
@@ -1106,20 +1128,26 @@ class Pipeline:
         Saved records are repaired before they are validated: validation folds
         a same-day listing into the result that shares its code, and an older
         matcher gave unrelated tests one code.
+
+        Nothing saved yet means a first run. A saved profile that cannot be
+        read (or repaired) raises SavedProfileUnreadable: continuing would
+        checkpoint an empty profile over the patient's records.
         """
         try:
             stored = self._vault.load_profile()
             if isinstance(stored, dict):
                 repair_saved_lab_codes(stored, self._loinc())
-            profile = PatientProfile(**stored) if isinstance(stored, dict) else stored
+            profile = (
+                PatientProfile.model_validate(stored) if stored
+                else PatientProfile()
+            )
         except Exception as e:
-            logger.warning(
-                "Could not load existing profile; starting fresh "
-                "(error_type=%s)",
+            logger.error(
+                "Saved profile could not be loaded; stopping before any "
+                "save (error_type=%s)",
                 type(e).__name__,
             )
-            profile = None
-        profile = profile or PatientProfile()
+            raise SavedProfileUnreadable() from None
         if profile.lab_codes_version < CODES_VERSION:
             for lab in profile.clinical_timeline.labs:
                 self._standardize_lab(lab, saved_by_old_matcher=True)
