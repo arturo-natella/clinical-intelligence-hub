@@ -21,6 +21,7 @@ Features:
 """
 
 import hashlib
+import json
 import logging
 import os
 import re
@@ -69,6 +70,43 @@ class SavedProfileUnreadable(Exception):
     )
 
 
+# What the patient enters in the app, which stays usable during a run:
+# location, tracker readings, symptoms, doctor questions and dismissed
+# findings. No pass writes these, so the pipeline's copy of them is the one
+# it loaded when the run began.
+APP_OWNED_FIELDS = {"demographics", "vitals_log"}
+APP_OWNED_SECTION_FIELDS = {
+    "clinical_timeline": {"symptoms"},
+    "analysis": {"questions_for_doctor", "dismissed_findings"},
+}
+
+
+def merge_run_results(profile: dict, results: dict) -> dict:
+    """Merge a run's results into ``profile``, keeping the patient's changes.
+
+    ``results`` is the pipeline's copy of the whole profile. Its values
+    replace ``profile``'s, except for the app-owned fields, where
+    ``profile`` keeps its own value whenever it has one. Keys only
+    ``profile`` has are kept. ``profile`` and its sections are updated in
+    place, so a request already holding one of them still writes into the
+    merged profile.
+    """
+    for key, value in results.items():
+        section = profile.get(key)
+        owned = APP_OWNED_SECTION_FIELDS.get(key)
+        if key in APP_OWNED_FIELDS:
+            profile.setdefault(key, value)
+        elif owned and isinstance(section, dict) and isinstance(value, dict):
+            for field, field_value in value.items():
+                if field in owned:
+                    section.setdefault(field, field_value)
+                else:
+                    section[field] = field_value
+        else:
+            profile[key] = value
+    return profile
+
+
 class Pipeline:
     """
     Orchestrates the 6-pass clinical analysis pipeline.
@@ -82,7 +120,8 @@ class Pipeline:
                  pause_event=None,
                  api_calls_event=None,
                  profile_update_callback: Callable = None,
-                 profile_id: str = None):
+                 profile_id: str = None,
+                 live_profile: Callable = None):
         """
         Args:
             data_dir: Base directory for all data
@@ -92,6 +131,8 @@ class Pipeline:
             api_calls_event: threading.Event — cleared to pause external API calls
             profile_update_callback: Called with profile dict after each chunk
             profile_id: Active encrypted profile for durable checkpoints
+            live_profile: Returns the profile dict the patient is editing,
+                or None; every save keeps the patient's entries from it
         """
         self.data_dir = data_dir
         self._passphrase = passphrase
@@ -100,6 +141,7 @@ class Pipeline:
         self._api_calls_event = api_calls_event
         self._on_profile_update = profile_update_callback or (lambda p: None)
         self._profile_id = profile_id
+        self._live_profile = live_profile or (lambda: None)
         self._caffeinate_proc = None
         self._local_processing_errors: list[str] = []
 
@@ -311,8 +353,7 @@ class Pipeline:
             self._pass_6_report()
 
             # Save profile
-            profile_dict = self._profile.model_dump(mode="json")
-            self._vault.save_profile(profile_dict)
+            self._vault.save_profile(self._profile_to_save())
 
             # Complete pipeline run
             files_ok = len([f for f in self._profile.processed_files
@@ -1003,13 +1044,29 @@ class Pipeline:
 
         try:
             self._profile.updated_at = datetime.now()
-            self._vault.save_profile(self._profile.model_dump(mode="json"))
+            self._vault.save_profile(self._profile_to_save())
         except Exception as e:
             logger.warning(
                 "Profile checkpoint save failed (error_type=%s)",
                 type(e).__name__,
             )
             raise RuntimeError("Profile checkpoint save failed") from None
+
+    def _profile_to_save(self) -> dict:
+        """This run's results, merged into the profile the patient sees now.
+
+        The run's own copy of what the patient enters dates from when it
+        began, so saving it alone would undo every change made since.
+        """
+        results = self._profile.model_dump(mode="json")
+        live = self._live_profile()
+        if not live:
+            return results
+        # A copy of its own: requests keep editing the live profile while
+        # this one is written. (copy.deepcopy fails if a request adds a key
+        # mid-copy; a JSON round trip does not.)
+        own_copy = json.loads(json.dumps(live, default=str))
+        return merge_run_results(own_copy, results)
 
     def _clinical_item_count(self) -> int:
         """Count all timeline items shown to the user across extraction passes."""

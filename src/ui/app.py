@@ -478,21 +478,20 @@ def _matches_builtin_demo_profile(profile: dict | None) -> bool:
         and profile.get("clinical_timeline") == sample.get("clinical_timeline")
     )
 
-# Keys the pipeline owns. Everything else (symptoms, vitals, demographics) may
-# change in the UI during a run, so a snapshot never replaces it; the lab code
-# version travels with the labs it describes.
-_PIPELINE_KEYS = ("clinical_timeline", "analysis", "processed_files", "lab_codes_version")
-
-
 def _merge_pipeline_snapshot(snapshot):
-    """Merge a pipeline snapshot into the open profile, keeping the user's additions."""
+    """Merge a pipeline snapshot into the open profile, keeping the user's additions.
+
+    The run's results replace the profile's, except what the patient enters
+    in the UI during a run (merge_run_results lists those fields); the lab
+    code version travels with the labs it describes.
+    """
     global _profile_data
     if _profile_data is None:
         _profile_data = snapshot
         return
-    for key in _PIPELINE_KEYS:
-        if key in snapshot:
-            _profile_data[key] = snapshot[key]
+    from src.ui.pipeline import merge_run_results
+
+    merge_run_results(_profile_data, snapshot)
 
 
 def _open_vault(vault) -> list[dict]:
@@ -645,6 +644,9 @@ def create_profile():
     if not _passphrase:
         return jsonify({"error": "Vault not unlocked"}), 401
 
+    if _pipeline_running():
+        return jsonify({"error": "Cannot create a profile while analysis is running"}), 409
+
     data = request.get_json(silent=True) or {}
     name = data.get("name", "").strip()
     if not name:
@@ -767,6 +769,9 @@ def reset_vault():
     global _passphrase, _profile_data, _active_profile_id
     global _demo_mode, _profile_data_before_demo
     global _demo_was_persisted
+
+    if _pipeline_running():
+        return jsonify({"error": "Cannot reset the vault while analysis is running"}), 409
 
     _passphrase = _DEV_BYPASS_SENTINEL if _passphrase_bypass_enabled() else None
     _profile_data = None
@@ -1612,6 +1617,8 @@ def _run_pipeline(input_files: list[Path]):
     try:
         from src.ui.pipeline import Pipeline
 
+        run_profile_id = _active_profile_id
+
         def progress_callback(pass_name, message, percent):
             _broadcast_progress({
                 "pass": pass_name,
@@ -1623,12 +1630,25 @@ def _run_pipeline(input_files: list[Path]):
         def profile_update_callback(snapshot):
             """Called after each MedGemma chunk — update dashboard data.
 
-            Merges the pipeline-owned keys into the existing _profile_data
-            (see _merge_pipeline_snapshot), then auto-saves to the encrypted
-            vault so progress survives crashes or browser refreshes.
+            Merges the run's results into _profile_data (see
+            _merge_pipeline_snapshot). What the patient enters while the run
+            is in progress (symptoms, doctor questions, dismissed findings,
+            location, tracker readings) is kept: the pipeline's copy of it
+            dates from when the run began.
+
+            Auto-saves to the encrypted vault after each merge so progress
+            survives crashes or browser refreshes.
             """
+            if _active_profile_id != run_profile_id:
+                # Another patient's profile is open. The pipeline's own saves
+                # still reach the run's profile.
+                return
             _merge_pipeline_snapshot(snapshot)
             _save_profile_to_vault()
+
+        def live_profile():
+            """What the patient sees, while it is still this run's profile."""
+            return _profile_data if _active_profile_id == run_profile_id else None
 
         pipeline = Pipeline(
             DATA_DIR,
@@ -1637,18 +1657,13 @@ def _run_pipeline(input_files: list[Path]):
             profile_update_callback=profile_update_callback,
             pause_event=_pipeline_paused,
             api_calls_event=_api_calls_allowed,
-            profile_id=_active_profile_id,
+            profile_id=run_profile_id,
+            live_profile=live_profile,
         )
         profile = pipeline.run(input_files)
 
-        finished = profile.model_dump(mode="json")
-        # The tracker log belongs to the app: the pipeline only carries the
-        # copy it loaded when the run began, so readings logged or deleted
-        # while it ran exist only in _profile_data.
-        if _profile_data and "vitals_log" in _profile_data:
-            finished["vitals_log"] = _profile_data["vitals_log"]
-        _profile_data = finished
-        _save_profile_to_vault()
+        # The finished profile is merged the same way as each snapshot.
+        profile_update_callback(profile.model_dump(mode="json"))
 
     except Exception as e:
         error_type = type(e).__name__
