@@ -67,6 +67,7 @@ _active_profile_id: str = None
 _demo_mode: bool = False
 _profile_data_before_demo: dict = None
 _demo_was_persisted: bool = False
+_unreadable_profile_id: str = None  # the profile unlock could not open
 _environmental_sync_worker = None
 _pipeline_paused: threading.Event = threading.Event()
 _pipeline_paused.set()  # Not paused by default (set = running)
@@ -329,11 +330,15 @@ def _purge_local_patient_data() -> dict:
 
     removed = []
 
-    # Delete legacy single-file profile
+    # Delete legacy single-file profile and the backup its migration left
     vault = EncryptedVault(DATA_DIR, _passphrase)
     if (DATA_DIR / "patient_profile.enc").exists():
         vault.clear_patient_profile()
         removed.append("patient_profile.enc")
+    migrated_backup = DATA_DIR / "patient_profile.enc.migrated"
+    if migrated_backup.exists():
+        migrated_backup.unlink()
+        removed.append("patient_profile.enc.migrated")
 
     # Delete all multi-profile data (encrypted profiles + index)
     profiles_dir = DATA_DIR / "profiles"
@@ -490,12 +495,76 @@ def _merge_pipeline_snapshot(snapshot):
             _profile_data[key] = snapshot[key]
 
 
+def _open_vault(vault) -> list[dict]:
+    """Open the patient's records once the passphrase checks out.
+
+    Shared by the unlock screen and the launcher's automatic unlock, so both
+    open the same profile. Stray copies older releases saved outside the
+    profile are folded back into it first, a vault saved before profiles
+    existed is migrated, and the profile opens on its own when it is the
+    only one and its file can be read. Returns the profile list.
+    """
+    global _profile_data, _active_profile_id
+    global _demo_mode, _profile_data_before_demo
+    global _demo_was_persisted, _unreadable_profile_id
+
+    _demo_mode = False
+    _profile_data_before_demo = None
+    _demo_was_persisted = False
+    _unreadable_profile_id = None
+
+    try:
+        from src.profile_recovery import fold_stray_copies
+
+        fold_stray_copies(vault, _build_demo_profile())
+    except Exception as e:
+        # Recovery must never keep the patient out of their records.
+        logger.error(
+            "Stray profile copies were not folded (error_type=%s)",
+            type(e).__name__,
+        )
+
+    # Migrate legacy single-file profile if it exists
+    migrated_id = vault.migrate_legacy_profile()
+    if migrated_id:
+        logger.info("Migrated legacy profile to multi-profile system")
+
+    profiles = vault.list_profiles()
+
+    # Auto-activate if there's exactly one profile. Load it before opening
+    # it: if its file can't be read, nothing opens, so no save can land in
+    # that file, and the profile picker says why.
+    profile_to_open = vault.profile_to_open()
+    if profile_to_open:
+        try:
+            profile = vault.load_profile(profile_to_open)
+        except Exception as e:
+            _unreadable_profile_id = profile_to_open
+            logger.error(
+                "Vault opened with no profile: its file could not be read "
+                "(error_type=%s)",
+                type(e).__name__,
+            )
+        else:
+            _active_profile_id = profile_to_open
+            vault.active_profile_id = _active_profile_id
+            if profile:
+                _profile_data = profile
+
+    if _matches_builtin_demo_profile(_profile_data):
+        _demo_mode = True
+        _demo_was_persisted = True
+        logger.warning("Legacy built-in sample data detected in active profile")
+    else:
+        _profile_data = _prepare_loaded_profile(_profile_data)
+
+    return profiles
+
+
 @app.route("/api/unlock", methods=["POST"])
 def unlock_vault():
     """Unlock the encrypted vault with a passphrase."""
-    global _passphrase, _profile_data, _active_profile_id
-    global _demo_mode, _profile_data_before_demo
-    global _demo_was_persisted
+    global _passphrase
 
     data = request.get_json(silent=True) or {}
     passphrase = data.get("passphrase", "")
@@ -523,31 +592,7 @@ def unlock_vault():
             return jsonify({"error": "Incorrect passphrase"}), 401
 
         _passphrase = passphrase
-        _demo_mode = False
-        _profile_data_before_demo = None
-        _demo_was_persisted = False
-
-        # Migrate legacy single-file profile if it exists
-        migrated_id = vault.migrate_legacy_profile()
-        if migrated_id:
-            logger.info("Migrated legacy profile to multi-profile system")
-
-        profiles = vault.list_profiles()
-
-        # Auto-activate if there's exactly one profile
-        if len(profiles) == 1:
-            _active_profile_id = profiles[0]["id"]
-            vault.active_profile_id = _active_profile_id
-            profile = vault.load_profile(_active_profile_id)
-            if profile:
-                _profile_data = profile
-
-        if _matches_builtin_demo_profile(_profile_data):
-            _demo_mode = True
-            _demo_was_persisted = True
-            logger.warning("Legacy built-in sample data detected in active profile")
-        else:
-            _profile_data = _prepare_loaded_profile(_profile_data)
+        profiles = _open_vault(vault)
 
         return jsonify({
             "status": "unlocked",
@@ -575,9 +620,18 @@ def list_profiles():
     from src.encryption import EncryptedVault
     vault = EncryptedVault(DATA_DIR, _passphrase)
     profiles = vault.list_profiles()
+    # Why unlock opened nothing, until a profile is open or that one is gone
+    unreadable = _active_profile_id is None and any(
+        p["id"] == _unreadable_profile_id for p in profiles
+    )
     return jsonify({
         "profiles": profiles,
         "active_profile_id": _active_profile_id,
+        "profile_error": (
+            "Your profile could not be opened: its file can't be read. "
+            "Nothing was changed."
+            if unreadable else None
+        ),
     })
 
 
@@ -722,7 +776,7 @@ def reset_vault():
     _demo_was_persisted = False
 
     removed = []
-    for fname in ["patient_profile.enc", "api_vault.enc"]:
+    for fname in ["patient_profile.enc", "patient_profile.enc.migrated", "api_vault.enc"]:
         fpath = DATA_DIR / fname
         if fpath.exists():
             fpath.unlink()
@@ -1787,12 +1841,11 @@ def set_location():
 
     _profile_data["demographics"]["location"] = location
 
-    # Save to vault
+    if not _save_profile_to_vault():
+        return jsonify({"error": "Location could not be saved"}), 500
+
     try:
-        from src.encryption import EncryptedVault
         from src.analysis.environmental_sources import update_environmental_sync_settings
-        vault = EncryptedVault(DATA_DIR, _passphrase)
-        vault.save_profile(_profile_data)
         update_environmental_sync_settings(
             DATA_DIR,
             {
@@ -2911,9 +2964,7 @@ def questions():
         "source": data.get("source", "user"),
     }
     questions_list.append(new_q)
-
-    # Persist to vault (reuses symptom saver — it saves the full profile)
-    _save_symptoms_to_vault()
+    _save_profile_to_vault()
 
     return jsonify({"ok": True, "added": new_q})
 
@@ -3581,6 +3632,11 @@ def _save_profile_to_vault():
     try:
         from src.encryption import EncryptedVault
         vault = EncryptedVault(DATA_DIR, _passphrase)
+        if _active_profile_id is None and vault.list_profiles():
+            # With no profile open the vault would write its single-file
+            # copy, which the next unlock lists as another "My Records".
+            logger.warning("Profile not saved: no profile is open")
+            return False
         vault.active_profile_id = _active_profile_id
         vault.save_profile(_profile_data)
         return True
@@ -4063,21 +4119,6 @@ def _fuzzy_symptom_match(name: str, symptoms: list) -> dict | None:
     return None
 
 
-def _save_symptoms_to_vault():
-    """Persist current symptoms back to the encrypted vault."""
-    if not _passphrase or not _profile_data:
-        return
-    try:
-        from src.encryption import EncryptedVault
-        vault = EncryptedVault(DATA_DIR, _passphrase)
-        vault.save_profile(_profile_data)
-    except Exception as e:
-        logger.error(
-            "Failed to save symptoms to vault (error_type=%s)",
-            type(e).__name__,
-        )
-
-
 def _compute_counter_stats(symptom: dict) -> list[dict]:
     """Compute aggregate statistics for each counter definition."""
     stats = []
@@ -4160,7 +4201,7 @@ def create_symptom():
     archived_match = _fuzzy_symptom_match(name, symptoms)
     if archived_match:
         archived_match["archived"] = False
-        _save_symptoms_to_vault()
+        _save_profile_to_vault()
         result = dict(archived_match)
         result["restored"] = True
         result["restored_name"] = archived_match["symptom_name"]
@@ -4200,7 +4241,7 @@ def create_symptom():
         })
 
     symptoms.append(new_symptom)
-    _save_symptoms_to_vault()
+    _save_profile_to_vault()
 
     return jsonify(new_symptom), 201
 
@@ -4244,7 +4285,7 @@ def delete_symptom(symptom_id):
     if len(timeline["symptoms"]) == before:
         return jsonify({"error": "Symptom not found"}), 404
 
-    _save_symptoms_to_vault()
+    _save_profile_to_vault()
     return jsonify({"status": "deleted"})
 
 
@@ -4260,7 +4301,7 @@ def toggle_archive_symptom(symptom_id):
     for s in timeline.get("symptoms", []):
         if s.get("symptom_id") == symptom_id:
             s["archived"] = not s.get("archived", False)
-            _save_symptoms_to_vault()
+            _save_profile_to_vault()
             return jsonify({"symptom_id": symptom_id, "archived": s["archived"]})
 
     return jsonify({"error": "Symptom not found"}), 404
@@ -4304,7 +4345,7 @@ def add_episode(symptom_id):
     }
 
     symptom.setdefault("episodes", []).append(episode)
-    _save_symptoms_to_vault()
+    _save_profile_to_vault()
 
     return jsonify(episode), 201
 
@@ -4334,7 +4375,7 @@ def delete_episode(symptom_id, episode_id):
     if len(symptom["episodes"]) == before:
         return jsonify({"error": "Episode not found"}), 404
 
-    _save_symptoms_to_vault()
+    _save_profile_to_vault()
     return jsonify({"status": "deleted"})
 
 
@@ -4378,7 +4419,7 @@ def add_counter(symptom_id):
     }
 
     symptom.setdefault("counter_definitions", []).append(counter)
-    _save_symptoms_to_vault()
+    _save_profile_to_vault()
 
     return jsonify(counter), 201
 
@@ -4414,7 +4455,7 @@ def toggle_counter_archive(symptom_id, counter_id):
 
     counter["archived"] = not counter.get("archived", False)
     counter["date_archived"] = _dt.now().isoformat() if counter["archived"] else None
-    _save_symptoms_to_vault()
+    _save_profile_to_vault()
 
     return jsonify(counter)
 
@@ -5225,7 +5266,7 @@ def api_key_status():
 
 def run(host: str = "127.0.0.1", port: int = 5000, debug: bool = False):
     """Start the Flask server."""
-    global _passphrase, _profile_data
+    global _passphrase
 
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
@@ -5244,9 +5285,7 @@ def run(host: str = "127.0.0.1", port: int = 5000, debug: bool = False):
             vault = EncryptedVault(DATA_DIR, env_passphrase)
             if vault.verify_passphrase():
                 _passphrase = env_passphrase
-                profile = vault.load_profile()
-                if profile:
-                    _profile_data = _prepare_loaded_profile(profile)
+                _open_vault(vault)
                 logger.info("Vault auto-unlocked from VAULT_PASSPHRASE")
             else:
                 logger.warning("VAULT_PASSPHRASE did not match existing vault")

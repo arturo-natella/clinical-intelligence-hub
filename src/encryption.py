@@ -132,6 +132,14 @@ class EncryptedVault:
             logger.warning("Profile index corrupted — returning empty list")
             return []
 
+    def profile_to_open(self) -> Optional[str]:
+        """The profile to open without asking: the only one, if there is one.
+
+        With several, choosing is the patient's call.
+        """
+        profiles = self.list_profiles()
+        return profiles[0]["id"] if len(profiles) == 1 else None
+
     def create_profile(self, name: str) -> str:
         """Create a new empty profile. Returns the profile_id."""
         profile_id = uuid.uuid4().hex[:8]
@@ -270,6 +278,54 @@ class EncryptedVault:
                 type(e).__name__,
             )
             return None
+
+    # ── Stray Copies ──────────────────────────────────────
+
+    def profile_file(self, profile_id: str) -> Path:
+        """The encrypted file that holds one profile."""
+        return self._profiles_dir / f"{profile_id}.enc"
+
+    def single_file_copies(self) -> list[Path]:
+        """Profile copies saved beside the profile store.
+
+        The single-file vault of the pre-profile era, and the backup that
+        its last migration left behind.
+        """
+        return [
+            path
+            for path in (
+                self._legacy_profile_path,
+                self._legacy_profile_path.with_suffix(".enc.migrated"),
+            )
+            if path.exists()
+        ]
+
+    def read_copy(self, path: Path) -> dict:
+        """Decrypt one stored copy of a profile."""
+        return json.loads(decrypt_data(path.read_bytes(), self._passphrase).decode("utf-8"))
+
+    def retire_copy(self, path: Path, profile_id: str = None) -> Path:
+        """Move a copy whose records were folded into a profile out of use.
+
+        It goes to ``profiles/recovered/`` (and out of the profile list) and
+        is never deleted; purging local data removes it with the profiles.
+        """
+        folder = self._profiles_dir / "recovered"
+        folder.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        target = folder / f"{stamp}-{path.name}"
+        attempt = 1
+        while target.exists():
+            target = folder / f"{stamp}.{attempt}-{path.name}"
+            attempt += 1
+        path.rename(target)
+
+        if profile_id:
+            self._save_index([p for p in self.list_profiles() if p["id"] != profile_id])
+            if self.active_profile_id == profile_id:
+                self.active_profile_id = None
+        logger.info("Moved a folded profile copy to the recovered folder")
+        return target
 
     # ── API Key Vault ──────────────────────────────────────
 

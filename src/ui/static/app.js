@@ -360,7 +360,8 @@ var App = {
 
                 App._showMainUI();
                 App.loadAllData();  // an empty profile says so rather than "Loading…"
-                if (App._profiles.length === 0 && !App._demoMode) {
+                // The same choice unlock() makes: pick a profile unless one is open.
+                if (!App._activeProfileId && !App._demoMode) {
                     App.showProfileSelector();
                 }
 
@@ -411,9 +412,8 @@ var App = {
                 // No profiles yet — show selector to create one
                 App.showProfileSelector();
             } else {
-                // Bypass mode or single profile already loaded
-                App._showMainUI();
-                App.loadAllData();
+                // The only profile could not be opened — the selector says why
+                App.showProfileSelector();
             }
         } catch (e) {
             $("passphrase-error").textContent = e.message || "Failed to unlock vault";
@@ -492,13 +492,18 @@ var App = {
 
     showProfileSelector: async function() {
         // Refresh profile list from server
+        var note = null;
         try {
             var data = await api("/api/profiles");
             App._profiles = data.profiles || [];
             App._activeProfileId = data.active_profile_id;
+            note = data.profile_error;  // why unlocking opened no profile
         } catch (e) {
             // Use cached list
         }
+        var error = $("profile-modal-error");
+        error.textContent = note || "";
+        error.style.display = note ? "block" : "none";
 
         var list = $("profile-list");
         if (App._profiles.length === 0) {
