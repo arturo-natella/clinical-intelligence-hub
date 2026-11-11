@@ -310,13 +310,16 @@ def _purge_local_patient_data() -> dict:
     Remove all local patient-data artifacts while preserving reusable app config.
 
     Wipes:
-      - uploaded source files copied into MedPrep
-      - generated reports saved under data/reports
-      - encrypted patient profiles (legacy + multi-profile)
+      - uploaded source files copied into MedPrep, and the images extracted
+        from them under data/extracted_images
+      - generated reports saved under data/reports, and the monitor's
+        addendum documents under data/addendums
+      - encrypted patient profiles (legacy + multi-profile), the backup the
+        legacy migration left, and the temp files an interrupted save left
       - SQLite patient-state database and WAL/SHM sidecars
 
     Preserves:
-      - encrypted API key vault
+      - encrypted API key vault and its temp files
       - downloaded model assets bundled with the app
     """
     global _profile_data, _active_profile_id, _demo_mode, _profile_data_before_demo
@@ -346,6 +349,12 @@ def _purge_local_patient_data() -> dict:
         shutil.rmtree(profiles_dir)
         removed.append("profiles")
 
+    # Delete temp files an interrupted save left beside the legacy profile.
+    # The API key vault's temp files stay with the keys.
+    for leftover in sorted(DATA_DIR.glob(".patient_profile.enc.*.tmp")):
+        leftover.unlink()
+        removed.append(leftover.name)
+
     _active_profile_id = None
     _demo_mode = False
     _profile_data_before_demo = None
@@ -359,6 +368,14 @@ def _purge_local_patient_data() -> dict:
             shutil.rmtree(directory)
             removed.append(label)
         directory.mkdir(parents=True, exist_ok=True)
+
+    # Their writers recreate these folders when needed. The image names come
+    # from the uploaded files' names, so only the folders are listed.
+    for label in ("extracted_images", "addendums"):
+        directory = DATA_DIR / label
+        if directory.exists():
+            shutil.rmtree(directory)
+            removed.append(label)
 
     db_files = [
         DATA_DIR / "cih.db",
@@ -796,6 +813,11 @@ def reset_vault():
         if fpath.exists():
             fpath.unlink()
             removed.append(fname)
+    # ...and the temp files an interrupted save left beside them
+    for pattern in (".patient_profile.enc.*.tmp", ".api_vault.enc.*.tmp"):
+        for leftover in sorted(DATA_DIR.glob(pattern)):
+            leftover.unlink()
+            removed.append(leftover.name)
 
     # Delete all multi-profile encrypted data
     profiles_dir = DATA_DIR / "profiles"
