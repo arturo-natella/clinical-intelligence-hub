@@ -60,6 +60,8 @@ ollama pull gpt-oss:20b          # ~13GB — local assistant/chat
    - **Pass 6** — Report generation
 3. Progress updates stream in real-time via SSE on the Dashboard.
 
+Scanned or faxed pages inside an otherwise digital PDF are found page by page and read with OCR. OCR expects English, German, French and Spanish; set `MEDPREP_OCR_LANGUAGES` (for example `en-US,de-DE`) to change that.
+
 ### Navigating the App
 
 Use the sidebar to switch between views:

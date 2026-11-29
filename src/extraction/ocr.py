@@ -8,16 +8,54 @@ Converts scanned PDFs and images to searchable text with page tracking.
 """
 
 import logging
+import os
+import shutil
+import tempfile
 from pathlib import Path
 from typing import Optional
 
 logger = logging.getLogger("CIH-OCR")
 
+# Languages OCR should expect, in priority order (BCP-47 codes, as Apple
+# Vision uses them). Without a list, Vision assumes English and its language
+# correction turns German or French words into English-looking ones and
+# drops umlauts and accents.
+DEFAULT_OCR_LANGUAGES = ("en-US", "de-DE", "fr-FR", "es-ES")
+
+# Apple Vision language codes -> Tesseract language packs.
+_TESSERACT_CODES = {
+    "en": "eng",
+    "de": "deu",
+    "fr": "fra",
+    "es": "spa",
+    "pt": "por",
+    "it": "ita",
+    "nl": "nld",
+}
+
+
+def ocr_languages() -> list[str]:
+    """OCR languages: MEDPREP_OCR_LANGUAGES (comma-separated) or the default."""
+    raw = os.environ.get("MEDPREP_OCR_LANGUAGES", "")
+    languages = [part.strip() for part in raw.split(",") if part.strip()]
+    return languages or list(DEFAULT_OCR_LANGUAGES)
+
+
+def tesseract_language_string(languages: list[str], installed: set[str]) -> str:
+    """Tesseract ``lang`` value for the installed packs, e.g. "eng+deu"."""
+    codes = []
+    for language in languages:
+        code = _TESSERACT_CODES.get(language.split("-")[0].lower())
+        if code and code in installed and code not in codes:
+            codes.append(code)
+    return "+".join(codes) or "eng"
+
 
 class OCREngine:
     """OCR with Apple Vision primary, Tesseract fallback."""
 
-    def __init__(self):
+    def __init__(self, languages: Optional[list[str]] = None):
+        self.languages = list(languages) if languages else ocr_languages()
         self._vision_available = self._check_vision()
         self._tesseract_available = self._check_tesseract()
 
@@ -33,22 +71,41 @@ class OCREngine:
         OCR a scanned PDF page by page.
         Returns list of {page: int, text: str}.
         """
-        images = self._pdf_to_images(pdf_path)
-        if not images:
-            return []
-
-        results = []
-        for page_num, image_path in enumerate(images, start=1):
-            text = self.ocr_image(image_path)
-            if text and text.strip():
-                results.append({"page": page_num, "text": text})
-
-            # Clean up temp image
-            if image_path.exists():
-                image_path.unlink()
-
+        texts = self.ocr_pdf_pages(pdf_path)
+        results = [{"page": n, "text": t} for n, t in sorted(texts.items())]
         logger.info("OCR extracted text from %d pages", len(results))
         return results
+
+    def ocr_pdf_pages(
+        self,
+        pdf_path: Path,
+        page_numbers: Optional[list[int]] = None,
+    ) -> dict[int, str]:
+        """
+        OCR the given 1-indexed pages of a PDF (all pages if None).
+
+        Pages are rendered one at a time and each image is deleted as soon
+        as it has been read, so scanned patient pages don't pile up on disk.
+        Returns {page_number: text} for pages where OCR found text.
+        """
+        texts: dict[int, str] = {}
+        temp_dir = Path(tempfile.mkdtemp(prefix="medprep-ocr-"))
+        try:
+            for page_number, image_path in self._iter_page_images(
+                pdf_path, page_numbers, temp_dir
+            ):
+                text = self.ocr_image(image_path)
+                image_path.unlink(missing_ok=True)
+                if text and text.strip():
+                    texts[page_number] = text
+        except Exception as e:
+            logger.error(
+                "Failed to render PDF pages for OCR (error_type=%s)",
+                type(e).__name__,
+            )
+        finally:
+            shutil.rmtree(temp_dir, ignore_errors=True)
+        return texts
 
     def ocr_image(self, image_path: Path) -> Optional[str]:
         """OCR a single image file."""
@@ -84,6 +141,9 @@ class OCREngine:
             request = VNRecognizeTextRequest.alloc().init()
             request.setRecognitionLevel_(VNRequestTextRecognitionLevelAccurate)
             request.setUsesLanguageCorrection_(True)
+            languages = self._supported_vision_languages(request)
+            if languages:
+                request.setRecognitionLanguages_(languages)
 
             success = request_handler.performRequests_error_([request], None)
             if not success[0]:
@@ -116,8 +176,15 @@ class OCREngine:
             import pytesseract
             from PIL import Image
 
+            try:
+                installed = set(pytesseract.get_languages(config=""))
+            except Exception:
+                installed = {"eng"}
             image = Image.open(image_path)
-            text = pytesseract.image_to_string(image)
+            text = pytesseract.image_to_string(
+                image,
+                lang=tesseract_language_string(self.languages, installed),
+            )
             return text
 
         except Exception as e:
@@ -129,36 +196,41 @@ class OCREngine:
 
     # ── PDF to Images ──────────────────────────────────────
 
-    def _pdf_to_images(self, pdf_path: Path) -> list[Path]:
-        """Convert each PDF page to a temporary PNG image for OCR."""
+    def _iter_page_images(
+        self,
+        pdf_path: Path,
+        page_numbers: Optional[list[int]],
+        temp_dir: Path,
+    ):
+        """Render pages one at a time at 300 DPI; yields (page_number, png_path)."""
+        import fitz  # PyMuPDF
+
+        doc = fitz.open(str(pdf_path))
         try:
-            import fitz  # PyMuPDF
-            from PIL import Image
-            import tempfile
-
-            doc = fitz.open(str(pdf_path))
-            temp_dir = Path(tempfile.mkdtemp())
-            image_paths = []
-
-            for page_num in range(len(doc)):
-                page = doc.load_page(page_num)
-                # Render at 300 DPI for good OCR quality
-                mat = fitz.Matrix(300 / 72, 300 / 72)
-                pix = page.get_pixmap(matrix=mat)
-
-                img_path = temp_dir / f"page_{page_num + 1}.png"
-                pix.save(str(img_path))
-                image_paths.append(img_path)
-
+            numbers = range(1, len(doc) + 1) if page_numbers is None else page_numbers
+            matrix = fitz.Matrix(300 / 72, 300 / 72)
+            for page_number in numbers:
+                if not 1 <= page_number <= len(doc):
+                    continue
+                pix = doc.load_page(page_number - 1).get_pixmap(matrix=matrix)
+                image_path = temp_dir / f"page_{page_number}.png"
+                pix.save(str(image_path))
+                yield page_number, image_path
+        finally:
             doc.close()
-            return image_paths
 
-        except Exception as e:
-            logger.error(
-                "Failed to convert PDF to images (error_type=%s)",
-                type(e).__name__,
-            )
-            return []
+    def _supported_vision_languages(self, request) -> list[str]:
+        """The configured languages this Vision revision supports, in order."""
+        try:
+            supported = request.supportedRecognitionLanguagesAndReturnError_(None)
+            if isinstance(supported, tuple):
+                supported = supported[0]
+            supported = {str(language) for language in (supported or [])}
+        except Exception:
+            supported = set()
+        if not supported:
+            return list(self.languages)
+        return [language for language in self.languages if language in supported]
 
     # ── Availability Checks ────────────────────────────────
 

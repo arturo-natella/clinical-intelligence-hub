@@ -6,6 +6,27 @@ All notable changes to the Clinical Intelligence Hub will be documented in this 
 
 ### Fixed
 
+#### Scanned pages inside digital PDFs were never read
+Patient-portal exports mix typed notes with faxed or scanned outside reports.
+`Preprocessor._classify_pdf` labels the whole file "text" when its first pages
+have a text layer, so every image-only page after them was skipped. In a long
+portal export that can be hundreds of pages of outside reports.
+- `Preprocessor.extract_pdf_pages()` now checks each page. After removing
+  lines repeated across the document (headers, footers, print stamps), a page
+  with under 200 characters of text and a sizable image or many vector paths
+  is read with OCR and marked `"source": "ocr"`. OCR text replaces the text
+  layer only when it is clearly longer. `MEDPREP_MIN_PAGE_TEXT_CHARS` changes
+  the threshold.
+- `OCREngine.ocr_pdf_pages()` renders only the requested pages, one at a time,
+  deleting each image after reading it and removing its temp folder. The old
+  path rendered the whole PDF to disk before reading any page.
+
+#### OCR garbled non-English reports
+Apple Vision was given no language list, so it assumed English and
+"corrected" German and French words. OCR now expects English, German, French
+and Spanish; set `MEDPREP_OCR_LANGUAGES` (comma-separated, e.g. `en-US,de-DE`)
+to change that. Tesseract gets the matching installed language packs.
+
 #### Continuous monitoring could never run unattended
 `install_monitors.sh` stored the vault passphrase in the macOS Keychain
 (service `com.medprep.vault`), but nothing ever read it back. Under launchd
