@@ -9,7 +9,7 @@ What gets redacted:
   - Dates of birth (not clinical dates like lab dates)
   - Social Security numbers
   - Phone numbers, email addresses
-  - Physical addresses
+  - Postal addresses, towns and states — rules in addresses.py
   - Medical Record Numbers (MRN) — custom recognizer
   - Patient account/ID numbers — custom recognizer
 
@@ -20,6 +20,10 @@ What is preserved:
   - Procedure names
   - Clinical dates (lab dates, imaging dates, prescription dates)
   - Anatomical terms
+  - Clinical names that look like people or places — rules in clinical_terms.py
+
+What is not looked for:
+  - Names of clinics, employers and schools
 
 Every redaction is logged to SQLite for the Section 10 audit trail.
 """
@@ -29,6 +33,12 @@ import re
 from typing import Optional
 
 from src.models import RedactionEntry
+from src.privacy.addresses import find_addresses
+from src.privacy.clinical_terms import (
+    clinical_phrases,
+    people_with_clinical_names,
+    start_of_full_name,
+)
 
 logger = logging.getLogger("CIH-Redactor")
 
@@ -118,7 +128,30 @@ class Redactor:
 
     def _add_medical_recognizers(self):
         """Add custom recognizers for medical-specific PII patterns."""
-        from presidio_analyzer import PatternRecognizer, Pattern
+        from presidio_analyzer import (
+            LocalRecognizer,
+            Pattern,
+            PatternRecognizer,
+            RecognizerResult,
+        )
+
+        class SpanRecognizer(LocalRecognizer):
+            """For rules one regex cannot hold: find(text) returns (start, end) pairs."""
+
+            def __init__(self, entity, name, find, score):
+                super().__init__(supported_entities=[entity], name=name)
+                self._find = find
+                self._score = score
+
+            def load(self):
+                pass
+
+            def analyze(self, text, entities, nlp_artifacts=None):
+                entity = self.supported_entities[0]
+                return [
+                    RecognizerResult(entity, start, end, self._score)
+                    for start, end in self._find(text)
+                ]
 
         # Medical Record Number (MRN) — common patterns
         mrn_recognizer = PatternRecognizer(
@@ -176,18 +209,32 @@ class Redactor:
             context=["dob", "birth", "born", "age"],
         )
 
+        # Presidio drops a finding that lies inside a higher-scored one of the
+        # same type, and the language model scores 0.85. So a town inside an
+        # address counts once, and so does a surname inside a full name.
+        address_recognizer = SpanRecognizer(
+            "LOCATION", "Street Address Recognizer", find_addresses, score=0.9
+        )
+        # The model knows Parkinson as a disease, and can miss "Dr. Parkinson"
+        clinical_name_recognizer = SpanRecognizer(
+            "PERSON", "Clinical Name Recognizer", people_with_clinical_names, score=0.8
+        )
+
         # Register all custom recognizers
         registry = self._analyzer.registry
         registry.add_recognizer(mrn_recognizer)
         registry.add_recognizer(insurance_recognizer)
         registry.add_recognizer(dob_recognizer)
+        registry.add_recognizer(address_recognizer)
+        registry.add_recognizer(clinical_name_recognizer)
 
-        logger.debug("Added 3 custom medical PII recognizers")
+        logger.debug("Added 5 custom medical PII recognizers")
 
     # ── Presidio Redaction ──────────────────────────────────
 
     def _redact_with_presidio(self, text: str, source_file: str) -> str:
         """Redact using Microsoft Presidio NLP engine."""
+        from presidio_analyzer import EntityRecognizer
         from presidio_anonymizer.entities import OperatorConfig
 
         # Entities to detect
@@ -212,6 +259,21 @@ class Redactor:
             language="en",
             score_threshold=0.5,
         )
+
+        # A name inside a clinical phrase is not a person or a place: Bell palsy,
+        # Glasgow Coma Scale. One that reaches outside it is: Alan Bell palsy.
+        phrases = clinical_phrases(text)
+        results = [
+            result for result in results
+            if result.entity_type not in ("PERSON", "LOCATION")
+            or not any(
+                start <= result.start and result.end <= end for start, end in phrases
+            )
+        ]
+        for result in results:
+            if result.entity_type == "PERSON":
+                result.start = start_of_full_name(text, result.start)
+        results = EntityRecognizer.remove_duplicates(results)
 
         if not results:
             return text
@@ -260,6 +322,12 @@ class Redactor:
         Used when Presidio is not installed.
         """
         redaction_count = 0
+
+        # Street addresses, by the same rules Presidio gets
+        for start, end in reversed(find_addresses(text)):
+            text = f"{text[:start]}[ADDRESS_REDACTED]{text[end:]}"
+            redaction_count += 1
+            self._log_redaction("LOCATION", "[ADDRESS_REDACTED]", source_file)
 
         # SSN: XXX-XX-XXXX
         ssn_pattern = r'\b\d{3}-\d{2}-\d{4}\b'
