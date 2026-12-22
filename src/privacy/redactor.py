@@ -36,6 +36,7 @@ from src.models import RedactionEntry
 from src.privacy.addresses import find_addresses
 from src.privacy.clinical_terms import (
     clinical_phrases,
+    is_clinical,
     people_with_clinical_names,
     start_of_full_name,
 )
@@ -90,6 +91,13 @@ class Redactor:
         Walks through all string values and redacts them.
         Preserves structure and non-string values.
         """
+        # Where the person lives, as typed in Settings. A town or a ZIP alone has no shape to find.
+        demographics = data.get("demographics")
+        if isinstance(demographics, dict) and demographics.get("location"):
+            placeholder = self._get_placeholder("LOCATION")
+            data = {**data, "demographics": {**demographics, "location": placeholder}}
+            self._log_redaction("LOCATION", placeholder, source_file)
+
         return self._walk_and_redact(data, source_file)
 
     def get_redaction_summary(self) -> dict:
@@ -260,15 +268,13 @@ class Redactor:
             score_threshold=0.5,
         )
 
-        # A name inside a clinical phrase is not a person or a place: Bell palsy,
-        # Glasgow Coma Scale. One that reaches outside it is: Alan Bell palsy.
+        # A name in a clinical phrase is not a person or a place: Bell palsy,
+        # Glasgow Coma Scale. With a first name it is: Alan Bell palsy.
         phrases = clinical_phrases(text)
         results = [
             result for result in results
             if result.entity_type not in ("PERSON", "LOCATION")
-            or not any(
-                start <= result.start and result.end <= end for start, end in phrases
-            )
+            or not is_clinical(text, result.start, result.end, phrases)
         ]
         for result in results:
             if result.entity_type == "PERSON":
