@@ -48,6 +48,103 @@ STATE_NAME_TO_ABBR = {
     "wisconsin": "WI", "wyoming": "WY",
 }
 
+STATES_AND_TERRITORIES = {
+    **STATE_NAME_TO_ABBR,
+    "american samoa": "AS", "guam": "GU", "northern mariana islands": "MP",
+    "puerto rico": "PR", "virgin islands": "VI",
+    # Spellings that would be read as Virginia, or as a town called U.S.
+    "w. virginia": "WV", "w virginia": "WV",
+    "w. va": "WV", "w.va": "WV", "w va": "WV", "wva": "WV",
+    "u.s. virgin islands": "VI", "us virgin islands": "VI",
+}
+_ZIP_AND_COUNTRY = (
+    r"(?:\W*\d{5}(?:-\d{4})?)?(?:\W*\b(?:USA?|U\.S\.(?:A\.)?|United States(?: of America)?))?\W*"
+)
+_ENDS_IN_STATE = re.compile(
+    r"(?P<place>.*?)\W*\b(?P<state>"
+    + "|".join([
+        *map(re.escape, STATES_AND_TERRITORIES),
+        *(rf"{a}\.?{b}" for a, b in STATES_AND_TERRITORIES.values()),
+    ])
+    + rf")\b{_ZIP_AND_COUNTRY}",
+    re.IGNORECASE,
+)
+_PLACE_NAME = re.compile(r"(?=.*[^\W\d_]{2})[^\W\d_]+(?:[ .'’&-]+[^\W\d_]+){0,5}\.?")
+_STREET_WORDS = re.compile(
+    r"""
+    # A street, an apartment or a PO box
+    \b(?:
+        street|str|avenue|aven|ave|av|road|rd|drive|dr|boulevard|blvd|ln|ct|pl|plz|terr|
+        cres|xing|parkway|pkway|pkwy|pky|highway|hiway|hwy|freeway|frwy|fwy|expressway|expy|
+        turnpike|tpke|tpk|causeway|cswy|bypass|byp|interstate|route|rte|rt|rr|broadway|
+        calle|avenida|carretera|
+        apartments|apartment|apts|apt|unit|suite|ste(?!\.?[ ](?:genevieve|marie)\b)|
+        room|rm|floor|fl|building|bldg|lot|trailer|trlr|space|spc|basement|bsmt|penthouse|
+        lobby|hangar|office|ofc|rear|upstairs|downstairs|
+        drawer|box(?![ ](?:butte|canyon|elder|springs)\b)
+    )\b
+    # These also start real names (Lane County, St. Louis), so only after the first word
+    | (?<=\W)(?:
+        st(?!\.?[ ](?:clair|croix|joe|john|louis|lucie|paul)\b)|court(?![ ]house\b)|lane|
+        circle|cir|way|place|terrace|ter|square|sq|plaza|trail|trl|pike|alley|aly|
+        loop|row|walk|trace|mews|spur
+    )\b
+    # These also end real names (Birch Run, Honea Path), so only between two words
+    | (?<=\W)(?:run|path|pass|cove|crescent|crossing|hollow|landing)\b(?=\W+\w)
+    # A letter on its own, other than a direction (N. Little Rock) or the O in O Fallon
+    | (?<![\w'’])[^\W\d_nsewo](?![\w'’])
+    # What is left of "Second Fl" when Fl is read as Florida
+    | ^(?:first|second|third|fourth|fifth|ground|main|top|upper|lower)$
+    """,
+    re.IGNORECASE | re.VERBOSE,
+)
+_TOWNS_NAMED_LIKE_STREETS = {
+    "ave maria, fl", "broadway, nc", "broadway, va", "bryans road, md", "central square, ny",
+    "dr. phillips, fl", "federal way, wa", "franklin square, ny", "grand terrace, ca",
+    "gray court, sc", "green cove springs, fl", "indian trail, nc", "johnson lane, nv",
+    "kennett square, pa", "mountlake terrace, wa", "newtown square, pa",
+    "oakbrook terrace, il", "pike road, al", "social circle, ga", "temple terrace, fl",
+    "university place, wa", "washington terrace, ut", "willow street, pa",
+}
+
+NOTHING_SAFE_TO_SEND = (
+    "Your location was not looked up. To protect your privacy, only a county or town "
+    "and its state are ever sent. In Settings, type it like this: Maricopa County, AZ"
+)
+
+
+def public_area(location: str) -> str:
+    """Reduce a typed location to its county or town and state: "Maricopa County, AZ".
+
+    Nothing narrower may leave this Mac or be saved outside the vault. Returns ""
+    unless the text ends in a state with a town or county right before it, or is
+    only a state. A street and a town typed without a comma between them can't be
+    told apart.
+    """
+    parts = [" ".join(part.split()) for part in re.split(r"[,;\n]", location)]
+    while len(parts) > 1 and re.fullmatch(_ZIP_AND_COUNTRY, parts[-1], re.IGNORECASE):
+        parts.pop()
+    *before, last = parts
+    match = _ENDS_IN_STATE.fullmatch(last)
+    if not match:
+        return ""
+    place, state = match["place"], match["state"]
+    if not before and last == state:
+        return state
+    if place and state in ("ct", "Ct", "co", "Co", "mt", "Mt"):
+        return ""  # Without a comma: Oak Court, Maricopa County, Stone Mountain
+
+    if not place and before:
+        place = before[-1]
+    abbreviation = STATES_AND_TERRITORIES.get(state.lower(), state.replace(".", "").upper())
+    area = f"{place}, {abbreviation}"
+    if not _PLACE_NAME.fullmatch(place):
+        return ""
+    if _STREET_WORDS.search(place) and area.lower() not in _TOWNS_NAMED_LIKE_STREETS:
+        return ""
+    return area
+
+
 PUBLIC_FILE_SOURCE_CONFIG: dict[str, dict[str, Any]] = {
     "atsdr_eji": {
         "seed_urls": [
@@ -177,18 +274,22 @@ class EnvironmentalDataSync:
                 if source_id in catalog_map
             ]
 
-        location = self._get_location(profile_data)
+        typed = self._get_location(profile_data)
+        location = public_area(typed)
         location_context = self._load_existing_location_context()
+        # Older versions saved full addresses with the exact spot of the house. Only reuse
+        # a saved place that is already public and doesn't differ from the one typed.
+        saved = location_context.get("original_location", "")
         if (
-            location
-            and location_context.get("original_location")
-            and location_context.get("original_location", "").strip().lower() != location.strip().lower()
+            not saved
+            or saved != public_area(saved)
+            or (typed and saved.lower() != location.lower())
         ):
             location_context = {}
         results = []
 
         if "nominatim_geocoder" in target_ids:
-            nominatim_result = self._sync_nominatim_geocoder(location, force=force)
+            nominatim_result = self._sync_nominatim_geocoder(typed, force=force)
             results.append(nominatim_result)
             if nominatim_result.get("location_context"):
                 location_context = self._merge_location_context(
@@ -197,7 +298,7 @@ class EnvironmentalDataSync:
                 )
 
         if "census_geocoder" in target_ids:
-            census_result = self._sync_census_geocoder(location, location_context, force=force)
+            census_result = self._sync_census_geocoder(typed, location_context, force=force)
             results.append(census_result)
             if census_result.get("location_context"):
                 location_context = self._merge_location_context(
@@ -232,6 +333,7 @@ class EnvironmentalDataSync:
             "synced_at": self._now(),
             "location": location,
             "location_context": location_context,
+            "message": NOTHING_SAFE_TO_SEND if typed and not location else "",
             "results": results,
             "summary": {
                 "requested_sources": len(target_ids),
@@ -246,6 +348,9 @@ class EnvironmentalDataSync:
         source_id = "nominatim_geocoder"
         if not location:
             return self._record_skip(source_id, "No saved location to geocode.")
+        location = public_area(location)
+        if not location:
+            return self._record_skip(source_id, NOTHING_SAFE_TO_SEND)
 
         location_key = self._location_key({"original_location": location}, location)
         cached = self._get_cached_result(source_id, location_key, force=force)
@@ -268,7 +373,8 @@ class EnvironmentalDataSync:
         url = f"https://nominatim.openstreetmap.org/search?{params}"
         headers = {
             "Accept": "application/json",
-            "User-Agent": self._nws_user_agent(),
+            # Without the contact email, which is only for the weather service
+            "User-Agent": "ClinicalIntelligenceHub/1.0",
         }
         payload = self._fetch_json(url, headers=headers)
         if not payload:
@@ -319,6 +425,9 @@ class EnvironmentalDataSync:
         source_id = "census_geocoder"
         if not location:
             return self._record_skip(source_id, "No saved location to geocode.")
+        location = public_area(location)
+        if not location:
+            return self._record_skip(source_id, NOTHING_SAFE_TO_SEND)
 
         location_key = self._location_key(location_context, location)
         cached = self._get_cached_result(source_id, location_key, force=force)
@@ -333,38 +442,6 @@ class EnvironmentalDataSync:
             }
 
         url = self._census_lookup_url(location, location_context)
-        if not url:
-            parsed = self._parse_location_text(location)
-            if parsed:
-                fallback_context = dict(location_context or {})
-                fallback_context.update(parsed)
-                normalized_bundle = self._write_json_snapshot(
-                    source_id,
-                    "location_context.json",
-                    fallback_context,
-                    normalized=True,
-                )
-                update_environmental_manifest_source(
-                    self.data_dir,
-                    source_id,
-                    {
-                        "last_checked": self._now(),
-                        "normalized_path": normalized_bundle["latest_path"],
-                        "coverage_notes": (
-                            "Stored parsed state/county context from the saved location text. "
-                            "Add a ZIP code or street address to unlock tract-level joins."
-                        ),
-                        "location_key": self._location_key(fallback_context, location),
-                    },
-                )
-                return {
-                    "source_id": source_id,
-                    "status": "skipped",
-                    "message": "Location text was parsed, but coordinates were not resolved.",
-                    "location_context": fallback_context,
-                }
-            return self._record_error(source_id, "No usable Census lookup could be built from the saved location.")
-
         payload = self._fetch_json(url)
         if not payload:
             return self._record_error(source_id, "Census geocoder returned no data.")

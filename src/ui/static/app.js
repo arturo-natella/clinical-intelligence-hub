@@ -2633,6 +2633,12 @@ var App = {
                     + result.summary.errors + " errors.";
             }
             await App.loadEnvironmental();
+            // loadEnvironmental rewrites the status line, so this has to come after it
+            if (status && result.message) {
+                status.style.display = "block";
+                status.style.color = "var(--accent-amber)";
+                status.textContent = result.message;
+            }
         } catch (e) {
             if (status) {
                 status.style.display = "block";
