@@ -435,12 +435,15 @@ def test_an_odd_entry_does_not_stop_the_sweep(searched, entry, sent):
     assert searched(entry) == sent
 
 
-@pytest.mark.parametrize("pasted", ["Mild Case ", "mild pain/bad day "])
+@pytest.mark.parametrize("pasted", [
+    pytest.param("Asthma, " + "Mild Case " * 3000, id="a long side note"),
+    pytest.param("mild pain/bad day " * 3000, id="a long name for the redactor"),
+])
 def test_a_pasted_page_does_not_hold_up_the_sweep(with_presidio, pasted):
     monitor = pubmed_monitor.PubMedMonitor()
     monitor._search_term("two words")  # starts everything that is started once
     start = time.perf_counter()
-    monitor._search_term("Asthma, " + pasted * 3000)
+    monitor._search_term(pasted)
 
     assert time.perf_counter() - start < 1
 
