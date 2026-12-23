@@ -9,7 +9,11 @@ are invented.
 import io
 import itertools
 import logging
+import threading
+import time
 import urllib.error
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 
 import pytest
@@ -128,14 +132,22 @@ def rxnorm_has(answers):  # noqa: F811
     return rxnorm_has
 
 
-def test_the_daily_check_tells_of_a_brand_that_rxnorm_retired(run_daily_check, rxnorm_has):
-    rxnorm_has("Vioxx", "BN", "Obsolete")
+@pytest.mark.parametrize("kind, status", [
+    pytest.param("BN", "Obsolete", id="a brand"),
+    pytest.param("IN", "Remapped", id="an ingredient"),
+    pytest.param("PIN", "Obsolete", id="a salt of one"),
+    pytest.param("MIN", "Obsolete", id="several ingredients"),
+])
+def test_the_daily_check_tells_of_a_name_that_rxnorm_retired(
+    run_daily_check, rxnorm_has, kind, status
+):
+    rxnorm_has("Vioxx", kind, status)
 
     found = run_daily_check(medications=[{"name": "Vioxx", "status": "active"}])
     [alert] = from_source(found, "RxNorm")
     assert (alert["severity"], alert["title"], alert["description"]) == (
         "high", "Medication status change: Vioxx",
-        "Vioxx has been marked as 'Obsolete' in RxNorm. "
+        f"Vioxx has been marked as '{status}' in RxNorm. "
         "This may indicate the medication has been discontinued or renamed.",
     )
 
@@ -230,6 +242,25 @@ def test_a_lookup_that_ncbi_refuses_is_made_again(
     asked = [request for request in network.sent_to(NCBI) if f"db={database}" in request.url]
     assert asked[0].url == asked[1].url
     assert clock.now >= refused_at[0] + 2  # what NCBI asks for
+
+
+def test_two_threads_take_turns(monkeypatch):
+    """In the app an analysis and "Sweep Now" can ask at the same time."""
+    asking, overlaps = threading.Lock(), []
+
+    def slow_answer(request, timeout):
+        if not asking.acquire(blocking=False):
+            overlaps.append(request.host)
+            return
+        time.sleep(0.05)  # Long enough for the other one to ask as well
+        asking.release()
+
+    monkeypatch.setattr(urllib.request, "urlopen", slow_answer)
+    question = urllib.request.Request(f"https://{NCBI}/")
+    with ThreadPoolExecutor(2) as threads:
+        [*threads.map(_http.urlopen_in_turn, [question, question])]
+
+    assert overlaps == []
 
 
 # ── Nothing found, or no answer? ────────────────────────────
@@ -383,6 +414,23 @@ def test_a_variant_that_cannot_be_read_costs_no_other(last_line, clinvar_has, an
     assert last_line(**HAS_CYP2C19).endswith(
         " 1 raw, 1 new relevant alerts, 0 entries not looked up, 1 failed lookups (ClinVar 1)"
     )
+
+
+@pytest.mark.parametrize("answer", NO_ANSWER.values(), ids=NO_ANSWER)
+def test_the_log_names_nobody_when_lookups_fail(
+    last_line, instead, with_presidio, caplog, answer  # noqa: F811
+):
+    """Not the medicine either. The questions hold it, and an error can hold the question."""
+    remark = ", prescribed to Margaret Whitcombe"
+    instead("", answer)
+
+    assert "0 entries not looked up, 9 failed lookups" in last_line(
+        medications=[{"name": f"Meclizine{remark}", "status": "active"}],
+        diagnoses=[{"name": f"Gout{remark}", "status": "Active"}],
+        genetics=[{"gene": f"CYP2C19{remark}", "variant": "*2/*2"}],
+    )
+    private = ("Margaret", "Whitcombe", "Meclizine", "Gout", "CYP2C19")
+    assert [name for name in private if name.lower() in caplog.text.lower()] == []
 
 
 def test_the_log_counts_each_service_by_itself(last_line, instead):
