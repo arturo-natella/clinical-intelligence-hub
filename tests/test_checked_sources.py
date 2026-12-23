@@ -328,9 +328,101 @@ PAPERS = [
     "Lancet (London, England), 2021. DOI: 10.1016/S0140-6736(21)00213-0. PMID: 33667417",
 ]
 
-# What the sample patient's findings cite, with the PubMed ID each was found under on December 23, 2026.
+# What the pattern table and the sample patient cite, with the PubMed ID each was found under on December 23, 2026.
 # An invented paper reads just like a real one, so look a new one up before adding it here.
 LOOKED_UP = {
+    # The pattern table, in its order
+    "ATS/ERS/WASOG Statement on Sarcoidosis (Am J Respir Crit Care Med 1999;160:736-755)": "10430755",
+    "Crouser et al., Diagnosis and Detection of Sarcoidosis (Am J Respir Crit Care Med 2020)": "32293205",
+    "2019 EULAR/ACR Classification Criteria for SLE (Ann Rheum Dis 2019;78:1151-1159)": "31383717",
+    "AASLD Practice Guidelines: Diagnosis and Management of Hemochromatosis "
+    "(Hepatology 2011;54:328-343)": "21452290",
+    "EASL Clinical Practice Guidelines (J Hepatol 2022)": "35662478",
+    "2017 International Classification of EDS (Am J Med Genet Part C 2017;175C:8-26)": "28306229",
+    "Beighton Score for hypermobility": "4751776",
+    "2017 Revised McDonald Criteria for Diagnosis of MS (Lancet Neurol 2018;17:162-173)": "29275977",
+    "2016 ACR/EULAR Classification Criteria for Primary Sjögren's Syndrome "
+    "(Ann Rheum Dis 2017;76:9-16)": "27789466",
+    "ACG Clinical Guideline: Diagnosis and Management of Celiac Disease "
+    "(Am J Gastroenterol 2013;108:656-676)": "23609613",
+    "ESPGHAN Guidelines (J Pediatr Gastroenterol Nutr 2020)": "31568151",
+    "Valent et al., Proposed Diagnostic Algorithm for MCAS "
+    "(J Allergy Clin Immunol Pract 2019;7:1125-1133)": "30737190",
+    "Akin et al., Proposed Diagnostic Criteria for MCAS "
+    "(J Allergy Clin Immunol 2010;126:1099-1104)": "21035176",
+    "Heart Rhythm Society Expert Consensus Statement on POTS (Heart Rhythm 2015;12:e41-e63)": "25980576",
+    "Sheldon et al., 2015 HRS Consensus (Heart Rhythm 2015)": "25980576",
+    "EASL Clinical Practice Guidelines: Wilson's Disease (J Hepatol 2012;56:671-685)": "22340672",
+    "AASLD Practice Guidance on Wilson Disease (Hepatology 2023)": "36152019",
+    "Endocrine Society Clinical Practice Guideline: Diagnosis and Treatment of Primary Adrenal Insufficiency "
+    "(J Clin Endocrinol Metab 2016;101:364-389)": "26760044",
+    "Endocrine Society Clinical Practice Guideline: Treatment of Cushing's Syndrome "
+    "(J Clin Endocrinol Metab 2015;100:2807-2831)": "26222757",
+    "Nieman et al., Diagnosis of Cushing's (J Clin Endocrinol Metab 2008;93:1526-1540)": "18334580",
+    "2016 Revisions to the 2010/2011 ACR Fibromyalgia Diagnostic Criteria "
+    "(Semin Arthritis Rheum 2016;46:319-329)": "27916278",
+    "Wolfe et al., 2010 ACR Preliminary Criteria (Arthritis Care Res 2010;62:600-610)": "20461783",
+    "IOM (NAM) Report: Beyond Myalgic Encephalomyelitis/Chronic Fatigue Syndrome: Redefining an Illness "
+    "(National Academies Press, 2015)": "25695122",
+    "Fukuda et al., CDC Criteria (Ann Intern Med 1994;121:953-959)": "7978722",
+    "2023 ACR/EULAR Antiphospholipid Syndrome Classification Criteria "
+    "(Ann Rheum Dis 2023;82:1258-1270); supersedes 2006 Revised Sapporo Criteria": "37640450",
+    "International Criteria for Behçet's Disease (ICBD) "
+    "(J Eur Acad Dermatol Venereol 2014;28:338-347)": "23441863",
+    "ISG Criteria for Behçet's (Lancet 1990;335:1078-1080)": "1970380",
+    "NCCN Guidelines for Systemic Light Chain Amyloidosis": "36652935",
+    "Gillmore et al., Nonbiopsy Diagnosis of Cardiac Transthyretin Amyloidosis "
+    "(Circulation 2016;133:2404-2412)": "27143678",
+    "ATA Guidelines for Hyperthyroidism and Thyrotoxicosis (Thyroid 2016;26:1343-1421)": "27521067",
+    "ETA/EUGOGO Guidelines for the Management of Graves' Orbitopathy (Eur Thyroid J 2016;5:9-26)": "27099835",
+    "ACG Clinical Guidelines: Ulcerative Colitis (Am J Gastroenterol 2019;114:384-413)": "30840605",
+    "ACG Clinical Guidelines: Management of Crohn's Disease (Am J Gastroenterol 2018;113:481-517)": "29610508",
+    "2022 ACR/EULAR Classification Criteria for ANCA-Associated Vasculitis: EGPA, GPA, and MPA "
+    "(Ann Rheum Dis 2022;81:309-314, 315-320, 321-326)": "35110334, 35110333 and 35110332",
+    "Revised Chapel Hill Consensus Conference Nomenclature (Arthritis Rheum 2013;65:1-11)": "23045170",
+    "Fourth International Workshop on Asymptomatic Primary Hyperparathyroidism "
+    "(J Clin Endocrinol Metab 2014;99:3580-3594)": "25162667",
+    "AAES Guidelines for Definitive Management of Primary Hyperparathyroidism "
+    "(JAMA Surg 2016;151:959-968)": "27532368",
+    "2013 ACR/EULAR Classification Criteria for Systemic Sclerosis "
+    "(Ann Rheum Dis 2013;72:1747-1755)": "24092682",
+    "Langan RC, Goodbred AJ, Vitamin B12 Deficiency: Recognition and Management "
+    "(Am Fam Physician 2017;96:384-389)": "28925645",
+    "Camaschella C, Iron-Deficiency Anemia (NEJM 2015;372:1832-1843)": "25946282",
+    "Endocrine Society Clinical Practice Guideline: Vitamin D Deficiency "
+    "(J Clin Endocrinol Metab 2011;96:1911-1930; updated 2024)": "21646368",
+    "AASM Clinical Practice Guideline for Diagnostic Testing for OSA "
+    "(J Clin Sleep Med 2017;13:479-504)": "28162150",
+    "AHA Scientific Statement on Sleep Apnea and CV Disease (Circulation 2021;144:e56-e67)": "34148375",
+    "Darnell RB, Posner JB, Paraneoplastic Syndromes (NEJM 2003;349:1543-1554)": "14561798",
+    "Graus F et al., Updated Diagnostic Criteria for Paraneoplastic Neurologic Syndromes "
+    "(Neurol Neuroimmunol Neuroinflamm 2021;8:e1014)": "34006622",
+    "Revised Ghent Nosology for Marfan Syndrome (J Med Genet 2010;47:476-485)": "20591885",
+    "2022 ACC/AHA Guideline for the Diagnosis and Management of Aortic Disease": "36322642",
+    "Hauptman M et al., An Update on Childhood Lead Poisoning (Clin Ped Emerg Med 2017;18:181-192)": "29056870",
+    "IDSA/AAN/ACR 2020 Guidelines for Prevention, Diagnosis, and Treatment of Lyme Disease "
+    "(Clin Infect Dis 2021;72:e1-e48)": "33417672",
+    "ATA Guidelines for Treatment of Hypothyroidism (Thyroid 2014;24:1670-1751)": "25266247",
+    "Garber JR et al., Clinical Practice Guidelines for Hypothyroidism in Adults "
+    "(Endocr Pract 2012;18:988-1028)": "23246686",
+    "Endocrine Society Clinical Practice Guideline: Pheochromocytoma and Paraganglioma "
+    "(J Clin Endocrinol Metab 2014;99:1915-1942)": "24893135",
+    "Bohan & Peter Criteria (NEJM 1975;292:344-347, 403-407)": "1090839 and 1089199",
+    "2017 EULAR/ACR Classification Criteria for Idiopathic Inflammatory Myopathies "
+    "(Ann Rheum Dis 2017;76:1955-1964)": "29079590",
+    "2022 ACR/EULAR Classification Criteria for GPA (Ann Rheum Dis 2022;81:315-320)": "35110333",
+    "Revised Chapel Hill Nomenclature (Arthritis Rheum 2013;65:1-11)": "23045170",
+    "Budapest Criteria for CRPS (Pain 2010;150:268-274)": "20493633",
+    "AGS Beers Criteria for Potentially Inappropriate Medication Use in Older Adults "
+    "(J Am Geriatr Soc 2023;71:2052-2081)": "37139824",
+    "STOPP/START Criteria v3 (Eur Geriatr Med 2023;14:625-632)": "37256475",
+    "Nikaki K, Gupte GL, Assessment of Intestinal Malabsorption "
+    "(Best Pract Res Clin Gastroenterol 2016;30:225-235)": "27086887",
+    "International Evidence-Based Guideline for PCOS (2023 Update, Monash University/ESHRE)": "37589624",
+    "Rotterdam Criteria (Fertil Steril 2004;81:19-25)": "14711538",
+    "Curacao Criteria for HHT (Am J Med Genet 2000;91:66-67)": "10751092",
+    "Second International Guidelines for HHT (Ann Intern Med 2020;173:989-1001)": "32894695",
+    # The sample patient
     "ADA Standards of Care in Diabetes (Diabetes Care 2025)": "39651982",
     "ACC/AHA Guideline for Management of Heart Failure (Circulation 2022)": "35363499",
     "KDIGO Clinical Practice Guideline for CKD (Kidney Int 2024)": "38490803",
@@ -340,23 +432,6 @@ LOOKED_UP = {
     "ADA Standards of Care: Retinopathy, Neuropathy, and Foot Care (Diabetes Care 2025)": "39651973",
     "AAO Preferred Practice Pattern: Diabetic Retinopathy (Ophthalmology 2020)": "31757498",
     "ADA Position Statement: Diabetic Neuropathy (Diabetes Care 2017;40:136-154)": "27999003",
-    # From the pattern table
-    "Langan RC, Goodbred AJ, Vitamin B12 Deficiency: Recognition and Management "
-    "(Am Fam Physician 2017;96:384-389)": "28925645",
-    "Endocrine Society Clinical Practice Guideline: Vitamin D Deficiency "
-    "(J Clin Endocrinol Metab 2011;96:1911-1930; updated 2024)": "21646368",
-    "AASM Clinical Practice Guideline for Diagnostic Testing for OSA (J Clin Sleep Med 2017;13:479-504)": "28162150",
-    "AHA Scientific Statement on Sleep Apnea and CV Disease (Circulation 2021;144:e56-e67)": "34148375",
-    "2017 Revised McDonald Criteria for Diagnosis of MS (Lancet Neurol 2018;17:162-173)": "29275977",
-    "2016 ACR/EULAR Classification Criteria for Primary Sjögren's Syndrome (Ann Rheum Dis 2017;76:9-16)": "27789466",
-    "Heart Rhythm Society Expert Consensus Statement on POTS (Heart Rhythm 2015;12:e41-e63)": "25980576",
-    "Sheldon et al., 2015 HRS Consensus (Heart Rhythm 2015)": "25980576",
-    "2016 Revisions to the 2010/2011 ACR Fibromyalgia Diagnostic Criteria "
-    "(Semin Arthritis Rheum 2016;46:319-329)": "27916278",
-    "Wolfe et al., 2010 ACR Preliminary Criteria (Arthritis Care Res 2010;62:600-610)": "20461783",
-    "Hauptman M et al., An Update on Childhood Lead Poisoning (Clin Ped Emerg Med 2017;18:181-192)": "29056870",
-    "Nikaki K, Gupte GL, Assessment of Intestinal Malabsorption "
-    "(Best Pract Res Clin Gastroenterol 2016;30:225-235)": "27086887",
     # Short names
     "ADA Standards of Care 2025": "39651982",
     "ACC/AHA Heart Failure Guidelines": "35363499",
@@ -368,8 +443,9 @@ LOOKED_UP = {
     "ADA Diabetic Neuropathy Position Statement": "27999003",
     "CREDENCE/DAPA-CKD trials": "30990260 and 32970396",
     "CPIC Guideline 2022": "35152405",
-    # Not journal papers, so not in PubMed. Found on their publishers' own sites.
-    "BMJ Best Practice: Vitamin B12 Deficiency (2024)": "bestpractice.bmj.com/topics/en-gb/822",
+    # Not in PubMed. Found on their publishers' own sites.
+    "BMJ Best Practice: Vitamin B12 Deficiency": "bestpractice.bmj.com/topics/en-gb/822",
+    "WHO Global Anaemia Estimates (2021)": "who.int/data/gho/data/themes/topics/anaemia_in_women_and_children",
     "CDC/ATSDR Toxicological Profile for Lead (2020)": "atsdr.cdc.gov/ToxProfiles/tp13.pdf",
 }
 
@@ -389,13 +465,26 @@ def test_the_sample_patients_papers_match_their_pubmed_records(sample_patient, t
     assert printed == [f"{number}. {paper}" for number, paper in enumerate(PAPERS, 1)]
 
 
+def sources(text):
+    """One by one. "; updated 2024" is a claim about the source before it, so it stays with that one."""
+    return re.split(r"; (?=[A-Z0-9])", text)
+
+
+def test_every_source_in_the_pattern_table_was_looked_up():
+    named = {
+        source for condition in cross_specialty.SYSTEMIC_DISEASE_TRIADS.values()
+        for source in sources(condition["diagnostic_source"])
+    }
+    assert sorted(named - set(LOOKED_UP)) == [], "look these up in PubMed first"
+
+
 def test_every_source_named_for_the_sample_patient_was_looked_up(sample_patient):
     findings = app_module.app.test_client().get("/api/cross-disciplinary").get_json()
 
     assert {finding["connection_type"] for finding in findings} == {"cloud_analysis", "pattern_database"}
     named = {post["source"] for post in sample_patient["analysis"]["community_insights"]}
     for finding in findings:
-        named.update(re.split(r"; (?=[A-Z0-9])", finding["diagnostic_source"]))
+        named.update(sources(finding["diagnostic_source"]))
         if finding["connection_type"] == "cloud_analysis":
             named.update(finding["evidence_source"].split(", "))
     assert sorted(named - set(LOOKED_UP)) == [], "look these up in PubMed first"

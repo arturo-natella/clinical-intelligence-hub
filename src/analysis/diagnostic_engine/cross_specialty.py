@@ -192,8 +192,8 @@ SYSTEMIC_DISEASE_TRIADS = {
         "diagnostic_source": (
             "Valent et al., Proposed Diagnostic Algorithm for MCAS "
             "(J Allergy Clin Immunol Pract 2019;7:1125-1133); "
-            "Akin et al., MCAS Consensus Criteria (J Allergy Clin "
-            "Immunol 2010;126:1099-1104)"
+            "Akin et al., Proposed Diagnostic Criteria for MCAS "
+            "(J Allergy Clin Immunol 2010;126:1099-1104)"
         ),
     },
     "POTS (Postural Orthostatic Tachycardia Syndrome)": {
@@ -401,9 +401,9 @@ SYSTEMIC_DISEASE_TRIADS = {
             "hyperthyroid symptoms."
         ),
         "diagnostic_source": (
-            "ATA/AACE Guidelines for Hyperthyroidism and Thyrotoxicosis "
-            "(Thyroid 2016;26:1343-1421); EUGOGO Consensus Statement "
-            "on Graves' Orbitopathy (Eur J Endocrinol 2016;174:G1-G39)"
+            "ATA Guidelines for Hyperthyroidism and Thyrotoxicosis "
+            "(Thyroid 2016;26:1343-1421); ETA/EUGOGO Guidelines for the "
+            "Management of Graves' Orbitopathy (Eur Thyroid J 2016;5:9-26)"
         ),
     },
     "Inflammatory Bowel Disease (IBD)": {
@@ -447,7 +447,8 @@ SYSTEMIC_DISEASE_TRIADS = {
         ),
         "diagnostic_source": (
             "2022 ACR/EULAR Classification Criteria for ANCA-Associated "
-            "Vasculitis (Ann Rheum Dis 2022;81:1616-1625); Revised "
+            "Vasculitis: EGPA, GPA, and MPA (Ann Rheum Dis 2022;81:"
+            "309-314, 315-320, 321-326); Revised "
             "Chapel Hill Consensus Conference Nomenclature (Arthritis "
             "Rheum 2013;65:1-11)"
         ),
@@ -471,8 +472,8 @@ SYSTEMIC_DISEASE_TRIADS = {
         "diagnostic_source": (
             "Fourth International Workshop on Asymptomatic Primary "
             "Hyperparathyroidism (J Clin Endocrinol Metab 2014;99:"
-            "3580-3594); AAES Guidelines for Definitive Management "
-            "(Ann Surg 2016;264:919-929)"
+            "3580-3594); AAES Guidelines for Definitive Management of "
+            "Primary Hyperparathyroidism (JAMA Surg 2016;151:959-968)"
         ),
     },
     "Systemic Sclerosis (Scleroderma)": {
@@ -518,7 +519,7 @@ SYSTEMIC_DISEASE_TRIADS = {
             "depression, and a hematologist sees anemia."
         ),
         "diagnostic_source": (
-            "BMJ Best Practice: Vitamin B12 Deficiency (2024); "
+            "BMJ Best Practice: Vitamin B12 Deficiency; "
             "Langan RC, Goodbred AJ, Vitamin B12 Deficiency: "
             "Recognition and Management (Am Fam Physician 2017;"
             "96:384-389)"
@@ -614,8 +615,8 @@ SYSTEMIC_DISEASE_TRIADS = {
         "diagnostic_source": (
             "Darnell RB, Posner JB, Paraneoplastic Syndromes (NEJM "
             "2003;349:1543-1554); Graus F et al., Updated Diagnostic "
-            "Criteria for Paraneoplastic Neurological Syndromes "
-            "(Neurology 2021;96:e1-e14)"
+            "Criteria for Paraneoplastic Neurologic Syndromes "
+            "(Neurol Neuroimmunol Neuroinflamm 2021;8:e1014)"
         ),
     },
 
@@ -740,7 +741,7 @@ SYSTEMIC_DISEASE_TRIADS = {
         "diagnostic_source": (
             "Endocrine Society Clinical Practice Guideline: "
             "Pheochromocytoma and Paraganglioma (J Clin Endocrinol "
-            "Metab 2014;99:1915-1942; updated 2024)"
+            "Metab 2014;99:1915-1942)"
         ),
     },
 
@@ -810,9 +811,7 @@ SYSTEMIC_DISEASE_TRIADS = {
             "dismissed or misdiagnosed across multiple specialists."
         ),
         "diagnostic_source": (
-            "Budapest Criteria for CRPS (Pain 2010;150:268-274); "
-            "Harden RN et al., Validation of Proposed Diagnostic "
-            "Criteria (Pain Med 2010;11:1257-1268)"
+            "Budapest Criteria for CRPS (Pain 2010;150:268-274)"
         ),
     },
 
@@ -837,7 +836,8 @@ SYSTEMIC_DISEASE_TRIADS = {
         "diagnostic_source": (
             "AGS Beers Criteria for Potentially Inappropriate "
             "Medication Use in Older Adults (J Am Geriatr Soc 2023;"
-            "71:2052-2095); STOPP/START Criteria v3 (Age Ageing 2023)"
+            "71:2052-2081); STOPP/START Criteria v3 (Eur Geriatr Med "
+            "2023;14:625-632)"
         ),
     },
 
