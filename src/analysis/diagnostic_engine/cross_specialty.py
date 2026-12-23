@@ -585,7 +585,7 @@ SYSTEMIC_DISEASE_TRIADS = {
         ),
         "diagnostic_source": (
             "AASM Clinical Practice Guideline for Diagnostic Testing "
-            "for OSA (J Clin Sleep Med 2017;13:479-504); AHA/ACC "
+            "for OSA (J Clin Sleep Med 2017;13:479-504); AHA "
             "Scientific Statement on Sleep Apnea and CV Disease "
             "(Circulation 2021;144:e56-e67)"
         ),
@@ -858,8 +858,8 @@ SYSTEMIC_DISEASE_TRIADS = {
             "be celiac disease, Crohn's, or pancreatic insufficiency."
         ),
         "diagnostic_source": (
-            "AGA Clinical Practice Update on Small Intestinal "
-            "Malabsorption (Gastroenterology 2021;160:1163-1174)"
+            "Nikaki K, Gupte GL, Assessment of Intestinal Malabsorption "
+            "(Best Pract Res Clin Gastroenterol 2016;30:225-235)"
         ),
     },
 
@@ -1098,12 +1098,12 @@ class CrossSpecialtyEngine:
     # ── PubMed Client ──────────────────────────────────────
 
     def _get_pubmed_client(self):
-        """Get PubMed client for citation verification. Returns None on failure."""
+        """Get PubMed client for the article search. Returns None on failure."""
         try:
             from src.validation.pubmed import PubMedClient
             return PubMedClient()
         except Exception:
-            logger.debug("PubMed client unavailable for verification")
+            logger.debug("PubMed client unavailable")
             return None
 
     # ── Local Pattern Discovery ───────────────────────────
@@ -1123,6 +1123,9 @@ class CrossSpecialtyEngine:
         corpus_summary = ", ".join(set(corpus))[:3000]
         already_found = [a["disease"] for a in existing_alerts]
 
+        # The model can't look anything up, so it isn't asked for sources: it
+        # makes them up. "Do not name" stays in the description line: ending
+        # on a "do not" rule made medgemma:4b return nothing far more often.
         prompt = (
             "You are a cross-specialty medical analyst. Below are clinical "
             "findings from a patient's records. Identify any SYSTEMIC diseases "
@@ -1137,20 +1140,11 @@ class CrossSpecialtyEngine:
             "- evidence: which patient findings support this (array of strings)\n"
             "- description: plain English explanation written at a 6th grade "
             "reading level. Start with 'Here\u2019s something we found.' and "
-            "explain what it means in simple terms.\n"
-            "- sources: array of specific medical sources you drew from. "
-            "REQUIRED. Must be real, verifiable sources such as:\n"
-            "  * Clinical practice guidelines (ADA, ACC/AHA, CPIC, USPSTF, KDIGO, etc.)\n"
-            "  * Peer-reviewed journals (NEJM, JAMA, Lancet, BMJ, etc.)\n"
-            "  * Medical reference databases (UpToDate, DynaMed)\n"
-            "  * Standard medical criteria (DSM-5, Rome IV, ACR criteria, etc.)\n"
-            "- evidence_strength: 'strong' (RCTs, meta-analyses, major guidelines), "
-            "'moderate' (cohort studies, smaller guidelines), or "
-            "'emerging' (case series, expert opinion)\n\n"
+            "explain what it means in simple terms. Do not name guidelines, "
+            "studies, journals or organizations.\n\n"
             "Return as JSON array. If nothing new found, return [].\n"
             "CRITICAL: Only suggest conditions with genuine clinical basis "
-            "in the patient's data. Every suggestion MUST include at least "
-            "one citable medical source. Do NOT speculate or fabricate sources."
+            "in the patient's data."
         )
 
         try:
@@ -1171,8 +1165,8 @@ class CrossSpecialtyEngine:
                 return []
             ai_alerts = []
 
-            # PubMed verification — check if real literature supports
-            # each local-model suggestion (filters to reviews + trials only)
+            # PubMed search: finds review articles on the condition. It checks
+            # neither the suggestion nor whether it fits this patient.
             pubmed = self._get_pubmed_client()
 
             for s in suggestions[:3]:  # Cap at 3 AI-discovered conditions
@@ -1182,15 +1176,7 @@ class CrossSpecialtyEngine:
                 if not disease or disease in already_found:
                     continue
 
-                sources = s.get("sources", [])
-                strength = s.get("evidence_strength", "moderate")
-                source_text = (
-                    ", ".join(sources) if sources
-                    else "Local pattern analysis"
-                )
-
-                # ── PubMed Verification ──────────────────────
-                pubmed_verified = False
+                pubmed_verified = False  # True only means the search found articles
                 pubmed_citations = []
                 if pubmed:
                     specialties = s.get("specialties", [])
@@ -1212,7 +1198,7 @@ class CrossSpecialtyEngine:
                             ]
                     except Exception as e:
                         logger.debug(
-                            "PubMed verification failed (error_type=%s)",
+                            "PubMed search failed (error_type=%s)",
                             type(e).__name__,
                         )
 
@@ -1228,8 +1214,6 @@ class CrossSpecialtyEngine:
                     "total_hits": len(s.get("evidence", [])),
                     "total_possible": 0,
                     "threshold": 0,
-                    "evidence_source": source_text,
-                    "evidence_strength": strength,
                     "pubmed_verified": pubmed_verified,
                     "pubmed_citations": pubmed_citations,
                     "recommendation": (

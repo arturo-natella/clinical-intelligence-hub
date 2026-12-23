@@ -1,0 +1,332 @@
+"""
+A source may be shown as evidence only if somebody could check it.
+
+The local model cannot look anything up, so a source it names is only its memory. It may reach
+neither the Word report nor the connection map. The sample patient's papers must be real ones.
+The patient in the first half is made up, and nothing here touches the network.
+"""
+
+import json
+import re
+import shutil
+import socket
+import subprocess
+from pathlib import Path
+from types import SimpleNamespace
+
+import docx
+import pytest
+
+import src.analysis.deep_insights as deep_insights
+import src.analysis.diagnostic_engine.cross_specialty as cross_specialty
+import src.ui.app as app_module
+from src.analysis.crossdisc_merge import merge_connections
+from src.models import LiteratureCitation, PatientProfile
+from src.report.builder import ReportBuilder
+
+MAP_JS = Path(__file__).parents[1] / "src/ui/static/js/crossdisc_graph.js"
+
+
+@pytest.fixture(autouse=True)
+def no_network(monkeypatch):
+    def refuse(*args, **kwargs):
+        raise OSError("these tests stay off the network")
+
+    monkeypatch.setattr(socket, "getaddrinfo", refuse)
+
+
+# ── What the reader sees ────────────────────────────────────
+
+
+def report_lines(patient, tmp_path):
+    """The lines of the Word report, built the way the app builds it."""
+    path = tmp_path / "report.docx"
+    profile = PatientProfile.model_validate(app_module._prepare_demo_for_model(patient))
+    ReportBuilder().generate(profile, path)
+    return [paragraph.text.strip() for paragraph in docx.Document(str(path)).paragraphs]
+
+
+def under(report, title):
+    """The report's lines about one finding."""
+    start = report.index(f"🟡 {title}")
+    return report[start:report.index("", start)]
+
+
+PAGE = r"""
+class Element {
+    constructor(text = "") { this.own = text; this.children = []; this.style = {}; }
+    get firstChild() { return this.children[0]; }
+    appendChild(child) { this.children.push(child); return child; }
+    removeChild(child) { this.children.splice(this.children.indexOf(child), 1); }
+    setAttribute() {}
+    set textContent(text) { this.own = String(text); this.children = []; }
+    get textContent() {
+        return [this.own, ...this.children.map((c) => c.textContent)].filter(Boolean).join("\n");
+    }
+}
+const page = new Element();
+page.id = "map";
+const find = (node, id) => node.id === id ? node : node.children.map((c) => find(c, id)).find(Boolean);
+const document = {
+    createElement: () => new Element(),
+    createTextNode: (text) => new Element(text),
+    getElementById: (id) => find(page, id),
+};
+const fetch = () => new Promise(() => {});
+"""
+
+
+def on_the_map(findings):
+    """The words the connection map shows before a click, then for each finding."""
+    if not shutil.which("node"):
+        pytest.skip("Node unavailable")
+    script = PAGE + MAP_JS.read_text() + f"""
+CrossDiscGraph._renderD3 = () => {{}};  // draws the dots and lines
+const findings = {json.dumps(findings)};
+CrossDiscGraph.render("map", findings);
+const shown = {{ "": page.textContent }};
+for (const finding of findings) {{
+    CrossDiscGraph._showDetail(finding);
+    shown[finding.title] = find(page, "crossdisc-detail").textContent;
+}}
+process.stdout.write(JSON.stringify(shown));
+"""
+    result = subprocess.run(["node"], input=script, capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)
+
+
+# ── The local model's suggestions ───────────────────────────
+
+FROM_MEMORY = "KDIGO guideline 2021"
+REVIEW = LiteratureCitation(
+    title="An Invented Review of Vasculitis", journal="Journal of Examples", year=2020, pubmed_id="1"
+)
+
+
+@pytest.fixture
+def local_model(monkeypatch):
+    """Suggests two conditions and names a source for both. PubMed has a review on the first."""
+    prompts = []
+
+    def answer(prompt, **kwargs):
+        prompts.append(prompt)
+        return json.dumps([
+            {
+                "disease": disease, "specialties": ["Rheumatology", "Pulmonology"],
+                "evidence": ["invented finding"], "description": "Here's something we found.",
+                "sources": [FROM_MEMORY], "evidence_strength": "strong",
+            }
+            for disease in ("Vasculitis", "Sarcoidosis")
+        ])
+
+    pubmed = SimpleNamespace(
+        search_cross_disciplinary=lambda condition, specialty: [REVIEW] * (condition == "Vasculitis")
+    )
+    monkeypatch.setattr(cross_specialty, "call_local_text_model", answer)
+    monkeypatch.setattr(cross_specialty.CrossSpecialtyEngine, "_get_pubmed_client", lambda self: pubmed)
+    return prompts
+
+
+def invented_patient(**analysis):
+    """Enough findings for the local model to be asked, none of them in the pattern table."""
+    names = [f"Invented condition {letter}" for letter in "ABCDE"]
+    return {
+        "clinical_timeline": {"diagnoses": [{"name": name, "status": "Active"} for name in names]},
+        "analysis": analysis,
+    }
+
+
+@pytest.fixture
+def shown(local_model, tmp_path):
+    patient = invented_patient()
+    found, _ = deep_insights.compute_deep_insight(patient, "cross_specialty")
+    return SimpleNamespace(
+        report=report_lines(patient, tmp_path),
+        map=on_the_map(merge_connections([], found["connections"])),
+    )
+
+
+def test_the_local_model_is_not_asked_for_sources(local_model):
+    deep_insights.compute_deep_insight(invented_patient(), "cross_specialty")
+
+    [prompt] = local_model
+    assert re.findall(r"^- (\w+):", prompt, re.M) == ["disease", "specialties", "evidence", "description"]
+    assert "Do not name guidelines, studies, journals or organizations." in prompt
+
+
+def test_a_source_the_local_model_names_anyway_is_shown_nowhere(shown):
+    for words in ("\n".join(shown.report), "\n".join(shown.map.values())):
+        assert "Vasculitis" in words and "Sarcoidosis" in words
+        assert FROM_MEMORY not in words
+
+
+def test_the_report_says_only_what_was_checked(shown):
+    with_articles, without = under(shown.report, "Vasculitis"), under(shown.report, "Sarcoidosis")
+
+    assert not [line for line in shown.report if "PubMed-checked" in line or "checked against PubMed" in line]
+    for finding in (with_articles, without):
+        assert "Identified by: Local AI suggestion (not verified)" in finding
+    assert (
+        "Related articles, not checked against your records: "
+        "An Invented Review of Vasculitis (Journal of Examples, 2020)"
+    ) in with_articles
+    assert not [line for line in without if "articles" in line or "literature" in line]
+
+
+def test_the_map_says_only_what_was_checked(shown):
+    with_articles, without = shown.map["Vasculitis"], shown.map["Sarcoidosis"]
+
+    assert "verified" not in "\n".join(shown.map.values()).lower()
+    for finding in (with_articles, without):
+        assert "AI suggested" in finding and "AI suggestion only" in finding
+        assert "nobody has checked its suggestion" in finding
+    assert "An Invented Review of Vasculitis — Journal of Examples (2020) [PMID:1]" in with_articles
+    assert "Nobody has checked whether they apply to you" in with_articles
+    assert "Supporting literature" not in with_articles
+    assert "PubMed" not in without
+
+
+CLOUD_FINDING = {
+    "title": "Vasculitis", "description": "Found by the cloud analysis.", "severity": "moderate",
+    "specialties": ["Rheumatology"], "patient_data_points": [], "connection_type": "cloud_analysis",
+}
+
+
+def test_articles_from_a_search_are_not_called_support_for_a_cloud_finding(local_model, tmp_path):
+    patient = invented_patient(cross_disciplinary=[CLOUD_FINDING])
+    deep_insights.compute_deep_insight(patient, "cross_specialty")
+
+    finding = under(report_lines(patient, tmp_path), "Vasculitis")
+
+    assert [line for line in finding if REVIEW.title in line]
+    assert not [line for line in finding if line.startswith("Supporting literature")]
+
+
+# Saved while the model still had to name its sources.
+SAVED_EARLIER = {
+    "type": "ai_discovered_correlation", "connection_type": "local_ai", "disease": "Vasculitis",
+    "specialties": ["Rheumatology"], "severity": "moderate", "description": "Here's something we found.",
+    "matched_symptoms": ["invented finding"], "evidence_source": FROM_MEMORY, "evidence_strength": "strong",
+    "pubmed_verified": False, "pubmed_citations": [],
+}
+
+
+@pytest.mark.parametrize("cloud_findings", [[], [CLOUD_FINDING]], ids=["on its own", "also found by the cloud"])
+def test_a_source_saved_earlier_is_not_shown_either(cloud_findings):
+    findings = merge_connections(cloud_findings, [SAVED_EARLIER])
+
+    assert [finding["title"] for finding in findings] == ["Vasculitis"]
+    assert FROM_MEMORY not in json.dumps(findings)
+
+
+def test_the_pattern_tables_own_source_is_kept():
+    from_the_table = {
+        "type": "systemic_correlation", "connection_type": "pattern_database", "disease": "Vasculitis",
+        "evidence_source": "The app's own pattern table",
+    }
+    [finding] = merge_connections([], [from_the_table])
+    assert finding["evidence_source"] == "The app's own pattern table"
+
+
+def test_suggestions_saved_earlier_are_computed_again(local_model):
+    patient = invented_patient()
+    inputs = deep_insights._relevant_inputs(patient, "cross_specialty")
+    patient["analysis"]["cross_specialty_patterns"] = {
+        "insight_type": "cross_specialty", "generated_at": "2026-12-01T00:00:00", "provenance": [],
+        "input_fingerprint": deep_insights._fingerprint({"engine": 2, **inputs}),
+        "data": {"connections": [SAVED_EARLIER]},
+    }
+
+    found, changed = deep_insights.compute_deep_insight(patient, "cross_specialty")
+
+    assert changed and FROM_MEMORY not in json.dumps(found)
+
+
+# ── The sample patient ──────────────────────────────────────
+
+# As the report prints them, copied from their PubMed records on December 23, 2026.
+PAPERS = [
+    "Zinman B et al. Empagliflozin, Cardiovascular Outcomes, and Mortality in Type 2 Diabetes. "
+    "The New England journal of medicine, 2015. DOI: 10.1056/NEJMoa1504720. PMID: 26378978",
+    "Cooper-DeHoff RM et al. The Clinical Pharmacogenetics Implementation Consortium Guideline for "
+    "SLCO1B1, ABCG2, and CYP2C9 genotypes and Statin-Associated Musculoskeletal Symptoms. "
+    "Clinical pharmacology and therapeutics, 2022. DOI: 10.1002/cpt.2557. PMID: 35152405",
+    "American Diabetes Association Professional Practice Committee. 9. Pharmacologic Approaches to "
+    "Glycemic Treatment: Standards of Care in Diabetes-2025. "
+    "Diabetes care, 2025. DOI: 10.2337/dc25-S009. PMID: 39651989",
+    "Pop-Busui R et al. Diabetic Neuropathy: A Position Statement by the American Diabetes Association. "
+    "Diabetes care, 2017. DOI: 10.2337/dc16-2042. PMID: 27999003",
+    "Davies M et al. Semaglutide 2·4 mg once a week in adults with overweight or obesity, and type 2 "
+    "diabetes (STEP 2): a randomised, double-blind, double-dummy, placebo-controlled, phase 3 trial. "
+    "Lancet (London, England), 2021. DOI: 10.1016/S0140-6736(21)00213-0. PMID: 33667417",
+]
+
+# What the sample patient's findings cite, with the PubMed ID each was found under on December 23, 2026.
+# An invented paper reads just like a real one, so look a new one up before adding it here.
+LOOKED_UP = {
+    "ADA Standards of Care in Diabetes (Diabetes Care 2025)": "39651982",
+    "ACC/AHA Guideline for Management of Heart Failure (Circulation 2022)": "35363499",
+    "KDIGO Clinical Practice Guideline for CKD (Kidney Int 2024)": "38490803",
+    "AHA/NHLBI Scientific Statement on Metabolic Syndrome (Circulation 2005;112:2735-2752)": "16157765",
+    "ADA/EASD Consensus Report on T2DM Management (Diabetes Care 2022)": "36148880",
+    "AASLD Practice Guidance on NAFLD (Hepatology 2023)": "36727674",
+    "ADA Standards of Care: Retinopathy, Neuropathy, and Foot Care (Diabetes Care 2025)": "39651973",
+    "AAO Preferred Practice Pattern: Diabetic Retinopathy (Ophthalmology 2020)": "31757498",
+    "ADA Position Statement: Diabetic Neuropathy (Diabetes Care 2017;40:136-154)": "27999003",
+    # From the pattern table
+    "Langan RC, Goodbred AJ, Vitamin B12 Deficiency: Recognition and Management "
+    "(Am Fam Physician 2017;96:384-389)": "28925645",
+    "Endocrine Society Clinical Practice Guideline: Vitamin D Deficiency "
+    "(J Clin Endocrinol Metab 2011;96:1911-1930; updated 2024)": "21646368",
+    "AASM Clinical Practice Guideline for Diagnostic Testing for OSA (J Clin Sleep Med 2017;13:479-504)": "28162150",
+    "AHA Scientific Statement on Sleep Apnea and CV Disease (Circulation 2021;144:e56-e67)": "34148375",
+    "2017 Revised McDonald Criteria for Diagnosis of MS (Lancet Neurol 2018;17:162-173)": "29275977",
+    "2016 ACR/EULAR Classification Criteria for Primary Sjögren's Syndrome (Ann Rheum Dis 2017;76:9-16)": "27789466",
+    "Heart Rhythm Society Expert Consensus Statement on POTS (Heart Rhythm 2015;12:e41-e63)": "25980576",
+    "Sheldon et al., 2015 HRS Consensus (Heart Rhythm 2015)": "25980576",
+    "2016 Revisions to the 2010/2011 ACR Fibromyalgia Diagnostic Criteria "
+    "(Semin Arthritis Rheum 2016;46:319-329)": "27916278",
+    "Wolfe et al., 2010 ACR Preliminary Criteria (Arthritis Care Res 2010;62:600-610)": "20461783",
+    "Hauptman M et al., An Update on Childhood Lead Poisoning (Clin Ped Emerg Med 2017;18:181-192)": "29056870",
+    "Nikaki K, Gupte GL, Assessment of Intestinal Malabsorption "
+    "(Best Pract Res Clin Gastroenterol 2016;30:225-235)": "27086887",
+    # Not journal papers, so not in PubMed. Found on their publishers' own sites.
+    "BMJ Best Practice: Vitamin B12 Deficiency (2024)": "bestpractice.bmj.com/topics/en-gb/822",
+    "CDC/ATSDR Toxicological Profile for Lead (2020)": "atsdr.cdc.gov/ToxProfiles/tp13.pdf",
+}
+
+
+@pytest.fixture
+def sample_patient(monkeypatch):
+    monkeypatch.setattr(cross_specialty, "call_local_text_model", lambda *args, **kwargs: None)
+    monkeypatch.setattr(app_module, "_demo_mode", True)
+    monkeypatch.setattr(app_module, "_profile_data", app_module._build_demo_profile())
+    return app_module._profile_data
+
+
+def test_the_sample_patients_papers_match_their_pubmed_records(sample_patient, tmp_path):
+    report = report_lines(sample_patient, tmp_path)
+
+    printed = report[report.index("Literature Citations") + 1:]
+    assert printed == [f"{number}. {paper}" for number, paper in enumerate(PAPERS, 1)]
+
+
+def test_every_source_cited_for_the_sample_patient_was_looked_up(sample_patient):
+    findings = app_module.app.test_client().get("/api/cross-disciplinary").get_json()
+
+    assert {finding["connection_type"] for finding in findings} == {"cloud_analysis", "pattern_database"}
+    cited = {
+        source
+        for finding in findings
+        for source in re.split(r"; (?=[A-Z0-9])", finding["diagnostic_source"])
+    }
+    assert sorted(cited - set(LOOKED_UP)) == [], "look these up in PubMed first"
+
+
+def test_the_sample_patient_names_no_guideline_that_does_not_exist(sample_patient):
+    # CPIC's statin guideline is from 2022, and the neurologists' academy (AAN) published
+    # no guideline on diabetic neuropathy in 2017.
+    everything = json.dumps(sample_patient)
+    assert "CPIC Guidelines 2024" not in everything
+    assert "AAN" not in everything

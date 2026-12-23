@@ -56,7 +56,9 @@ def _normalize_engine_entry(raw: dict) -> dict:
         or "",
         "total_hits": raw.get("total_hits"),
         "total_possible": raw.get("total_possible"),
-        "evidence_source": raw.get("evidence_source", ""),
+        # The local model can't look anything up: a source it named, still in
+        # results saved earlier, is only its memory.
+        "evidence_source": "" if connection_type == "local_ai" else raw.get("evidence_source", ""),
         "diagnostic_source": raw.get("diagnostic_source", ""),
     }
     if connection_type == "local_ai":

@@ -117,7 +117,8 @@ def test_cross_specialty_uses_local_pattern_discovery(monkeypatch):
 
     assert len(alerts) == 1
     assert alerts[0]["disease"] == "Vasculitis"
-    assert alerts[0]["evidence_source"] == "KDIGO guideline"
+    # The model can't look anything up, so a source it names is dropped.
+    assert "KDIGO guideline" not in str(alerts)
 
 
 def test_snowball_discovery_uses_local_model(monkeypatch):
