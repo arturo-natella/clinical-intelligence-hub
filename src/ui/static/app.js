@@ -262,7 +262,7 @@ async function api(path, options) {
         if (!res.ok) {
             var err = {};
             try { err = await res.json(); } catch (e2) { /* ignore */ }
-            throw new Error(err.error || "HTTP " + res.status);
+            throw Object.assign(new Error(err.error || "HTTP " + res.status), {status: res.status});
         }
         return res.json();
     } catch (e) {
@@ -999,7 +999,8 @@ var App = {
 
             if (data.pass === "profile_updated") {
                 App.loadPersistenceStatus();
-                App.loadAllData();
+                // An analysis finds no alerts. Loading them again would close the ones set aside
+                if (App._activeView !== "alerts") App.loadAllData();
                 return;
             }
 
@@ -1027,7 +1028,7 @@ var App = {
                 $("progress-card").style.display = "none";
                 $("actions-card").style.display = "block";
                 App.loadPersistenceStatus();
-                App.loadAllData();
+                if (App._activeView !== "alerts") App.loadAllData();  // As above
             }
 
             if (data.pass === "error") {
@@ -2449,31 +2450,117 @@ var App = {
 
     // ── Alerts ────────────────────────────────────────
 
-    loadAlerts: async function() {
-        try {
-            var alerts = await api("/api/alerts");
-            var container = $("alerts-list");
+    // What the page shows, and whose alerts these are. The ones set aside are marked as
+    // addressed. The server refuses when somebody else is open by now
+    _alerts: [],
+    _alertsProfile: "",
 
-            if (!alerts.length) {
-                safeSetHtml(container, '<div style="color:var(--text-muted); text-align:center; padding:40px;">No alerts. Monitoring will check for new findings relevant to your profile.</div>');
+    // When a press counts again. While the list is about to move, and for a second after it
+    // has, a press was meant for what stood there before: think of a slow double-click
+    _alertsReadyAt: 0,
+
+    loadAlerts: async function() {
+        App._alertsReadyAt = Infinity;
+        var profile = App._demoMode ? "sample" : App._activeProfileId || "";
+        try {
+            App._alerts = await api("/api/alerts?profile=" + profile);
+            App._alertsProfile = profile;
+            App.showAlerts(false);
+        } catch (e) {
+            App._alertsNeedReload();
+        }
+    },
+
+    _alertsNeedReload: function() {
+        safeSetHtml("alerts-list", '<div style="color:var(--text-muted); text-align:center; padding:40px;">Could not load the alerts. Reload this page to try again.</div>');
+    },
+
+    // Shows the alerts, or the ones that were set aside while there are any
+    showAlerts: function(setAside) {
+        var count = App._alerts.filter(function(a) { return a.addressed; }).length;
+        setAside = setAside && count > 0;
+
+        var html = "";
+        for (var i = 0; i < App._alerts.length; i++) {
+            var a = App._alerts[i];
+            if (Boolean(a.addressed) !== setAside) continue;
+            html += '<div style="padding:16px 0; border-bottom:1px solid var(--border-faint);">'
+                + '<div style="display:flex; align-items:center; gap:12px; margin-bottom:8px;">'
+                + severityBadge(a.severity)
+                + "<strong>" + escapeHtml(a.title || "Alert") + "</strong>"
+                + '<span style="font-size:12px; color:var(--text-muted); margin-left:auto;">' + escapeHtml(a.source || "") + "</span>"
+                + "</div>"
+                + '<div style="color:var(--text-secondary); font-size:14px; margin-bottom:4px;">' + escapeHtml(a.description || "") + "</div>"
+                + (a.relevance_explanation ? '<div style="font-size:13px; color:var(--accent-amber); margin-top:8px;">Why this matters: ' + escapeHtml(a.relevance_explanation) + "</div>" : "")
+                + '<div style="margin-top:12px;">'
+                + App._alertsButton(
+                    setAside ? "Bring back" : a.changed ? "This has changed \u2014 set aside" : "Set aside",
+                    "App.setAlertAside(this, " + i + ", " + !setAside + ")")
+                + "</div>"
+                + "</div>";
+        }
+        if (!html) {
+            html = '<div style="color:var(--text-muted); text-align:center; padding:40px;">No alerts. Monitoring will check for new findings relevant to your profile.</div>';
+        }
+        if (count) {
+            html = App._alertsButton(
+                setAside ? "Back to the alerts" : count + " set aside \u2014 show",
+                setAside ? "App.loadAlerts()" : "App.showAlerts(true)") + html;
+        }
+        safeSetHtml("alerts-list", html);
+        App._alertsReadyAt = performance.now() + 1000;
+    },
+
+    _alertsButton: function(label, onclick) {
+        return '<button class="btn btn-sm btn-outline" onclick="if (App._alertsReadyAt < performance.now()) '
+            + onclick + ';">' + label + "</button>";
+    },
+
+    // Sets alert number i aside, or brings it back. The others stay as they are, even if
+    // there is news by now: what is under the pointer has to be what the person saw there
+    setAlertAside: async function(button, i, setAside) {
+        var a = App._alerts[i];
+        App._alertsReadyAt = Infinity;
+        button.disabled = true;
+        button.textContent = setAside ? "Setting aside\u2026" : "Bringing back\u2026";
+        try {
+            var alerts = await api("/api/alerts/set-aside", {
+                method: "POST",
+                headers: {"Content-Type": "application/json"},
+                body: JSON.stringify({
+                    alert_id: a.alert_id,
+                    date_detected: a.date_detected,
+                    set_aside: setAside,
+                    profile: App._alertsProfile,
+                }),
+            });
+        } catch (e) {
+            // What has taken the place of this list meanwhile stays, and keeps its second
+            if (!button.isConnected) return;
+            // The app was started again, or somebody else is open: trying again doesn't help
+            if (e.status === 401 || e.status === 409) {
+                App._alertsNeedReload();
                 return;
             }
+            App._alertsReadyAt = 0;
+            button.disabled = false;
+            button.textContent = "Couldn't save \u2014 try again";
+            return;
+        }
+        // Sweep Now may have put its results there meanwhile, which are saved nowhere
+        if (!button.isConnected) return;
 
-            var html = "";
-            for (var i = 0; i < alerts.length; i++) {
-                var a = alerts[i];
-                html += '<div style="padding:16px 0; border-bottom:1px solid var(--border-faint);">'
-                    + '<div style="display:flex; align-items:center; gap:12px; margin-bottom:8px;">'
-                    + severityBadge(a.severity)
-                    + "<strong>" + escapeHtml(a.title || "Alert") + "</strong>"
-                    + '<span style="font-size:12px; color:var(--text-muted); margin-left:auto;">' + escapeHtml(a.source || "") + "</span>"
-                    + "</div>"
-                    + '<div style="color:var(--text-secondary); font-size:14px; margin-bottom:4px;">' + escapeHtml(a.description || "") + "</div>"
-                    + (a.relevance_explanation ? '<div style="font-size:13px; color:var(--accent-amber); margin-top:8px;">Why this matters: ' + escapeHtml(a.relevance_explanation) + "</div>" : "")
-                    + "</div>";
-            }
-            safeSetHtml(container, html);
-        } catch (e) { /* no data */ }
+        var now = alerts.find(function(x) { return x.alert_id === a.alert_id; });
+        if (now) {
+            // Another date means news since the page was opened. Then it was not set aside
+            now.changed = now.date_detected !== a.date_detected;
+            App._alerts[i] = now;
+        } else {
+            App._alerts.splice(i, 1);  // There is no such alert any more
+        }
+        // Before it says "No alerts", have any come in since the page was opened?
+        if (App._alerts.every(function(x) { return x.addressed; })) App._alerts = alerts;
+        App.showAlerts(!setAside);
     },
 
     // ── Environmental ──────────────────────────────────

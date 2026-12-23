@@ -13,6 +13,7 @@ from datetime import date
 
 import pytest
 
+import src.ui.app as app_module
 from src.database import Database
 from src.encryption import EncryptedVault
 from src.models import MonitoringAlert
@@ -535,6 +536,23 @@ def check_as(answers, tmp_path, monkeypatch, capsys):
     return check_as
 
 
+@pytest.fixture
+def after_unlock(tmp_path, monkeypatch):
+    """Start the app again and unlock it. Returns the alerts on its page."""
+    client = app_module.app.test_client()
+
+    def after_unlock() -> list[dict]:
+        for setting, value in {
+            "DATA_DIR": tmp_path, "_passphrase": None, "_active_profile_id": None,
+            "_profile_data": None, "_demo_mode": False,
+        }.items():
+            monkeypatch.setattr(app_module, setting, value)
+        assert client.post("/api/unlock", json={"passphrase": "invented"}).status_code == 200
+        return client.get("/api/alerts").get_json()
+
+    return after_unlock
+
+
 def test_what_one_person_dismissed_is_not_hidden_from_the_next(check_as, shown, dismiss):
     """Alerts stay in the database when a profile is deleted and another one is made."""
     check_as("Invented First")
@@ -543,6 +561,62 @@ def test_what_one_person_dismissed_is_not_hidden_from_the_next(check_as, shown, 
 
     check_as("Invented Second")
     assert texts(shown()) == texts(first)
+
+
+def test_the_app_shows_the_alerts_of_the_open_profile(check_as, after_unlock):
+    """What was found for a person stays in the database when their profile is deleted."""
+    check_as("Invented First")
+    first = after_unlock()
+    check_as("Invented Second")
+    second = after_unlock()
+
+    assert len(first) == 10 and texts(second) == texts(first)
+    assert not {alert["alert_id"] for alert in first} & {alert["alert_id"] for alert in second}
+
+
+def test_alerts_move_with_a_profile_that_the_app_adds_to_another(
+    check_as, after_unlock, dismiss, tmp_path
+):
+    """Unlocking adds a leftover "My Records" to the profile with the same person's records."""
+    vault = EncryptedVault(tmp_path, "invented")
+    records = as_stored(medications=[
+        *PERSON["medications"], {"name": "Meclizine for Margaret Whitcombe", "status": "active"},
+    ]).model_dump(mode="json")
+    vault.save_profile(records, vault.create_profile("My Records"))
+    check_as("My Records")
+    before = after_unlock()
+    dismissed = from_source(before, "Daily check") + from_source(before, "OpenFDA")
+    dismiss(*dismissed)
+
+    vault.save_profile(records, vault.create_profile("Invented Person"))
+    after = after_unlock()
+
+    assert [profile["name"] for profile in vault.list_profiles()] == ["Invented Person"]
+    assert texts(after) == texts(before)
+    assert texts(alert for alert in after if alert["addressed"]) == texts(dismissed)
+    assert len(dismissed) == 2 < len(before)
+
+    # The next check knows them all
+    assert "No new relevant alerts found" in check_as("Invented Person")
+    assert after_unlock() == after
+
+
+def test_each_person_has_a_list_of_entries_left_out(tmp_path):
+    """What one person set aside is not hidden from the next, though it reads the same."""
+    def left_out_for(person):
+        check = MonitoringScheduler(tmp_path, "invented")
+        check._profile_id = person
+        check._search_terms.not_searched.append("An invented entry")
+        check._store_left_out()
+        db = Database(tmp_path / "cih.db")
+        lists = db.get_alerts(person)
+        for alert in lists:
+            db.mark_alert_addressed(alert["alert_id"])
+        db.close()
+        return [(alert["title"], alert["addressed"]) for alert in lists]
+
+    assert left_out_for("first") == left_out_for("second") == [("Some entries were not checked", 0)]
+    assert left_out_for("first") == [("Some entries were not checked", 1)]
 
 
 def test_the_check_reports_only_what_is_new(check_as, answers, dismiss, shown):
@@ -600,6 +674,27 @@ def test_an_alert_with_an_id_of_its_own_comes_back_when_its_text_changes(db):
     assert save("One entry; another entry", "high") == ["One entry; another entry"]
 
 
+def test_only_the_alerts_of_one_profile_move_to_another(tmp_path):
+    db = Database(tmp_path / "cih.db")
+    for profile_id, finding in [
+        ("first", "a trial"), ("first", "a recall"), ("second", "a recall"), ("third", "a study"),
+    ]:
+        db.save_alert(
+            f"{profile_id}-{finding}", "Invented", finding, "", "", "info", profile_id=profile_id,
+        )
+    db.mark_alert_addressed("second-a recall")
+
+    db.move_alerts("first", "second")
+
+    def alerts_of(profile_id):
+        return sorted((alert["alert_id"], alert["addressed"]) for alert in db.get_alerts(profile_id))
+
+    # The second one had the recall already, and has set it aside
+    assert alerts_of("second") == [("second-a recall", 1), ("second-a trial", 0)]
+    assert alerts_of("third") == [("third-a study", 0)]
+    db.close()
+
+
 def test_a_database_from_an_older_version_keeps_its_alerts(tmp_path):
     older = sqlite3.connect(tmp_path / "cih.db")
     older.execute("""
@@ -617,8 +712,10 @@ def test_a_database_from_an_older_version_keeps_its_alerts(tmp_path):
     older.close()
 
     db = Database(tmp_path / "cih.db")
-    db.save_alert("newer", "OpenFDA", "Invented", "Invented", "", "high")
-    assert [alert["alert_id"] for alert in db.get_unaddressed_alerts()] == ["newer", "older"]
+    db.save_alert("newer", "OpenFDA", "Invented", "Invented", "", "high", profile_id="first")
+    # Nobody knows whose the older ones are, so everyone still sees them
+    assert [alert["alert_id"] for alert in db.get_alerts("first")] == ["newer", "older"]
+    assert [alert["alert_id"] for alert in db.get_alerts("second")] == ["older"]
 
     db.mark_alert_addressed("older")
     assert [alert["alert_id"] for alert in db.get_unaddressed_alerts()] == ["newer"]
