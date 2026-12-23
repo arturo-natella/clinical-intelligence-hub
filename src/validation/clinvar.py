@@ -273,18 +273,8 @@ class ClinVarClient:
         We extract the most clinically useful fields defensively.
         """
         try:
-            # Clinical significance — may be nested or flat
-            clinical_sig = (
-                entry.get("clinical_significance", {})
-                if isinstance(entry.get("clinical_significance"), dict)
-                else {}
-            )
-            significance_desc = (
-                clinical_sig.get("description", "")
-                or entry.get("clinical_significance", "")
-            )
-            if isinstance(significance_desc, dict):
-                significance_desc = significance_desc.get("description", "")
+            # Holds the review status (star rating) and the conditions too
+            classification = entry.get("germline_classification", {})
 
             # Gene(s)
             genes = entry.get("genes", [])
@@ -296,31 +286,14 @@ class ClinVarClient:
                 elif isinstance(first_gene, str):
                     gene_symbol = first_gene
 
-            # Condition/trait names
-            trait_set = entry.get("trait_set", [])
-            conditions = []
-            if isinstance(trait_set, list):
-                for trait in trait_set:
-                    if isinstance(trait, dict):
-                        name = trait.get("trait_name", "")
-                        if name:
-                            conditions.append(name)
-
-            # Review status (star rating)
-            review_status = ""
-            if isinstance(clinical_sig, dict):
-                review_status = clinical_sig.get("review_status", "")
-            if not review_status:
-                review_status = entry.get("review_status", "")
-
             return {
                 "uid": uid,
                 "title": entry.get("title", ""),
-                "clinical_significance": str(significance_desc),
+                "clinical_significance": classification.get("description", ""),
                 "gene": gene_symbol,
-                "condition": "; ".join(conditions) if conditions else "",
-                "review_status": str(review_status),
-                "variation_type": entry.get("variation_type", ""),
+                "condition": "; ".join(self._condition_names(classification)),
+                "review_status": classification.get("review_status", ""),
+                "variation_type": entry.get("obj_type", ""),
                 "accession": entry.get("accession", ""),
                 "url": f"https://www.ncbi.nlm.nih.gov/clinvar/variation/{uid}/",
                 "source": "ClinVar (NCBI)",
@@ -342,8 +315,8 @@ class ClinVarClient:
             return None
 
         # Additional detail fields
-        summary["molecular_consequence"] = entry.get(
-            "molecular_consequence", ""
+        summary["molecular_consequence"] = "; ".join(
+            entry.get("molecular_consequence_list", [])
         )
         summary["protein_change"] = entry.get("protein_change", "")
         summary["variation_set"] = entry.get("variation_set", [])
@@ -364,18 +337,17 @@ class ClinVarClient:
                     gene_symbols.append(g)
         summary["gene_symbols"] = gene_symbols
 
-        # Extract all condition names
-        trait_set = entry.get("trait_set", [])
-        condition_names = []
-        if isinstance(trait_set, list):
-            for trait in trait_set:
-                if isinstance(trait, dict):
-                    name = trait.get("trait_name", "")
-                    if name:
-                        condition_names.append(name)
-        summary["condition_names"] = condition_names
+        summary["condition_names"] = self._condition_names(
+            entry.get("germline_classification", {})
+        )
 
         return summary
+
+    @staticmethod
+    def _condition_names(classification: dict) -> list[str]:
+        """The conditions a variant was classified for."""
+        names = (trait.get("trait_name") for trait in classification.get("trait_set", []))
+        return [name for name in names if name]
 
     # ── URL builder ────────────────────────────────────────
 

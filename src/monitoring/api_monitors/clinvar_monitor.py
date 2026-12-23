@@ -155,12 +155,15 @@ class ClinVarMonitor:
             result_data = summary.get("result", {})
             for uid in ids:
                 entry = result_data.get(uid, {})
-                if entry:
+                # It was called clinical_significance until 2024
+                classification = (
+                    entry.get("germline_classification") or entry.get("clinical_significance")
+                )
+                if classification:
                     results.append({
                         "uid": uid,
                         "title": entry.get("title", ""),
-                        "clinical_significance": entry.get(
-                            "clinical_significance", {}).get("description", ""),
+                        "clinical_significance": classification.get("description", ""),
                     })
 
             return results
