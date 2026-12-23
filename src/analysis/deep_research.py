@@ -10,9 +10,8 @@ Pass 3: Pattern Detection & Cross-Disciplinary Analysis
   - 7 adjacent domain analysis
 
 Pass 4: Literature Search
-  - PubMed / clinical guidelines
-  - Pharmacogenomics databases
-  - Clinical trial matching
+  - The model lists studies, guidelines and pharmacogenomic evidence from memory
+  - Each one is looked up in PubMed, and only papers PubMed has are kept
 
 Model: gemini-3-flash-preview
 
@@ -37,6 +36,7 @@ from src.analysis.gemini_config import (
     create_client,
     generate_content,
 )
+from src.validation.pubmed import PubMedClient
 
 logger = logging.getLogger("CIH-DeepResearch")
 
@@ -56,6 +56,7 @@ class DeepResearch:
     def __init__(self, api_key: str):
         self._api_key = api_key
         self._client = None
+        self._pubmed = PubMedClient()
         self._setup_client()
 
     def analyze(self, profile_summary: str,
@@ -268,7 +269,7 @@ Output as JSON with:
             return None
 
     def _parse_pass4_results(self, raw: dict, connections: list | None = None) -> dict:
-        """Parse Pass 4 raw JSON into LiteratureCitation models.
+        """Parse Pass 4 raw JSON into LiteratureCitation models, for papers PubMed has.
 
         Citations that name a connection_title also attach to that
         connection's supporting_literature, so evidence travels with the
@@ -277,21 +278,7 @@ Output as JSON with:
         results = {"literature": [], "questions": []}
         connections = connections or []
 
-        for cite in raw.get("literature", []):
-            if not isinstance(cite, dict):
-                continue
-            title = cite.get("title", "")
-            if not title:
-                continue
-            citation = LiteratureCitation(
-                title=title,
-                authors=cite.get("authors"),
-                journal=cite.get("journal"),
-                year=cite.get("year"),
-                doi=cite.get("doi"),
-                pubmed_id=cite.get("pubmed_id"),
-                relevance_summary=cite.get("relevance_summary"),
-            )
+        for cite, citation in self._found_in_pubmed(raw.get("literature", [])):
             results["literature"].append(citation)
 
             target = self._match_connection(
@@ -305,6 +292,29 @@ Output as JSON with:
         ]
 
         return results
+
+    def _found_in_pubmed(self, cites: list) -> list[tuple[dict, LiteratureCitation]]:
+        """The listed papers PubMed has, each with PubMed's own details.
+
+        A model can make a paper up, so any that PubMed does not confirm is dropped.
+        Once PubMed stops answering, so are the rest.
+        """
+        found = []
+        for cite in cites:
+            if not isinstance(cite, dict) or not isinstance(cite.get("title"), str):
+                continue
+            try:
+                paper = self._pubmed.find_paper(cite["title"], cite.get("year"), cite.get("doi"))
+            except Exception as e:
+                logger.warning("PubMed is not answering (error_type=%s)", type(e).__name__)
+                break
+            if paper:
+                note = cite.get("relevance_summary")
+                paper.relevance_summary = note if isinstance(note, str) else None
+                found.append((cite, paper))
+
+        logger.info("Pass 4: %d of %d listed papers found in PubMed", len(found), len(cites))
+        return found
 
     @staticmethod
     def _normalize_connection_title(text) -> str:

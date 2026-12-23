@@ -4,6 +4,8 @@ Grown alongside the implementation; each block pins one seam that was
 previously silent-failing (see docs/superpowers/specs/2026-07-30-crossdisc-unify-design.md).
 """
 
+from types import SimpleNamespace
+
 from src.models import CrossDisciplinaryConnection
 
 
@@ -170,8 +172,12 @@ def test_pipeline_no_longer_sends_empty_query_list():
 
 def test_pass4_citations_attach_to_matching_connection():
     from src.analysis.deep_research import DeepResearch
+    from src.models import LiteratureCitation
 
     dr = DeepResearch.__new__(DeepResearch)  # bypass client init
+    dr._pubmed = SimpleNamespace(  # a PubMed that has both papers
+        find_paper=lambda title, year, doi: LiteratureCitation(title=title, journal="JAMA")
+    )
     conn = CrossDisciplinaryConnection(
         title="Statin-Diabetes glucose effect",
         description="d",
@@ -193,7 +199,7 @@ def test_pass4_citations_attach_to_matching_connection():
     }
     results = dr._parse_pass4_results(raw, [conn])
 
-    assert len(results["literature"]) == 2          # flat list keeps everything
+    assert len(results["literature"]) == 2          # flat list keeps every paper PubMed has
     assert len(conn.supporting_literature) == 1     # only the match attaches
     assert conn.supporting_literature[0].journal == "JAMA"
 
