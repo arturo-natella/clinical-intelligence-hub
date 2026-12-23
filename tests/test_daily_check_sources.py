@@ -7,6 +7,7 @@ are invented.
 """
 
 import io
+import itertools
 import logging
 import urllib.error
 
@@ -170,34 +171,40 @@ def clock(monkeypatch):
     """Time that only passes when the check waits. The services answer at once."""
     clock = Clock()
     monkeypatch.setattr(_http, "time", clock)
-    monkeypatch.setattr(_http, "_next_turn", {})
+    monkeypatch.setattr(_http, "_answered", {})
     return clock
 
 
 @pytest.fixture
 def refused(network, answers, clock):  # noqa: F811
-    """The requests that NCBI refuses: more than three a second, for all its databases together."""
-    times, refused = [], []
-    reply = network.replies[NCBI]
+    """The requests that are refused because they come too fast."""
+    refused = []
 
-    def count(url):
-        times.append(clock.now)
-        if sum(time > clock.now - 1 for time in times) > 3:
-            refused.append(url)
-            return 429, {"error": "API rate limit exceeded", "count": "4", "limit": "3"}
-        return reply(url)
+    def limit(host: str, a_second: int):
+        times, reply = [], network.replies[host]
+        seconds = itertools.cycle([0.5, 0, 0, 0])  # until a request arrives
 
-    network.replies[NCBI] = count
+        def count(url):
+            clock.now += next(seconds)
+            times.append(clock.now)
+            if sum(time > clock.now - 1 for time in times) > a_second:
+                refused.append(url)
+                return 429, {}
+            return reply(url)
+
+        network.replies[host] = count
+
+    limit(NCBI, 3)  # for all its databases together
     return refused
 
 
-def test_the_daily_check_stays_within_ncbis_limit(run_daily_check, refused, network):  # noqa: F811
+def test_the_daily_check_asks_no_faster_than_allowed(run_daily_check, refused, network):  # noqa: F811
     run_daily_check(
         diagnoses=[{"name": "Gout", "status": "Active"}],
         genetics=[{"gene": gene, "variant": "*2/*2"} for gene in ("CYP2C19", "CYP2C9")],
     )
 
-    asked = " ".join(request.url for request in network.sent_to(NCBI))
+    asked = " ".join(request.url for request in network.requests)
     assert "db=pubmed" in asked and "db=clinvar" in asked
     assert refused == []
 

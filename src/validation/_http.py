@@ -14,6 +14,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections import deque
 from typing import Optional
 
 logger = logging.getLogger("CIH-HTTP")
@@ -24,30 +25,36 @@ USER_AGENT = "Mozilla/5.0 (compatible; ClinicalIntelligenceHub/1.0; +health)"
 # Default timeout for all API calls (seconds)
 DEFAULT_TIMEOUT = 15
 
-# Services that refuse faster callers (HTTP 429), and how many seconds to leave between
-# requests. NCBI takes three a second, PubMed's and ClinVar's together
-SECONDS_APART = {"eutils.ncbi.nlm.nih.gov": 0.34}
+# Services that refuse faster callers (HTTP 429), and how many requests they take in a
+# second. At NCBI those for PubMed and ClinVar count together
+A_SECOND = {"eutils.ncbi.nlm.nih.gov": 3}
 
 _turns = threading.Lock()
-_next_turn: dict[str, float] = {}
+_answered: dict[str, deque[float]] = {}  # when the last requests were answered
 
 
 def urlopen_in_turn(request: urllib.request.Request, timeout: int = DEFAULT_TIMEOUT):
     """
-    urlopen() for a service in SECONDS_APART. Waits for its turn.
+    urlopen() for a service in A_SECOND. Waits for its turn.
 
     Something else on this network can use up the limit too, so a request
     that is refused all the same is made once more.
     """
+    limit = A_SECOND[request.host]
     for last_try in (False, True):
         with _turns:
-            time.sleep(max(0, _next_turn.get(request.host, 0) - time.monotonic()))
-            _next_turn[request.host] = time.monotonic() + SECONDS_APART[request.host]
-        try:
-            return urllib.request.urlopen(request, timeout=timeout)
-        except urllib.error.HTTPError as e:
-            if e.code != 429 or last_try:
-                raise
+            answered = _answered.setdefault(request.host, deque(maxlen=limit))
+            # A request can reach the service at any time until its answer. So a second
+            # after the answer to the third-last one, at most two others count
+            if len(answered) == limit:
+                time.sleep(max(0, answered[0] + 1 - time.monotonic()))
+            try:
+                return urllib.request.urlopen(request, timeout=timeout)
+            except urllib.error.HTTPError as e:
+                if e.code != 429 or last_try:
+                    raise
+            finally:
+                answered.append(time.monotonic())
         time.sleep(2)  # What NCBI asks for
 
 
