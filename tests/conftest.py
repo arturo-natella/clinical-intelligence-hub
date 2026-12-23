@@ -21,8 +21,10 @@ download the model mid-run, which the guard refuses.
 
 import errno
 import socket
+import time
 import traceback
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -139,3 +141,15 @@ def _no_network(request):
             "transport instead:\n  " + "\n  ".join(attempts),
             pytrace=False,
         )
+
+
+@pytest.fixture(autouse=True)
+def _no_waiting(monkeypatch):
+    """The stand-ins for NCBI and the like don't mind being asked fast."""
+    try:
+        from src.validation import _http
+    except ImportError:
+        return  # test_network_guard.py copies this file to a folder without src/
+    monkeypatch.setattr(
+        _http, "time", SimpleNamespace(monotonic=time.monotonic, sleep=lambda seconds: None)
+    )

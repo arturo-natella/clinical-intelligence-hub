@@ -21,6 +21,7 @@ from itertools import combinations
 from typing import Optional
 
 from src.models import LiteratureCitation
+from src.validation._http import urlopen_in_turn
 
 logger = logging.getLogger("CIH-PubMed")
 
@@ -174,7 +175,7 @@ class PubMedClient:
             url,
             headers={"User-Agent": "ClinicalIntelligenceHub/1.0"},
         )
-        with urllib.request.urlopen(req, timeout=15) as response:
+        with urlopen_in_turn(req) as response:
             data = json.loads(response.read().decode())
 
         return data["esearchresult"]["idlist"]
@@ -200,7 +201,7 @@ class PubMedClient:
             url,
             headers={"User-Agent": "ClinicalIntelligenceHub/1.0"},
         )
-        with urllib.request.urlopen(req, timeout=15) as response:
+        with urlopen_in_turn(req) as response:
             xml_data = response.read().decode()
 
         return self._parse_pubmed_xml(xml_data)

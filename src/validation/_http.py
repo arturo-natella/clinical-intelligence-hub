@@ -9,6 +9,9 @@ and standard timeout/error handling.
 import json
 import logging
 import ssl
+import threading
+import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from typing import Optional
@@ -20,6 +23,32 @@ USER_AGENT = "Mozilla/5.0 (compatible; ClinicalIntelligenceHub/1.0; +health)"
 
 # Default timeout for all API calls (seconds)
 DEFAULT_TIMEOUT = 15
+
+# Services that refuse faster callers (HTTP 429), and how many seconds to leave between
+# requests. NCBI takes three a second, PubMed's and ClinVar's together
+SECONDS_APART = {"eutils.ncbi.nlm.nih.gov": 0.34}
+
+_turns = threading.Lock()
+_next_turn: dict[str, float] = {}
+
+
+def urlopen_in_turn(request: urllib.request.Request, timeout: int = DEFAULT_TIMEOUT):
+    """
+    urlopen() for a service in SECONDS_APART. Waits for its turn.
+
+    Something else on this network can use up the limit too, so a request
+    that is refused all the same is made once more.
+    """
+    for last_try in (False, True):
+        with _turns:
+            time.sleep(max(0, _next_turn.get(request.host, 0) - time.monotonic()))
+            _next_turn[request.host] = time.monotonic() + SECONDS_APART[request.host]
+        try:
+            return urllib.request.urlopen(request, timeout=timeout)
+        except urllib.error.HTTPError as e:
+            if e.code != 429 or last_try:
+                raise
+        time.sleep(2)  # What NCBI asks for
 
 
 def get_ssl_context() -> ssl.SSLContext:

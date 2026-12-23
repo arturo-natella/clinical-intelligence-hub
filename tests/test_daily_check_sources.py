@@ -8,10 +8,11 @@ are invented.
 
 import pytest
 
+from src.validation import _http
 from src.validation.clinvar import ClinVarClient
 from test_monitoring_alerts import answers, from_source  # noqa: F401
 from test_outbound_privacy import (  # noqa: F401
-    articles, network, presidio, run_daily_check, services, with_presidio,
+    NCBI, Clock, articles, network, presidio, run_daily_check, services, with_presidio,
 )
 
 HAS_CYP2C19 = {"genetics": [{"gene": "CYP2C19", "variant": "*2/*2"}]}
@@ -154,3 +155,66 @@ def test_rxnorm_raises_no_false_alarm(
     asked = [request.url for request in network.sent_to("rxnav.nlm.nih.gov")]
     assert "approximateTerm" in asked[0]
     assert ("historystatus" in asked[-1]) == (status != "Active")
+
+
+# ── Services that refuse fast callers ───────────────────────
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    """Time that only passes when the check waits. The services answer at once."""
+    clock = Clock()
+    monkeypatch.setattr(_http, "time", clock)
+    monkeypatch.setattr(_http, "_next_turn", {})
+    return clock
+
+
+@pytest.fixture
+def refused(network, answers, clock):  # noqa: F811
+    """The requests that NCBI refuses: more than three a second, for all its databases together."""
+    times, refused = [], []
+    reply = network.replies[NCBI]
+
+    def count(url):
+        times.append(clock.now)
+        if sum(time > clock.now - 1 for time in times) > 3:
+            refused.append(url)
+            return 429, {"error": "API rate limit exceeded", "count": "4", "limit": "3"}
+        return reply(url)
+
+    network.replies[NCBI] = count
+    return refused
+
+
+def test_the_daily_check_stays_within_ncbis_limit(run_daily_check, refused, network):  # noqa: F811
+    run_daily_check(
+        diagnoses=[{"name": "Gout", "status": "Active"}],
+        genetics=[{"gene": gene, "variant": "*2/*2"} for gene in ("CYP2C19", "CYP2C9")],
+    )
+
+    asked = " ".join(request.url for request in network.sent_to(NCBI))
+    assert "db=pubmed" in asked and "db=clinvar" in asked
+    assert refused == []
+
+
+@pytest.mark.parametrize("database, source", [("pubmed", "PubMed"), ("clinvar", "ClinVar")])
+def test_a_lookup_that_ncbi_refuses_is_made_again(
+    run_daily_check, answers, network, clock, database, source  # noqa: F811
+):
+    """Another program on the same network can use up the limit."""
+    refused_at = []
+    reply = network.replies[NCBI]
+
+    def busy_at_first(url):
+        if f"db={database}" in url and not refused_at:
+            refused_at.append(clock.now)
+            return 429, {"error": "API rate limit exceeded"}
+        return reply(url)
+
+    network.replies[NCBI] = busy_at_first
+    person = {**HAS_CYP2C19, "diagnoses": [{"name": "Gout", "status": "Active"}]}
+    assert from_source(run_daily_check(**person), source) != []
+
+    asked = [request for request in network.sent_to(NCBI) if f"db={database}" in request.url]
+    assert asked[0].url == asked[1].url
+    assert clock.now >= refused_at[0] + 2  # what NCBI asks for

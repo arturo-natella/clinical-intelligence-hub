@@ -15,6 +15,7 @@ from datetime import date, timedelta
 
 from src.models import AlertSeverity, MonitoringAlert, PatientProfile
 from src.monitoring.search_terms import SearchTerms
+from src.validation._http import urlopen_in_turn
 
 logger = logging.getLogger("CIH-Monitor-ClinVar")
 
@@ -127,7 +128,7 @@ class ClinVarMonitor:
             req = urllib.request.Request(
                 url, headers={"User-Agent": "ClinicalIntelligenceHub/1.0"}
             )
-            with urllib.request.urlopen(req, timeout=15) as response:
+            with urlopen_in_turn(req) as response:
                 data = json.loads(response.read().decode())
 
             ids = data.get("esearchresult", {}).get("idlist", [])
@@ -148,7 +149,7 @@ class ClinVarMonitor:
             req2 = urllib.request.Request(
                 url2, headers={"User-Agent": "ClinicalIntelligenceHub/1.0"}
             )
-            with urllib.request.urlopen(req2, timeout=15) as response2:
+            with urlopen_in_turn(req2) as response2:
                 summary = json.loads(response2.read().decode())
 
             results = []
