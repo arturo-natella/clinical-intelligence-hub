@@ -302,6 +302,29 @@ def test_the_app_shows_repaired_codes_as_soon_as_a_profile_opens(monkeypatch):
     assert module._profile_data["lab_codes_version"] == CODES_VERSION
 
 
+@pytest.mark.parametrize("opener", ["_unlock_screen", "_launcher"],
+                         ids=["unlock screen", "start.command"])
+def test_opening_the_vault_repairs_the_profile_it_opens(monkeypatch, tmp_path, opener):
+    # Unlock and the launcher open the only profile through _open_vault, not
+    # the activate route; they must repair it the same way.
+    import test_profile_recovery as recovery
+
+    module = recovery._app(monkeypatch, tmp_path)
+    vault = recovery._vault(tmp_path)
+    profile_id = vault.create_profile("Synthetic patient")
+    vault.save_profile(
+        {"clinical_timeline": {"labs": [lab for lab, _ in SAVED_BY_OLD_MATCHER]}},
+        profile_id,
+    )
+
+    getattr(recovery, opener)(monkeypatch, module)
+
+    assert module._active_profile_id == profile_id
+    labs = module.app.test_client().get("/api/labs").get_json()
+    assert [_coded(lab) for lab in labs] == [expected for _, expected in SAVED_BY_OLD_MATCHER]
+    assert module._profile_data["lab_codes_version"] == CODES_VERSION
+
+
 @pytest.mark.parametrize("name, code", [
     # A method that names the test is kept; one that only says how it was run is not.
     ("C reactive protein [Mass/volume] in Serum or Plasma by High sensitivity method", "30522-7"),

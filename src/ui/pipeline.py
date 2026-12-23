@@ -21,6 +21,7 @@ Features:
 """
 
 import hashlib
+import json
 import logging
 import os
 import re
@@ -60,6 +61,52 @@ GEMINI_FALLBACK_MAX_DOCUMENT_CHARS = 60_000
 GEMINI_FALLBACK_CHUNK_CHARS = 12_000
 
 
+class SavedProfileUnreadable(Exception):
+    """The vault holds a saved profile this run could not read."""
+
+    user_message = (
+        "Analysis stopped: your saved records could not be opened. "
+        "Nothing was changed."
+    )
+
+
+# What the patient enters in the app, which stays usable during a run:
+# location, tracker readings, symptoms, doctor questions and dismissed
+# findings. No pass writes these, so the pipeline's copy of them is the one
+# it loaded when the run began.
+APP_OWNED_FIELDS = {"demographics", "vitals_log"}
+APP_OWNED_SECTION_FIELDS = {
+    "clinical_timeline": {"symptoms"},
+    "analysis": {"questions_for_doctor", "dismissed_findings"},
+}
+
+
+def merge_run_results(profile: dict, results: dict) -> dict:
+    """Merge a run's results into ``profile``, keeping the patient's changes.
+
+    ``results`` is the pipeline's copy of the whole profile. Its values
+    replace ``profile``'s, except for the app-owned fields, where
+    ``profile`` keeps its own value whenever it has one. Keys only
+    ``profile`` has are kept. ``profile`` and its sections are updated in
+    place, so a request already holding one of them still writes into the
+    merged profile.
+    """
+    for key, value in results.items():
+        section = profile.get(key)
+        owned = APP_OWNED_SECTION_FIELDS.get(key)
+        if key in APP_OWNED_FIELDS:
+            profile.setdefault(key, value)
+        elif owned and isinstance(section, dict) and isinstance(value, dict):
+            for field, field_value in value.items():
+                if field in owned:
+                    section.setdefault(field, field_value)
+                else:
+                    section[field] = field_value
+        else:
+            profile[key] = value
+    return profile
+
+
 class Pipeline:
     """
     Orchestrates the 6-pass clinical analysis pipeline.
@@ -73,7 +120,8 @@ class Pipeline:
                  pause_event=None,
                  api_calls_event=None,
                  profile_update_callback: Callable = None,
-                 profile_id: str = None):
+                 profile_id: str = None,
+                 live_profile: Callable = None):
         """
         Args:
             data_dir: Base directory for all data
@@ -83,6 +131,8 @@ class Pipeline:
             api_calls_event: threading.Event — cleared to pause external API calls
             profile_update_callback: Called with profile dict after each chunk
             profile_id: Active encrypted profile for durable checkpoints
+            live_profile: Returns the profile dict the patient is editing,
+                or None; every save keeps the patient's entries from it
         """
         self.data_dir = data_dir
         self._passphrase = passphrase
@@ -91,6 +141,7 @@ class Pipeline:
         self._api_calls_event = api_calls_event
         self._on_profile_update = profile_update_callback or (lambda p: None)
         self._profile_id = profile_id
+        self._live_profile = live_profile or (lambda: None)
         self._caffeinate_proc = None
         self._local_processing_errors: list[str] = []
 
@@ -198,7 +249,8 @@ class Pipeline:
             self._redacted_fallback_documents = []
             self._progress("init", "Pipeline initialized", 0)
 
-            # Load or create profile
+            # Load or create profile. A saved profile that cannot be read
+            # stops the run here, before start_pipeline_run and any save.
             self._profile = self._load_profile()
 
             run_id = f"run_{time.time_ns()}"
@@ -301,8 +353,7 @@ class Pipeline:
             self._pass_6_report()
 
             # Save profile
-            profile_dict = self._profile.model_dump(mode="json")
-            self._vault.save_profile(profile_dict)
+            self._vault.save_profile(self._profile_to_save())
 
             # Complete pipeline run
             files_ok = len([f for f in self._profile.processed_files
@@ -330,7 +381,11 @@ class Pipeline:
                     )
             error_type = type(e).__name__
             logger.error("Pipeline failed (error_type=%s)", error_type)
-            self._progress("error", f"Pipeline error ({error_type})", -1)
+            self._progress(
+                "error",
+                getattr(e, "user_message", f"Pipeline error ({error_type})"),
+                -1,
+            )
             raise
 
         finally:
@@ -668,6 +723,14 @@ class Pipeline:
             return [cls._sanitize_cloud_metadata(child) for child in value]
         return value
 
+    def _profile_for_cloud(self) -> dict:
+        """The profile as handed to redaction for cloud analysis.
+
+        Tracker readings the patient logged stay local: they never reached
+        cloud analysis before the profile model kept them.
+        """
+        return self._profile.model_dump(mode="json", exclude={"vitals_log"})
+
     def _pass_1_5_redaction(self):
         """Redact PII before cloud analysis.
 
@@ -685,7 +748,7 @@ class Pipeline:
                 raise RuntimeError(
                     "Presidio is required before cloud analysis"
                 )
-            profile_dict = self._profile.model_dump(mode="json")
+            profile_dict = self._profile_for_cloud()
             self._redacted_profile_dict = self._sanitize_cloud_metadata(
                 redactor.redact_dict(
                     profile_dict,
@@ -804,7 +867,7 @@ class Pipeline:
 
         if fallback_items_added and self._redactor:
             refreshed = self._redactor.redact_dict(
-                self._profile.model_dump(mode="json"),
+                self._profile_for_cloud(),
                 source_file="pipeline_pass_2_refresh",
             )
             redacted = self._sanitize_cloud_metadata(refreshed)
@@ -980,13 +1043,29 @@ class Pipeline:
 
         try:
             self._profile.updated_at = datetime.now()
-            self._vault.save_profile(self._profile.model_dump(mode="json"))
+            self._vault.save_profile(self._profile_to_save())
         except Exception as e:
             logger.warning(
                 "Profile checkpoint save failed (error_type=%s)",
                 type(e).__name__,
             )
             raise RuntimeError("Profile checkpoint save failed") from None
+
+    def _profile_to_save(self) -> dict:
+        """This run's results, merged into the profile the patient sees now.
+
+        The run's own copy of what the patient enters dates from when it
+        began, so saving it alone would undo every change made since.
+        """
+        results = self._profile.model_dump(mode="json")
+        live = self._live_profile()
+        if not live:
+            return results
+        # A copy of its own: requests keep editing the live profile while
+        # this one is written. (copy.deepcopy fails if a request adds a key
+        # mid-copy; a JSON round trip does not.)
+        own_copy = json.loads(json.dumps(live, default=str))
+        return merge_run_results(own_copy, results)
 
     def _clinical_item_count(self) -> int:
         """Count all timeline items shown to the user across extraction passes."""
@@ -1105,20 +1184,26 @@ class Pipeline:
         Saved records are repaired before they are validated: validation folds
         a same-day listing into the result that shares its code, and an older
         matcher gave unrelated tests one code.
+
+        Nothing saved yet means a first run. A saved profile that cannot be
+        read (or repaired) raises SavedProfileUnreadable: continuing would
+        checkpoint an empty profile over the patient's records.
         """
         try:
             stored = self._vault.load_profile()
             if isinstance(stored, dict):
                 repair_saved_lab_codes(stored, self._loinc())
-            profile = PatientProfile(**stored) if isinstance(stored, dict) else stored
+            profile = (
+                PatientProfile.model_validate(stored) if stored
+                else PatientProfile()
+            )
         except Exception as e:
-            logger.warning(
-                "Could not load existing profile; starting fresh "
-                "(error_type=%s)",
+            logger.error(
+                "Saved profile could not be loaded; stopping before any "
+                "save (error_type=%s)",
                 type(e).__name__,
             )
-            profile = None
-        profile = profile or PatientProfile()
+            raise SavedProfileUnreadable() from None
         if profile.lab_codes_version < CODES_VERSION:
             for lab in profile.clinical_timeline.labs:
                 self._standardize_lab(lab, saved_by_old_matcher=True)

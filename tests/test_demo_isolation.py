@@ -170,6 +170,6 @@ def test_sample_patient_ui_is_explicit_and_pgx_defaults_to_collision():
     assert 'aria-label="Patient profiles"' in html
     assert 'id="profile-action-display"' in html
     assert 'nameEl.textContent = "Patient Profiles"' in app_js
-    assert "App._profiles.length === 0 && !App._demoMode" in app_js
+    assert "!App._activeProfileId && !App._demoMode" in app_js
     assert 'geneCount === 1 ? "" : "s"' in pgx_js
     assert "self._showEdgeDetail(edges[0], nodeLookup);" in pgx_js

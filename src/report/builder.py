@@ -28,6 +28,7 @@ from src.models import (
     AnalysisResults,
     ClinicalTimeline,
     Demographics,
+    DoctorQuestion,
     FindingCategory,
     PatientProfile,
 )
@@ -1380,7 +1381,10 @@ class ReportBuilder:
             "may be worth discussing at your next appointment:"
         )
 
-        questions = list(analysis.questions_for_doctor)
+        questions = [
+            q.question if isinstance(q, DoctorQuestion) else q
+            for q in analysis.questions_for_doctor
+        ]
 
         # Add questions from cross-disciplinary connections
         for conn in analysis.cross_disciplinary:
