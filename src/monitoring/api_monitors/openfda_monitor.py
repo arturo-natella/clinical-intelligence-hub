@@ -11,6 +11,7 @@ import logging
 from datetime import date, timedelta
 
 from src.models import AlertSeverity, MonitoringAlert, PatientProfile
+from src.monitoring.search_terms import SearchTerms
 
 logger = logging.getLogger("CIH-Monitor-OpenFDA")
 
@@ -18,8 +19,9 @@ logger = logging.getLogger("CIH-Monitor-OpenFDA")
 class OpenFDAMonitor:
     """Monitors OpenFDA for drug recalls and safety alerts."""
 
-    def __init__(self, api_key: str = None):
+    def __init__(self, api_key: str = None, search_terms: SearchTerms = None):
         self._api_key = api_key
+        self._search_terms = search_terms or SearchTerms()
 
     def check(self, profile: PatientProfile,
               days_back: int = 30) -> list[MonitoringAlert]:
@@ -55,9 +57,13 @@ class OpenFDAMonitor:
         ]
 
         for med in active_meds:
+            med_name = self._search_terms.clean(med.name)
+            if not med_name:
+                continue
+
             # Check for recent recalls
             try:
-                recalls = client.check_drug_recalls(med.name, limit=5)
+                recalls = client.check_drug_recalls(med_name, limit=5)
                 cutoff = (date.today() - timedelta(days=days_back)).strftime("%Y%m%d")
 
                 for recall in recalls:
@@ -88,7 +94,7 @@ class OpenFDAMonitor:
 
             # Check for new adverse event signals
             try:
-                events = client.get_adverse_events(med.name, limit=5)
+                events = client.get_adverse_events(med_name, limit=5)
                 # Flag any new serious reactions with high report counts
                 for event in events:
                     if event.get("count", 0) > 1000:

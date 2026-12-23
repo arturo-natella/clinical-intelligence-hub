@@ -14,6 +14,7 @@ import urllib.request
 from datetime import date, timedelta
 
 from src.models import AlertSeverity, MonitoringAlert, PatientProfile
+from src.monitoring.search_terms import SearchTerms
 
 logger = logging.getLogger("CIH-Monitor-ClinVar")
 
@@ -23,9 +24,11 @@ EUTILS_BASE = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils"
 class ClinVarMonitor:
     """Monitors ClinVar for reclassified genetic variants."""
 
-    def __init__(self, api_key: str = None, email: str = None):
+    def __init__(self, api_key: str = None, email: str = None,
+                 search_terms: SearchTerms = None):
         self._api_key = api_key
         self._email = email or "clinicalintelligencehub@example.com"
+        self._search_terms = search_terms or SearchTerms()
 
     def check(self, profile: PatientProfile,
               days_back: int = 30) -> list[MonitoringAlert]:
@@ -49,11 +52,12 @@ class ClinVarMonitor:
         date_str = cutoff.strftime("%Y/%m/%d")
 
         for variant in timeline.genetics:
-            if not variant.gene:
+            gene = self._search_terms.clean(variant.gene)
+            if not gene:
                 continue
 
             try:
-                query = f"{variant.gene}[gene] AND {date_str}:3000[MDAT]"
+                query = f"{gene}[gene] AND {date_str}:3000[MDAT]"
                 results = self._search_clinvar(query, max_results=5)
 
                 for result in results:

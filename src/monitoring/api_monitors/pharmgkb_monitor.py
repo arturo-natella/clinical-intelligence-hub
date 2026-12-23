@@ -14,6 +14,7 @@ import urllib.parse
 import urllib.request
 
 from src.models import AlertSeverity, MonitoringAlert, PatientProfile
+from src.monitoring.search_terms import SearchTerms
 
 logger = logging.getLogger("CIH-Monitor-PharmGKB")
 
@@ -22,6 +23,9 @@ API_BASE = "https://api.pharmgkb.org/v1/data"
 
 class PharmGKBMonitor:
     """Monitors PharmGKB for pharmacogenomic updates."""
+
+    def __init__(self, search_terms: SearchTerms = None):
+        self._search_terms = search_terms or SearchTerms()
 
     def check(self, profile: PatientProfile) -> list[MonitoringAlert]:
         """
@@ -41,11 +45,12 @@ class PharmGKBMonitor:
 
         # Check gene-based clinical annotations
         for variant in (timeline.genetics or []):
-            if not variant.gene:
+            gene = self._search_terms.clean(variant.gene)
+            if not gene:
                 continue
 
             try:
-                annotations = self._get_clinical_annotations(variant.gene)
+                annotations = self._get_clinical_annotations(gene)
 
                 for ann in annotations:
                     # Check if any of patient's medications appear
@@ -89,9 +94,12 @@ class PharmGKBMonitor:
         for med in (timeline.medications or []):
             if not med.status or getattr(med.status, "value", str(med.status)).lower() not in ("active", "prn"):
                 continue
+            med_name = self._search_terms.clean(med.name)
+            if not med_name:
+                continue
 
             try:
-                guidelines = self._get_drug_guidelines(med.name)
+                guidelines = self._get_drug_guidelines(med_name)
                 for gl in guidelines[:1]:  # Limit per medication
                     alerts.append(MonitoringAlert(
                         source="PharmGKB",
