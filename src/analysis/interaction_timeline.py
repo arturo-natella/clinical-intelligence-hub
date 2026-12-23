@@ -3,7 +3,7 @@ Clinical Intelligence Hub — Drug-Drug Interaction Timeline Analyzer
 
 For each pair of medications with overlapping time periods:
   1. Calculate overlap window (start_date, end_date)
-  2. Map overlap against known drug interactions (DDinter + RxNorm + static fallback)
+  2. Map overlap against known drug interactions (pipeline results + static fallback)
   3. Correlate symptoms that occurred during the overlap period
   4. Integrate pharmacogenomic flags for the interacting medications
 
@@ -20,8 +20,9 @@ logger = logging.getLogger("CIH-InteractionTimeline")
 
 # ── Static Fallback Interaction Table ─────────────────────────
 #
-# Used when DDinter and RxNorm APIs are unavailable. Covers ~30
-# of the most clinically important drug-drug interactions.
+# Used when the pipeline's precomputed interactions don't cover a
+# pair. Covers ~30 of the most clinically important drug-drug
+# interactions.
 
 STATIC_INTERACTIONS: list[dict] = [
     # Statins + Fibrates
@@ -540,26 +541,17 @@ class InteractionTimelineAnalyzer:
 
         Lookup order:
           1. Pre-computed interactions from the pipeline
-          2. DDinter API (with fallback on failure)
-          3. RxNorm API (with fallback on failure)
-          4. Static fallback table
+          2. Static fallback table
+
+        Nothing is looked up remotely: DDinter has no public API, and NLM
+        retired its Drug Interaction API in January 2024.
         """
         # 1. Check pre-computed interactions
         result = self._check_precomputed(drug_a, drug_b, precomputed)
         if result:
             return result
 
-        # 2. Try DDinter API
-        result = self._check_ddinter(drug_a, drug_b)
-        if result:
-            return result
-
-        # 3. Try RxNorm API
-        result = self._check_rxnorm(drug_a, drug_b)
-        if result:
-            return result
-
-        # 4. Static fallback
+        # 2. Static fallback
         result = _static_lookup(drug_a, drug_b)
         if result:
             logger.info(
@@ -587,81 +579,6 @@ class InteractionTimelineAnalyzer:
                (_drug_matches(a_key, key[1]) and _drug_matches(b_key, key[0])):
                 return interaction
 
-        return None
-
-    @staticmethod
-    def _check_ddinter(drug_a: str, drug_b: str) -> Optional[dict]:
-        """Check DDinter 2.0 for a pairwise interaction."""
-        try:
-            from src.validation.ddinter import DDinterClient
-
-            client = DDinterClient()
-            result = client.check_pair(drug_a, drug_b)
-
-            if result:
-                return {
-                    "description": result.get("description", ""),
-                    "severity": _normalize_severity(
-                        result.get("severity", "unknown")
-                    ),
-                    "mechanism": result.get("mechanism", ""),
-                    "management": result.get("management_strategy", ""),
-                    "source": result.get("source", "DDinter 2.0"),
-                }
-        except Exception as e:
-            logger.warning(
-                "DDinter lookup failed (error_type=%s)",
-                type(e).__name__,
-            )
-        return None
-
-    @staticmethod
-    def _check_rxnorm(drug_a: str, drug_b: str) -> Optional[dict]:
-        """Check RxNorm/NLM Interaction API for a pairwise interaction."""
-        try:
-            from src.validation.rxnorm import RxNormClient
-
-            client = RxNormClient()
-            # Resolve both to RxCUIs
-            res_a = client.resolve_medication(drug_a)
-            res_b = client.resolve_medication(drug_b)
-
-            if not res_a or not res_b:
-                return None
-
-            rxcui_a = res_a.get("rxcui")
-            rxcui_b = res_b.get("rxcui")
-
-            if not rxcui_a or not rxcui_b:
-                return None
-
-            interactions = client.check_pairwise_interactions(
-                [rxcui_a, rxcui_b]
-            )
-
-            if interactions:
-                # Find the interaction that matches our drug pair
-                for ix in interactions:
-                    drugs = [d.lower() for d in ix.get("drugs", [])]
-                    a_lower = drug_a.lower()
-                    b_lower = drug_b.lower()
-                    if any(a_lower in d for d in drugs) or \
-                       any(b_lower in d for d in drugs) or \
-                       len(interactions) == 1:
-                        return {
-                            "description": ix.get("description", ""),
-                            "severity": _normalize_severity(
-                                ix.get("severity", "unknown")
-                            ),
-                            "mechanism": "",
-                            "management": "",
-                            "source": ix.get("source", "NLM RxNorm"),
-                        }
-        except Exception as e:
-            logger.warning(
-                "RxNorm lookup failed (error_type=%s)",
-                type(e).__name__,
-            )
         return None
 
     def _index_precomputed_interactions(

@@ -403,8 +403,6 @@ def test_rxnorm_client_structure():
 
     client = RxNormClient()
     assert hasattr(client, "resolve_medication")
-    assert hasattr(client, "get_interactions")
-    assert hasattr(client, "check_pairwise_interactions")
 
     print("✓ RxNorm client has all expected methods")
 

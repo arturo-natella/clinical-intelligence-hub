@@ -1,8 +1,9 @@
 """
 Clinical Intelligence Hub — RxNorm Monitoring
 
-Checks for medication updates: new NDCs, label changes,
-discontinued medications, and new interaction data.
+Checks for medication updates: new NDCs, label changes, and
+discontinued medications. NLM retired its Drug Interaction API in
+January 2024, so the monitor no longer checks for new interaction data.
 
 Uses the free NLM RxNorm API.
 """
@@ -76,13 +77,6 @@ class RxNormMonitor:
                         severity=AlertSeverity.HIGH,
                     ))
 
-                # Check new interactions if rxcui available
-                rxcui = resolved.get("rxcui")
-                if rxcui:
-                    self._check_new_interactions(
-                        med, rxcui, active_meds, alerts
-                    )
-
             except Exception as e:
                 logger.debug(
                     "RxNorm check failed (error_type=%s)",
@@ -91,46 +85,3 @@ class RxNormMonitor:
 
         logger.info(f"RxNorm monitor found {len(alerts)} alerts")
         return alerts
-
-    def _check_new_interactions(self, med, rxcui, all_meds, alerts):
-        """Check for newly identified interactions."""
-        try:
-            # Get current interaction list
-            interactions = self._client.get_interactions(rxcui)
-            if not interactions:
-                return
-
-            # Check if any interactions involve other patient meds
-            other_names = {
-                m.name.lower() for m in all_meds
-                if m.name.lower() != med.name.lower()
-            }
-
-            for interaction in interactions:
-                drugs = interaction.get("drugs", [])
-                desc = interaction.get("description", "")
-                severity = interaction.get("severity", "")
-
-                for drug_name in drugs:
-                    if drug_name.lower() in other_names:
-                        # Map severity
-                        if "high" in severity.lower() or "severe" in severity.lower():
-                            sev = AlertSeverity.HIGH
-                        else:
-                            sev = AlertSeverity.MODERATE
-
-                        alerts.append(MonitoringAlert(
-                            source="RxNorm Interaction API",
-                            title=f"Interaction update: {med.name} + {drug_name}",
-                            description=desc or f"Interaction between {med.name} and {drug_name}.",
-                            relevance_explanation=(
-                                f"Patient takes both {med.name} and {drug_name}."
-                            ),
-                            severity=sev,
-                        ))
-
-        except Exception as e:
-            logger.debug(
-                "RxNorm interaction check failed (error_type=%s)",
-                type(e).__name__,
-            )

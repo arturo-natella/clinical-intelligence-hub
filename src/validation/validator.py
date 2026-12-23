@@ -22,9 +22,8 @@ against validated clinical databases:
   - GARD: NIH rare disease information
   - HPO: Human Phenotype Ontology (symptom→disease mapping)
 
-  Drug & Treatment (5):
+  Drug & Treatment (4):
   - DailyMed: FDA drug labels/package inserts
-  - DDinter: Drug-drug interaction severity
   - PharmGKB: Pharmacogenomics annotations
   - PubChem: Drug mechanisms & targets
   - SIDER: Side effect frequencies
@@ -44,7 +43,7 @@ against validated clinical databases:
   Protein Function (1):
   - UniProt: Protein function & disease associations
 
-Total: 26 data sources.
+Total: 25 data sources.
 
 This is the single entry point for Pass 5 of the pipeline.
 """
@@ -68,7 +67,7 @@ logger = logging.getLogger("CIH-Validator")
 
 class ClinicalValidator:
     """
-    Pass 5 orchestrator — validates AI findings against 26 clinical
+    Pass 5 orchestrator — validates AI findings against 25 clinical
     databases. Each source is optional: if a client can't be initialized
     (e.g., network down, missing API key), the others still run.
     """
@@ -103,9 +102,8 @@ class ClinicalValidator:
         self._gard = None
         self._hpo = None
 
-        # Drug & Treatment (5)
+        # Drug & Treatment (4)
         self._dailymed = None
-        self._ddinter = None
         self._pharmgkb = None
         self._pubchem = None
         self._sider = None
@@ -152,7 +150,6 @@ class ClinicalValidator:
               - clinical_trials: list[dict] of relevant active trials
               - rare_disease: dict of OMIM/Orphanet/GARD/HPO enrichment
               - drug_labels: dict of DailyMed + SIDER enrichment
-              - interaction_severity: list[dict] of DDinter severity analysis
               - pharmacogenomics: list[dict] of PharmGKB annotations
               - mechanisms: dict of PubChem + Open Targets findings
               - genetic_variants: dict of ClinVar + dbSNP + gnomAD analysis
@@ -170,7 +167,6 @@ class ClinicalValidator:
             "clinical_trials": [],
             "rare_disease": {},
             "drug_labels": {},
-            "interaction_severity": [],
             "pharmacogenomics": [],
             "mechanisms": {},
             "genetic_variants": {},
@@ -178,7 +174,7 @@ class ClinicalValidator:
             "cross_vocabulary": {},
         }
 
-        logger.info("Pass 5: Starting clinical validation (26 sources)")
+        logger.info("Pass 5: Starting clinical validation (25 sources)")
 
         # ── Step 1: Medication Standardization (RxNorm) ──────
         if self._rxnorm:
@@ -186,7 +182,7 @@ class ClinicalValidator:
                 timeline.medications
             )
 
-        # ── Step 2: Drug-Drug Interactions (DrugBank + RxNorm) ─
+        # ── Step 2: Drug-Drug Interactions (OpenFDA labels) ────
         if self._drugbank:
             med_dicts = [
                 {"name": m.name, "status": m.status.value}
@@ -232,28 +228,22 @@ class ClinicalValidator:
         # ── Step 8: Drug Label Enrichment (DailyMed + SIDER) ─
         results["drug_labels"] = self._enrich_drug_labels(timeline)
 
-        # ── Step 9: Interaction Severity Analysis (DDinter) ──
-        if self._ddinter:
-            results["interaction_severity"] = self._analyze_interaction_severity(
-                timeline.medications
-            )
-
-        # ── Step 10: Pharmacogenomics (PharmGKB) ─────────────
+        # ── Step 9: Pharmacogenomics (PharmGKB) ──────────────
         if self._pharmgkb:
             results["pharmacogenomics"] = self._analyze_pharmacogenomics(
                 timeline
             )
 
-        # ── Step 11: Drug Mechanisms & Targets (PubChem + Open Targets) ─
+        # ── Step 10: Drug Mechanisms & Targets (PubChem + Open Targets) ─
         results["mechanisms"] = self._analyze_drug_mechanisms(timeline)
 
-        # ── Step 12: Genetic Variant Analysis (ClinVar + dbSNP + gnomAD)
+        # ── Step 11: Genetic Variant Analysis (ClinVar + dbSNP + gnomAD)
         results["genetic_variants"] = self._analyze_genetic_variants(timeline)
 
-        # ── Step 13: Disease-Gene Network (DisGeNET + BioGRID + UniProt)
+        # ── Step 12: Disease-Gene Network (DisGeNET + BioGRID + UniProt)
         results["disease_network"] = self._build_disease_network(timeline)
 
-        # ── Step 14: Cross-Vocabulary Mapping (UMLS + LOINC) ─
+        # ── Step 13: Cross-Vocabulary Mapping (UMLS + LOINC) ─
         results["cross_vocabulary"] = self._map_cross_vocabulary(timeline)
 
         # Summary
@@ -263,7 +253,6 @@ class ClinicalValidator:
             + len(results["literature"])
             + len(results["recalls"])
             + len(results["clinical_trials"])
-            + len(results["interaction_severity"])
             + len(results["pharmacogenomics"])
         )
         total_enrichments = (
@@ -278,7 +267,7 @@ class ClinicalValidator:
         )
         logger.info(
             f"Pass 5 complete: {total_findings} findings, "
-            f"{total_enrichments} enrichments across 26 sources"
+            f"{total_enrichments} enrichments across 25 sources"
         )
 
         return results
@@ -721,29 +710,6 @@ class ClinicalValidator:
 
         return labels
 
-    # ── Interaction Severity Analysis (DDinter) ──────────────
-
-    def _analyze_interaction_severity(
-        self, medications: list[Medication]
-    ) -> list[dict]:
-        """
-        Check all medication pairs through DDinter for severity-ranked
-        drug-drug interactions.
-        """
-        active_meds = [
-            m.name for m in medications
-            if m.status.value in ("active", "prn", "unknown")
-        ]
-
-        if len(active_meds) < 2:
-            return []
-
-        try:
-            return self._ddinter.check_prescription(active_meds)
-        except Exception as e:
-            logger.debug("DDinter prescription check failed (error_type=%s)", type(e).__name__)
-            return []
-
     # ── Pharmacogenomics (PharmGKB) ──────────────────────────
 
     def _analyze_pharmacogenomics(
@@ -1054,7 +1020,7 @@ class ClinicalValidator:
         loinc_username: str = None,
         loinc_password: str = None,
     ):
-        """Initialize all validation API clients (26 sources)."""
+        """Initialize all validation API clients (25 sources)."""
 
         # NCBI API key shared by PubMed, ClinVar, dbSNP
         ncbi_api_key = pubmed_api_key
@@ -1138,18 +1104,12 @@ class ClinicalValidator:
         except Exception:
             logger.debug("HPO client not available")
 
-        # ── Drug & Treatment (DailyMed, DDinter, PharmGKB, PubChem, SIDER)
+        # ── Drug & Treatment (DailyMed, PharmGKB, PubChem, SIDER)
         try:
             from src.validation.dailymed import DailyMedClient
             self._dailymed = DailyMedClient()
         except Exception:
             logger.debug("DailyMed client not available")
-
-        try:
-            from src.validation.ddinter import DDinterClient
-            self._ddinter = DDinterClient()
-        except Exception:
-            logger.debug("DDinter client not available")
 
         try:
             from src.validation.pharmgkb import PharmGKBClient
@@ -1234,10 +1194,10 @@ class ClinicalValidator:
             self._openfda, self._rxnorm, self._pubmed, self._drugbank,
             self._snomed, self._mesh, self._icd11, self._clinical_trials,
             self._omim, self._orphanet, self._gard, self._hpo,
-            self._dailymed, self._ddinter, self._pharmgkb, self._pubchem,
+            self._dailymed, self._pharmgkb, self._pubchem,
             self._sider, self._clinvar, self._dbsnp, self._gnomad,
             self._disgenet, self._biogrid, self._open_targets, self._umls,
             self._loinc, self._uniprot,
         ]
         active = sum(1 for c in all_clients if c is not None)
-        logger.info(f"Validator initialized: {active}/26 data sources active")
+        logger.info(f"Validator initialized: {active}/25 data sources active")
