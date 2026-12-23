@@ -1363,7 +1363,7 @@ def _build_demo_profile():
                      "Both point to small blood vessel damage from diabetes",
                  ],
                  "question_for_doctor": "I have both eye changes and nerve symptoms from diabetes. Since these both involve small blood vessel damage, should we be checking my kidneys more often? I want to catch any changes early.",
-                 "evidence_source": "ADA Microvascular Complications Standards, AAO Diabetic Retinopathy PPP, ADA Diabetic Neuropathy Position Statement",
+                 "evidence_source": "ADA Standards of Care 2025, AAO Diabetic Retinopathy PPP, ADA Diabetic Neuropathy Position Statement",
                  "diagnostic_source": "ADA Standards of Care: Retinopathy, Neuropathy, and Foot Care (Diabetes Care 2025); AAO Preferred Practice Pattern: Diabetic Retinopathy (Ophthalmology 2020); ADA Position Statement: Diabetic Neuropathy (Diabetes Care 2017;40:136-154)"},
             ],
             "community_insights": [

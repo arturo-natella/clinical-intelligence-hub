@@ -813,7 +813,7 @@ var CrossDiscGraph = {
             if (pmCitations.length > 0) {
                 var pmLabel = document.createElement("div");
                 pmLabel.className = "crossdisc-source-label";
-                pmLabel.textContent = "PubMed articles about this condition";
+                pmLabel.textContent = "PubMed search results for this condition";
                 box.appendChild(pmLabel);
 
                 var pmNote = document.createElement("div");

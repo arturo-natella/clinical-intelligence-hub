@@ -19,7 +19,9 @@ Results feed into:
 import logging
 from typing import Optional
 
+from src.analysis.crossdisc_merge import dismissal_key
 from src.analysis.diagnostic_engine.evidence_match import (
+    Evidence,
     build_evidence,
     is_specific_symptom,
 )
@@ -1164,6 +1166,8 @@ class CrossSpecialtyEngine:
             if not suggestions:
                 return []
             ai_alerts = []
+            told = {dismissal_key(name) for name in already_found}
+            records = Evidence(labs=[], text_entries=corpus)
 
             # PubMed search: finds review articles on the condition. It checks
             # neither the suggestion nor whether it fits this patient.
@@ -1173,8 +1177,18 @@ class CrossSpecialtyEngine:
                 if not isinstance(s, dict):
                     continue
                 disease = s.get("disease", "")
-                if not disease or disease in already_found:
+                # Told about "Lupus (SLE)", it may answer "lupus". That is a
+                # repeat, not a second opinion.
+                if not disease or dismissal_key(disease) in told:
                     continue
+
+                # The map shows this list as found in the records, so keep only
+                # what is in them. The model can put a source here as well.
+                listed = s.get("evidence") or []
+                evidence = [
+                    item for item in ([listed] if isinstance(listed, str) else listed)
+                    if records.match_symptom(str(item).strip(" ."))
+                ]
 
                 pubmed_verified = False  # True only means the search found articles
                 pubmed_citations = []
@@ -1209,9 +1223,9 @@ class CrossSpecialtyEngine:
                     "specialties": s.get("specialties", []),
                     "severity": "moderate",
                     "description": s.get("description", ""),
-                    "matched_symptoms": s.get("evidence", []),
+                    "matched_symptoms": evidence,
                     "matched_labs": [],
-                    "total_hits": len(s.get("evidence", [])),
+                    "total_hits": len(evidence),
                     "total_possible": 0,
                     "threshold": 0,
                     "pubmed_verified": pubmed_verified,

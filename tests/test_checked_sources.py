@@ -106,7 +106,7 @@ REVIEW = LiteratureCitation(
 
 @pytest.fixture
 def local_model(monkeypatch):
-    """Suggests two conditions and names a source for both. PubMed has a review on the first."""
+    """Suggests two conditions and names a source for both, twice. PubMed has a review on the first."""
     prompts = []
 
     def answer(prompt, **kwargs):
@@ -114,7 +114,8 @@ def local_model(monkeypatch):
         return json.dumps([
             {
                 "disease": disease, "specialties": ["Rheumatology", "Pulmonology"],
-                "evidence": ["invented finding"], "description": "Here's something we found.",
+                "evidence": ["Invented condition A", f"{FROM_MEMORY} supports this"],
+                "description": "Here's something we found.",
                 "sources": [FROM_MEMORY], "evidence_strength": "strong",
             }
             for disease in ("Vasculitis", "Sarcoidosis")
@@ -152,13 +153,62 @@ def test_the_local_model_is_not_asked_for_sources(local_model):
 
     [prompt] = local_model
     assert re.findall(r"^- (\w+):", prompt, re.M) == ["disease", "specialties", "evidence", "description"]
-    assert "Do not name guidelines, studies, journals or organizations." in prompt
+    before, told_not_to, after = prompt.partition("Do not name guidelines, studies, journals or organizations.")
+    assert told_not_to
+    assert not re.search(r"source|\bcit(e|able|ation)|guideline|stud(y|ies)|journal|literature", before + after, re.I)
 
 
 def test_a_source_the_local_model_names_anyway_is_shown_nowhere(shown):
     for words in ("\n".join(shown.report), "\n".join(shown.map.values())):
         assert "Vasculitis" in words and "Sarcoidosis" in words
         assert FROM_MEMORY not in words
+
+
+def test_only_what_is_in_the_records_is_shown_as_found_there(shown):
+    for finding in (shown.map["Vasculitis"], shown.map["Sarcoidosis"]):
+        assert "What we found in your records\nInvented condition A\nWhy this might matter" in finding
+
+
+IN_THE_RECORDS = ["joint pain", "Pins and needles.", "low Examplin"]  # one shortened, with a full stop
+
+
+@pytest.mark.parametrize("listed, kept", [
+    (IN_THE_RECORDS, IN_THE_RECORDS),
+    (["chest pain", "high Examplin", FROM_MEMORY, ""], []),
+    ("joint pain", ["joint pain"]),
+], ids=["in the records", "not in them", "plain text instead of a list"])
+def test_the_models_list_is_compared_with_the_records(monkeypatch, listed, kept):
+    patient = {"analysis": {}, "clinical_timeline": {
+        "diagnoses": [{"name": "Invented condition A", "status": "Active"}],
+        "labs": [{"name": "Examplin", "value": 5, "flag": "Low"}],
+        "symptoms": [{"symptom_name": "Joint pain", "episodes": [
+            {"description": "Pins and needles in both feet, denies chest pain"},
+        ]}],
+    }}
+    monkeypatch.setattr(cross_specialty, "call_local_text_model", lambda *args, **kwargs: json.dumps([
+        {"disease": "Vasculitis", "specialties": ["Rheumatology"], "evidence": listed},
+    ]))
+    monkeypatch.setattr(cross_specialty.CrossSpecialtyEngine, "_get_pubmed_client", lambda self: None)
+
+    [suggestion] = deep_insights.compute_deep_insight(patient, "cross_specialty")[0]["connections"]
+
+    assert suggestion["matched_symptoms"] == kept
+
+
+def test_repeating_what_the_pattern_table_found_confirms_nothing(local_model, monkeypatch, tmp_path):
+    """The prompt tells the model what the table found, so hearing it back is no second opinion."""
+    monkeypatch.setitem(cross_specialty.SYSTEMIC_DISEASE_TRIADS, "VASCULITIS (invented)", {
+        "specialties": ["Rheumatology"], "symptoms": ["invented condition a", "invented condition b"],
+        "lab_markers": [], "description": "From the table.", "diagnostic_source": "Invented criteria",
+    })
+    patient = invented_patient()
+    deep_insights.compute_deep_insight(patient, "cross_specialty")
+    assert "Already identified: VASCULITIS (invented)" in local_model[0]
+
+    finding = under(report_lines(patient, tmp_path), "VASCULITIS (invented)")
+
+    assert "Identified by: Validated pattern database" in finding
+    assert "Diagnostic criteria: Invented criteria" in finding
 
 
 def test_the_report_says_only_what_was_checked(shown):
@@ -182,6 +232,7 @@ def test_the_map_says_only_what_was_checked(shown):
         assert "AI suggested" in finding and "AI suggestion only" in finding
         assert "nobody has checked its suggestion" in finding
     assert "An Invented Review of Vasculitis — Journal of Examples (2020) [PMID:1]" in with_articles
+    assert "PubMed search results for this condition" in with_articles
     assert "Nobody has checked whether they apply to you" in with_articles
     assert "Supporting literature" not in with_articles
     assert "PubMed" not in without
@@ -233,13 +284,13 @@ def test_a_source_saved_earlier_is_not_shown_either(cloud_findings):
     assert FROM_MEMORY not in json.dumps(findings)
 
 
-def test_the_pattern_tables_own_source_is_kept():
-    from_the_table = {
-        "type": "systemic_correlation", "connection_type": "pattern_database", "disease": "Vasculitis",
-        "evidence_source": "The app's own pattern table",
-    }
-    [finding] = merge_connections([], [from_the_table])
-    assert finding["evidence_source"] == "The app's own pattern table"
+def test_the_pattern_tables_own_source_is_kept(sample_patient):
+    from_the_table = [
+        finding for finding in app_module.app.test_client().get("/api/cross-disciplinary").get_json()
+        if finding["connection_type"] == "pattern_database"
+    ]
+    assert from_the_table
+    assert all("pattern database" in finding["evidence_source"] for finding in from_the_table)
 
 
 def test_suggestions_saved_earlier_are_computed_again(local_model):
@@ -304,6 +355,17 @@ LOOKED_UP = {
     "Hauptman M et al., An Update on Childhood Lead Poisoning (Clin Ped Emerg Med 2017;18:181-192)": "29056870",
     "Nikaki K, Gupte GL, Assessment of Intestinal Malabsorption "
     "(Best Pract Res Clin Gastroenterol 2016;30:225-235)": "27086887",
+    # Short names
+    "ADA Standards of Care 2025": "39651982",
+    "ACC/AHA Heart Failure Guidelines": "35363499",
+    "KDIGO CKD Guidelines": "38490803",
+    "NCEP ATP III Metabolic Syndrome Criteria": "11368702",
+    "ADA/EASD Consensus Report": "36148880",
+    "AASLD NAFLD Practice Guidelines": "36727674",
+    "AAO Diabetic Retinopathy PPP": "31757498",
+    "ADA Diabetic Neuropathy Position Statement": "27999003",
+    "CREDENCE/DAPA-CKD trials": "30990260 and 32970396",
+    "CPIC Guideline 2022": "35152405",
     # Not journal papers, so not in PubMed. Found on their publishers' own sites.
     "BMJ Best Practice: Vitamin B12 Deficiency (2024)": "bestpractice.bmj.com/topics/en-gb/822",
     "CDC/ATSDR Toxicological Profile for Lead (2020)": "atsdr.cdc.gov/ToxProfiles/tp13.pdf",
@@ -325,16 +387,16 @@ def test_the_sample_patients_papers_match_their_pubmed_records(sample_patient, t
     assert printed == [f"{number}. {paper}" for number, paper in enumerate(PAPERS, 1)]
 
 
-def test_every_source_cited_for_the_sample_patient_was_looked_up(sample_patient):
+def test_every_source_named_for_the_sample_patient_was_looked_up(sample_patient):
     findings = app_module.app.test_client().get("/api/cross-disciplinary").get_json()
 
     assert {finding["connection_type"] for finding in findings} == {"cloud_analysis", "pattern_database"}
-    cited = {
-        source
-        for finding in findings
-        for source in re.split(r"; (?=[A-Z0-9])", finding["diagnostic_source"])
-    }
-    assert sorted(cited - set(LOOKED_UP)) == [], "look these up in PubMed first"
+    named = {post["source"] for post in sample_patient["analysis"]["community_insights"]}
+    for finding in findings:
+        named.update(re.split(r"; (?=[A-Z0-9])", finding["diagnostic_source"]))
+        if finding["connection_type"] == "cloud_analysis":
+            named.update(finding["evidence_source"].split(", "))
+    assert sorted(named - set(LOOKED_UP)) == [], "look these up in PubMed first"
 
 
 def test_the_sample_patient_names_no_guideline_that_does_not_exist(sample_patient):
