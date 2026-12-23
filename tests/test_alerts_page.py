@@ -345,6 +345,24 @@ def test_nothing_else_can_be_pressed_until_an_alert_is_saved_when_a_sweep_ends_m
     assert page.answer() == ["1 set aside — show", "A trial", "Set aside"]
 
 
+def test_a_save_that_fails_right_after_a_sweep_does_not_make_the_moved_list_ready(
+    page, daily_check, monkeypatch
+):
+    monkeypatch.setattr(PubMedMonitor, "check_from_dict", fail)
+    monkeypatch.setattr(Database, "mark_alert_addressed", fail)
+    daily_check("A trial")
+    daily_check("A recall")
+    page.open()
+    page.step(run="App.sweepNow()", answered=False)
+    page.press("Set aside", answered=False)
+    page.answer(answered=False)
+    failed = page.answer()
+
+    assert page.press("Set aside", after=0.9, answered=False) == failed == [
+        "A recall", "Couldn't save — try again", "A trial", "Set aside",
+    ]
+
+
 def test_an_older_save_that_fails_does_not_make_a_new_list_ready_too_early(
     page, daily_check, monkeypatch
 ):

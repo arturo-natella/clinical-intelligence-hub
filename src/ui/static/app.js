@@ -2459,6 +2459,9 @@ var App = {
     // has, a press was meant for what stood there before: think of a slow double-click
     _alertsReadyAt: 0,
 
+    // The end of Sweep Now moves the list too, as the box above it is not as high then
+    _sweepEndedAt: 0,
+
     loadAlerts: async function() {
         App._alertsReadyAt = Infinity;
         var profile = App._demoMode ? "sample" : App._activeProfileId || "";
@@ -2542,7 +2545,7 @@ var App = {
                 App._alertsNeedReload();
                 return;
             }
-            App._alertsReadyAt = 0;
+            App._alertsReadyAt = App._sweepEndedAt + 1000;
             button.disabled = false;
             button.textContent = "Couldn't save \u2014 try again";
             return;
@@ -3135,8 +3138,8 @@ var App = {
         } finally {
             btn.disabled = false;
             btn.textContent = "Sweep Now";
-            // The alerts have moved if they are still there, as this box is not as high now
-            App._alertsReadyAt = Math.max(App._alertsReadyAt, performance.now() + 1000);
+            App._sweepEndedAt = performance.now();
+            App._alertsReadyAt = Math.max(App._alertsReadyAt, App._sweepEndedAt + 1000);
         }
     },
 
