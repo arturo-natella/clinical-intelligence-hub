@@ -15,7 +15,6 @@ import socket
 import subprocess
 import sys
 import threading
-import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -274,7 +273,7 @@ class Clock:
     """Time that only passes when somebody waits."""
 
     def __init__(self):
-        self.now = self.start = time.monotonic()
+        self.now = 0  # The real clock's fractions can turn 60 seconds into 60.00000000000006
 
     def monotonic(self):
         return self.now
@@ -307,7 +306,7 @@ def test_sweep_gives_up_on_gemini_within_a_minute(
 
     assert sweep(THREE_ARTICLES) == ["Article 1", "Article 2", "Article 3"]
     assert len(network.sent_to(GEMINI)) == tries
-    assert clock.now - clock.start <= 60
+    assert clock.now <= 60
 
 
 @pytest.fixture
