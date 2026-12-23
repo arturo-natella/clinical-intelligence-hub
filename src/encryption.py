@@ -14,12 +14,16 @@ Security model:
   - Salt stored alongside ciphertext (unique per encryption)
   - API keys stored in an encrypted vault file (shared across profiles)
   - Profile index is unencrypted (contains only names + IDs, no PII)
+  - Vault files are replaced atomically, so a crash never leaves a torn file
 """
 
+import errno
+import fcntl
 import json
 import logging
 import os
 import secrets
+import stat
 import uuid
 from datetime import datetime
 from pathlib import Path
@@ -94,6 +98,62 @@ def decrypt_data(encrypted: bytes, passphrase: str) -> bytes:
     return aesgcm.decrypt(nonce, ciphertext, None)
 
 
+def _flush_to_disk(fd: int):
+    """Flush written data all the way to stable storage.
+
+    On macOS, fsync() only hands the data to the drive, which can still lose
+    or reorder it on power loss; F_FULLFSYNC also flushes the drive's cache.
+    Falls back to fsync() where F_FULLFSYNC is unsupported, but never hides
+    a real I/O error behind that fallback.
+    """
+    if hasattr(fcntl, 'F_FULLFSYNC'):
+        try:
+            fcntl.fcntl(fd, fcntl.F_FULLFSYNC)
+            return
+        except OSError as e:
+            if e.errno not in (errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOTTY, errno.EINVAL):
+                raise
+    os.fsync(fd)
+
+
+def _atomic_write(path: Path, data: bytes):
+    """Replace the file at path with data: all of it or none of it.
+
+    The data goes to a temp file in the same directory, is flushed to disk,
+    and only then renamed over the target with os.replace(), which is atomic.
+    A crash or failed write at any point leaves the previous file intact.
+    The target keeps its permissions; a new file gets the mode open() gives.
+    The temp name doesn't end in ".enc", so a leftover one is never mistaken
+    for a vault file (list_profiles() and verify_passphrase() read
+    profiles/*.enc).
+    """
+    try:
+        mode = stat.S_IMODE(os.stat(path).st_mode)
+    except FileNotFoundError:
+        mode = None
+
+    tmp_path = path.with_name(f".{path.name}.{secrets.token_hex(8)}.tmp")
+    tmp_file = open(tmp_path, 'xb')
+    try:
+        with tmp_file:
+            if mode is not None:
+                os.fchmod(tmp_file.fileno(), mode)
+            tmp_file.write(data)
+            tmp_file.flush()
+            _flush_to_disk(tmp_file.fileno())
+        os.replace(tmp_path, path)
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+    # Make the rename itself durable
+    dir_fd = os.open(path.parent, os.O_RDONLY)
+    try:
+        _flush_to_disk(dir_fd)
+    finally:
+        os.close(dir_fd)
+
+
 class EncryptedVault:
     """
     Encrypted storage for patient profiles and API keys.
@@ -122,15 +182,30 @@ class EncryptedVault:
     # ── Profile Management ────────────────────────────────
 
     def list_profiles(self) -> list[dict]:
-        """List all profiles. Returns unencrypted metadata only (no PII)."""
-        if not self._index_path.exists():
-            return []
-        try:
-            with open(self._index_path, 'r') as f:
-                return json.load(f)
-        except (json.JSONDecodeError, IOError):
-            logger.warning("Profile index corrupted — returning empty list")
-            return []
+        """List all profiles. Returns unencrypted metadata only (no PII).
+
+        Every profile file is listed, even one the index has lost (it was
+        damaged or deleted); those show as "Unnamed profile" until renamed.
+        """
+        index = self._read_index() or []
+        listed = {entry["id"] for entry in index}
+        for path in self._profile_files():
+            if path.stem not in listed:
+                index.append({
+                    "id": path.stem,
+                    "name": "Unnamed profile",
+                    "created": "",
+                    "last_accessed": "",
+                })
+        return index
+
+    def profile_to_open(self) -> Optional[str]:
+        """The profile to open without asking: the only one, if there is one.
+
+        With several, choosing is the patient's call.
+        """
+        profiles = self.list_profiles()
+        return profiles[0]["id"] if len(profiles) == 1 else None
 
     def create_profile(self, name: str) -> str:
         """Create a new empty profile. Returns the profile_id."""
@@ -169,8 +244,7 @@ class EncryptedVault:
         json_bytes = json.dumps(profile_data, indent=2, default=str).encode('utf-8')
         encrypted = encrypt_data(json_bytes, self._passphrase)
 
-        with open(path, 'wb') as f:
-            f.write(encrypted)
+        _atomic_write(path, encrypted)
 
         self._update_access_time(pid)
         logger.debug(
@@ -271,6 +345,54 @@ class EncryptedVault:
             )
             return None
 
+    # ── Stray Copies ──────────────────────────────────────
+
+    def profile_file(self, profile_id: str) -> Path:
+        """The encrypted file that holds one profile."""
+        return self._profiles_dir / f"{profile_id}.enc"
+
+    def single_file_copies(self) -> list[Path]:
+        """Profile copies saved beside the profile store.
+
+        The single-file vault of the pre-profile era, and the backup that
+        its last migration left behind.
+        """
+        return [
+            path
+            for path in (
+                self._legacy_profile_path,
+                self._legacy_profile_path.with_suffix(".enc.migrated"),
+            )
+            if path.exists()
+        ]
+
+    def read_copy(self, path: Path) -> dict:
+        """Decrypt one stored copy of a profile."""
+        return json.loads(decrypt_data(path.read_bytes(), self._passphrase).decode("utf-8"))
+
+    def retire_copy(self, path: Path, profile_id: str = None) -> Path:
+        """Move a copy whose records were folded into a profile out of use.
+
+        It goes to ``profiles/recovered/`` (and out of the profile list) and
+        is never deleted; purging local data removes it with the profiles.
+        """
+        folder = self._profiles_dir / "recovered"
+        folder.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        target = folder / f"{stamp}-{path.name}"
+        attempt = 1
+        while target.exists():
+            target = folder / f"{stamp}.{attempt}-{path.name}"
+            attempt += 1
+        path.rename(target)
+
+        if profile_id:
+            self._save_index([p for p in self.list_profiles() if p["id"] != profile_id])
+            if self.active_profile_id == profile_id:
+                self.active_profile_id = None
+        logger.info("Moved a folded profile copy to the recovered folder")
+        return target
+
     # ── API Key Vault ──────────────────────────────────────
 
     def save_api_keys(self, keys: dict):
@@ -278,8 +400,7 @@ class EncryptedVault:
         json_bytes = json.dumps(keys).encode('utf-8')
         encrypted = encrypt_data(json_bytes, self._passphrase)
 
-        with open(self._vault_path, 'wb') as f:
-            f.write(encrypted)
+        _atomic_write(self._vault_path, encrypted)
         logger.info("API keys encrypted and saved to vault")
 
     def load_api_keys(self) -> dict:
@@ -315,41 +436,27 @@ class EncryptedVault:
     def verify_passphrase(self) -> bool:
         """
         Verify the passphrase is correct by attempting to decrypt existing data.
-        Returns True if passphrase works or if no data exists yet.
+        Returns True if it decrypts any vault file, or if no data exists yet.
+
+        A wrong passphrase fails on every file, but a damaged file fails on its
+        own (decryption can't tell the two apart), so one file that won't
+        decrypt doesn't make the passphrase wrong.
         """
-        # Check API vault
-        if self._vault_path.exists():
+        vault_files = [self._vault_path, self._legacy_profile_path, *self._profile_files()]
+        found = False
+        for path in vault_files:
+            if not path.exists():
+                continue
+            found = True
             try:
-                with open(self._vault_path, 'rb') as f:
-                    encrypted = f.read()
-                decrypt_data(encrypted, self._passphrase)
+                decrypt_data(path.read_bytes(), self._passphrase)
                 return True
             except Exception:
-                return False
+                continue
 
-        # Check legacy profile
-        if self._legacy_profile_path.exists():
-            try:
-                with open(self._legacy_profile_path, 'rb') as f:
-                    encrypted = f.read()
-                decrypt_data(encrypted, self._passphrase)
-                return True
-            except Exception:
-                return False
-
-        # Check any profile in profiles dir
-        if self._profiles_dir.exists():
-            for enc_file in self._profiles_dir.glob("*.enc"):
-                try:
-                    with open(enc_file, 'rb') as f:
-                        encrypted = f.read()
-                    decrypt_data(encrypted, self._passphrase)
-                    return True
-                except Exception:
-                    return False
-
-        # No existing data — any passphrase is fine for first run
-        return True
+        # Nothing decrypted: the passphrase is wrong, unless there's no data
+        # yet (first run), when any passphrase is fine
+        return not found
 
     # ── Session Reset ─────────────────────────────────────
 
@@ -364,11 +471,56 @@ class EncryptedVault:
 
     # ── Private Helpers ────────────────────────────────────
 
+    def _profile_files(self) -> list[Path]:
+        """The profile files (profiles/<id>.enc), by name.
+
+        Hidden files are skipped: Finder writes a "._" file beside each file
+        it copies to a drive that isn't Mac-formatted.
+        """
+        return sorted(
+            path for path in self._profiles_dir.glob("*.enc")
+            if not path.name.startswith(".")
+        )
+
+    def _read_index(self) -> Optional[list[dict]]:
+        """The profile index on disk, or None if it's missing or unreadable."""
+        try:
+            index = json.loads(self._index_path.read_bytes())
+        except FileNotFoundError:
+            return None
+        except (OSError, ValueError) as e:
+            logger.warning(
+                "Profile index could not be read (error_type=%s)",
+                type(e).__name__,
+            )
+            return None
+        if isinstance(index, list) and all(
+            isinstance(entry, dict) and isinstance(entry.get("id"), str)
+            for entry in index
+        ):
+            return index
+        logger.warning("Profile index is not a list of profiles")
+        return None
+
     def _save_index(self, index: list[dict]):
-        """Write the profile index to disk."""
+        """Write the profile index to disk.
+
+        An index that can't be read is never overwritten: it may hold profile
+        names worth recovering by hand, so it's moved to profiles/recovered/.
+        """
         self._profiles_dir.mkdir(parents=True, exist_ok=True)
-        with open(self._index_path, 'w') as f:
-            json.dump(index, f, indent=2)
+        if self._index_path.exists() and self._read_index() is None:
+            folder = self._profiles_dir / "recovered"
+            folder.mkdir(exist_ok=True)
+            stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+            target = folder / f"{stamp}-index.json"
+            attempt = 1
+            while target.exists():
+                target = folder / f"{stamp}.{attempt}-index.json"
+                attempt += 1
+            self._index_path.rename(target)
+            logger.warning("Kept the unreadable profile index in the recovered folder")
+        _atomic_write(self._index_path, json.dumps(index, indent=2).encode('utf-8'))
 
     def _update_access_time(self, profile_id: str):
         """Update last_accessed timestamp in the profile index."""
@@ -384,8 +536,7 @@ class EncryptedVault:
         """Save to the old single-file format (backward compat)."""
         json_bytes = json.dumps(profile_data, indent=2, default=str).encode('utf-8')
         encrypted = encrypt_data(json_bytes, self._passphrase)
-        with open(self._legacy_profile_path, 'wb') as f:
-            f.write(encrypted)
+        _atomic_write(self._legacy_profile_path, encrypted)
         logger.debug("Profile saved (legacy format)")
 
     def _legacy_load(self) -> Optional[dict]:

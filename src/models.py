@@ -13,7 +13,7 @@ import re
 import uuid
 from datetime import date, datetime
 from enum import Enum
-from typing import Optional
+from typing import Optional, Union
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -411,6 +411,19 @@ class Symptom(BaseModel):
     episodes: list[SymptomEpisode] = Field(default_factory=list)
     counter_definitions: list[CounterDefinition] = Field(default_factory=list)
     date_created: datetime = Field(default_factory=datetime.now)
+    archived: bool = False                 # Hidden from the active list; never deleted
+
+
+# ── Health Tracker (user-logged) ──────────────────────────
+
+class VitalsLogEntry(BaseModel):
+    """A reading the patient logged in the health tracker."""
+    id: str
+    vital_type: str                         # Tracker key, e.g. "heart_rate"
+    value: float
+    unit: str = ""
+    timestamp: str = ""                     # Local time as logged: "2026-11-03T08:30:00"
+    notes: str = ""
 
 
 # ── Analysis Results ───────────────────────────────────────
@@ -548,6 +561,14 @@ class DismissedFinding(BaseModel):
     dismissed_at: datetime = Field(default_factory=datetime.now)
 
 
+class DoctorQuestion(BaseModel):
+    """A question saved to the visit prep list (/api/questions)."""
+    question: str
+    context: str = ""
+    priority: str = "moderate"
+    source: str = "analysis"                # Defaults match the UI's render contract
+
+
 class VolumetricTwin(BaseModel):
     """Patient-specific 3D mesh built from a DICOM series (Pass 1c).
 
@@ -567,7 +588,8 @@ class AnalysisResults(BaseModel):
     community_insights: list[CommunityInsight] = Field(default_factory=list)
     literature: list[LiteratureCitation] = Field(default_factory=list)
     monitoring_alerts: list[MonitoringAlert] = Field(default_factory=list)
-    questions_for_doctor: list[str] = Field(default_factory=list)
+    # Legacy entries are plain strings; the UI saves DoctorQuestion objects.
+    questions_for_doctor: list[Union[str, DoctorQuestion]] = Field(default_factory=list)
     snowball_differential: Optional[DeepInsightSnapshot] = None
     biomarker_cascades: Optional[DeepInsightSnapshot] = None
     pgx_collision_map: Optional[DeepInsightSnapshot] = None
@@ -586,6 +608,7 @@ class PatientProfile(BaseModel):
     clinical_timeline: ClinicalTimeline = Field(default_factory=ClinicalTimeline)
     analysis: AnalysisResults = Field(default_factory=AnalysisResults)
     processed_files: list[ProcessedFile] = Field(default_factory=list)
+    vitals_log: list[VitalsLogEntry] = Field(default_factory=list)
     pipeline_version: str = "1.0.0"
     # The LOINC matcher version whose codes this profile's labs carry; older
     # profiles are repaired once when they load (src/standardization/loinc.py).
