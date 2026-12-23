@@ -16,13 +16,12 @@ v2.0 additions:
 
 import json
 import logging
-import urllib.parse
-import urllib.request
 from datetime import date, timedelta
 from itertools import combinations
-from typing import Optional
 
+from src.analysis.gemini_config import create_client, generate_content
 from src.models import AlertSeverity, MonitoringAlert, PatientProfile
+from src.privacy import redactor
 
 logger = logging.getLogger("CIH-Monitor-PubMed")
 
@@ -34,6 +33,9 @@ CATEGORY_MED_SAFETY = "medication_safety"
 CATEGORY_MED_COMBO = "medication_combination"
 CATEGORY_DIAGNOSIS = "diagnosis_treatment"
 CATEGORY_GENETICS = "genetic_variant"
+
+# Someone is waiting at "Sweep Now". After this long the articles are shown unscored.
+SCORING_SECONDS = 60
 
 
 class PubMedMonitor:
@@ -419,7 +421,8 @@ class PubMedMonitor:
         Each alert is scored 0.0-1.0 for clinical relevance to the
         specific patient. Alerts below 0.3 are dropped.
 
-        Falls back to returning all alerts if Gemini is unavailable.
+        Falls back to returning all alerts if Gemini is unavailable, or if
+        the patient's details can't be redacted first.
         """
         try:
             scored = self._gemini_score(alerts, profile_data)
@@ -428,7 +431,8 @@ class PubMedMonitor:
             # Sort by score descending
             filtered.sort(key=lambda x: x.get("score", 0), reverse=True)
             return [a["alert"] for a in filtered]
-        except Exception as e:
+        # spaCy calls sys.exit() when it can't install Presidio's language model
+        except (Exception, SystemExit) as e:
             logger.warning(
                 "Gemini relevance scoring failed; returning unscored results "
                 "(error_type=%s)",
@@ -438,18 +442,27 @@ class PubMedMonitor:
 
     def _gemini_score(self, alerts: list[MonitoringAlert],
                       profile_data: dict) -> list[dict]:
-        """Call Gemini to score alert relevance."""
+        """Call Gemini to score alert relevance, without saying who the patient is."""
         # Build a concise patient summary for context
-        summary = self._build_patient_summary(profile_data)
+        summary = redactor.redact_for_cloud(
+            self._build_patient_summary(profile_data), "pubmed_relevance"
+        )
 
-        # Build alert summaries
+        # Build alert summaries. Redact before json.dumps: it writes Muñoz as
+        # Mu\u00f1oz, which the redactor would not recognize as a name.
         alert_items = []
         for i, alert in enumerate(alerts):
             alert_items.append({
                 "index": i,
                 "title": alert.title,
-                "relevance_context": alert.relevance_explanation or "",
+                "relevance_context": redactor.redact_for_cloud(
+                    alert.relevance_explanation or "", "pubmed_relevance"
+                ),
             })
+
+        # Without Presidio, redact_for_cloud still returns text, with every name left in
+        if not getattr(redactor._shared_redactor, "_presidio_available", False):
+            raise RuntimeError("Presidio is required before Gemini relevance scoring")
 
         prompt = (
             "You are a clinical relevance assessor. Score each PubMed article "
@@ -461,37 +474,17 @@ class PubMedMonitor:
             "fields. No explanation needed."
         )
 
-        url = (
-            "https://generativelanguage.googleapis.com/v1beta/models/"
-            "gemini-2.0-flash:generateContent"
-            f"?key={self._gemini_api_key}"
+        response = generate_content(
+            create_client(self._gemini_api_key),
+            prompt,
+            temperature=0.1,
+            max_output_tokens=8192,  # this model's thinking counts toward it
+            response_mime_type="application/json",
+            timeout_seconds=SCORING_SECONDS,
         )
-
-        payload = {
-            "contents": [{"parts": [{"text": prompt}]}],
-            "generationConfig": {
-                "temperature": 0.1,
-                "maxOutputTokens": 1024,
-            },
-        }
-
-        req = urllib.request.Request(
-            url,
-            data=json.dumps(payload).encode("utf-8"),
-            headers={"Content-Type": "application/json"},
-            method="POST",
-        )
-
-        with urllib.request.urlopen(req, timeout=30) as response:
-            result = json.loads(response.read().decode())
-
-        text = (result.get("candidates", [{}])[0]
-                .get("content", {})
-                .get("parts", [{}])[0]
-                .get("text", ""))
 
         # Parse the JSON response — strip markdown fences if present
-        text = text.strip()
+        text = response.text.strip()
         if text.startswith("```"):
             text = text.split("\n", 1)[1] if "\n" in text else text[3:]
         if text.endswith("```"):
@@ -503,9 +496,14 @@ class PubMedMonitor:
 
         results = []
         for i, alert in enumerate(alerts):
+            score = score_map.get(i, 0.5)
+            # The redactor takes some drug names for people's names. A low score then
+            # only means that Gemini couldn't see why the article matters.
+            if alert_items[i]["relevance_context"] != (alert.relevance_explanation or ""):
+                score = max(score, 0.5)
             results.append({
                 "alert": alert,
-                "score": score_map.get(i, 0.5),
+                "score": score,
             })
 
         return results

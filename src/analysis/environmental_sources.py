@@ -82,11 +82,11 @@ ENVIRONMENTAL_SOURCE_CATALOG: list[dict[str, Any]] = [
         "category": "geographic-resolution",
         "layer": "planned-foundation",
         "time_horizon": "reference",
-        "geography": "city / ZIP / lat/lon",
+        "geography": "county / city / lat/lon",
         "cadence": "reference",
         "auth": "No key required; contact recommended for repeated use",
         "endpoint": "https://nominatim.org/release-docs/5.0/api/Search/",
-        "purpose": "Fallback geocoder for city/state or ZIP style locations when the Census geocoder needs coordinates first.",
+        "purpose": "Fallback geocoder for county/state or city/state locations when the Census geocoder needs coordinates first.",
         "status": "planned",
     },
     {
