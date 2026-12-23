@@ -10,6 +10,7 @@ Uses the free NLM RxNorm API.
 import logging
 
 from src.models import AlertSeverity, MonitoringAlert, PatientProfile
+from src.monitoring.search_terms import SearchTerms
 
 logger = logging.getLogger("CIH-Monitor-RxNorm")
 
@@ -17,7 +18,8 @@ logger = logging.getLogger("CIH-Monitor-RxNorm")
 class RxNormMonitor:
     """Monitors RxNorm for medication-related changes."""
 
-    def __init__(self):
+    def __init__(self, search_terms: SearchTerms = None):
+        self._search_terms = search_terms or SearchTerms()
         self._client = None
         try:
             from src.validation.rxnorm import RxNormClient
@@ -47,8 +49,12 @@ class RxNormMonitor:
         ]
 
         for med in active_meds:
+            med_name = self._search_terms.clean(med.name)
+            if not med_name:
+                continue
+
             try:
-                resolved = self._client.resolve_medication(med.name)
+                resolved = self._client.resolve_medication(med_name)
                 if not resolved:
                     continue
 
