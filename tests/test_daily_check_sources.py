@@ -345,6 +345,9 @@ def test_an_empty_answer_is_a_failed_lookup(
     }]}),
     ("OpenFDA", "drug/event.json", {"results": [{"reaction": "NAUSEA", "reports": 5000}]}),
     ("RxNorm", "approximateTerm.json", {"approximateGroup": {"candidate": [{"number": "1"}]}}),
+    ("ClinicalTrials.gov", "clinicaltrials.gov", {"studies": [{"protocolSection": {
+        "identification": {"nctId": "NCT00000001", "briefTitle": "Invented trial"},
+    }}]}),
 ])
 def test_an_answer_whose_fields_have_new_names_is_a_failed_lookup(
     last_line, answers, service, question, answer  # noqa: F811
@@ -353,6 +356,19 @@ def test_an_answer_whose_fields_have_new_names_is_a_failed_lookup(
     answers[question] = answer
 
     assert last_line(**PERSON).endswith(f"1 failed lookups ({service} 1)")
+
+
+@pytest.mark.parametrize("found, failed", [
+    pytest.param("<PubmedArticle><Citation/></PubmedArticle>", "1 failed lookups (PubMed 1)",
+                 id="a part with a new name"),
+    pytest.param("<Article/>", "1 failed lookups (PubMed 1)", id="all with a new name"),
+    pytest.param("<PubmedBookArticle/>", "0 failed lookups", id="a chapter of a book"),
+])
+def test_an_article_that_cannot_be_read_is_a_failed_lookup(last_line, answers, found, failed):  # noqa: F811
+    """The daily check tells of articles only, so a book is nothing found."""
+    answers["efetch.fcgi"] = f"<PubmedArticleSet>{found}</PubmedArticleSet>"
+
+    assert last_line(diagnoses=PERSON["diagnoses"]).endswith(f" {failed}")
 
 
 @pytest.mark.parametrize("record", [

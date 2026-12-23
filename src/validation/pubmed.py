@@ -215,8 +215,6 @@ class PubMedClient:
 
         try:
             root = ET.fromstring(xml_data)
-            if root.tag != "PubmedArticleSet":  # An error message, or someone else's page
-                self.failed += 1
 
             for article in root.findall(".//PubmedArticle"):
                 try:
@@ -274,6 +272,12 @@ class PubMedClient:
                 except Exception as e:
                     logger.debug("Failed to parse article (error_type=%s)", type(e).__name__)
                     continue
+
+            # With another root it is an error message, or someone else's page. A chapter of
+            # a book isn't read here either, but that is no failure
+            books = root.findall("PubmedBookArticle")
+            if root.tag != "PubmedArticleSet" or len(citations) + len(books) < len(root):
+                self.failed += 1
 
         except ET.ParseError as e:
             self.failed += 1

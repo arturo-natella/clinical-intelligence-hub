@@ -108,15 +108,14 @@ class ClinicalTrialsMonitor:
         results = []
 
         for study in studies:
-            protocol = study.get("protocolSection", {})
-            ident = protocol.get("identificationModule", {})
-            status_mod = protocol.get("statusModule", {})
+            protocol = study["protocolSection"]
+            ident = protocol["identificationModule"]
             design = protocol.get("designModule", {})
             desc = protocol.get("descriptionModule", {})
 
             results.append({
-                "title": ident.get("briefTitle", ""),
-                "nct_id": ident.get("nctId", ""),
+                "title": ident["briefTitle"],
+                "nct_id": ident["nctId"],
                 "phase": ", ".join(design.get("phases", [])),
                 "summary": desc.get("briefSummary", ""),
             })
