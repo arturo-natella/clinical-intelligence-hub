@@ -64,7 +64,10 @@ def clinvar_has(answers):  # noqa: F811
 
 
 def test_the_daily_check_tells_how_clinvar_classifies_a_variant(run_daily_check, clinvar_has):
-    clinvar_has(classified_as("Pathogenic"), classified_as("Uncertain significance"))
+    clinvar_has(
+        classified_as("Pathogenic"), classified_as("Uncertain significance"),
+        classified_as("Conflicting classifications of pathogenicity"),
+    )
 
     found = from_source(run_daily_check(**HAS_CYP2C19), "ClinVar")
     assert sorted((alert["severity"], alert["description"]) for alert in found) == [
@@ -72,6 +75,8 @@ def test_the_daily_check_tells_how_clinvar_classifies_a_variant(run_daily_check,
                  "Current significance: Pathogenic."),
         ("low", "New ClinVar entry for CYP2C19: NM_000769.4(CYP2C19):c.2A>G. "
                 "Significance: Uncertain significance."),
+        ("low", "New ClinVar entry for CYP2C19: NM_000769.4(CYP2C19):c.3A>G. "
+                "Significance: Conflicting classifications of pathogenicity."),
     ]
 
 
@@ -80,15 +85,6 @@ def test_a_variant_that_nobody_classified_yet_is_no_news(run_daily_check, clinva
     clinvar_has(classified_as(""))
 
     assert from_source(run_daily_check(**HAS_CYP2C19), "ClinVar") == []
-
-
-def test_a_record_that_clinvar_withdrew_costs_no_other(run_daily_check, clinvar_has, answers):
-    clinvar_has(classified_as("Pathogenic"), classified_as("Pathogenic"))
-    records = answers["esummary.fcgi?db=clinvar"]["result"]
-    records["1"] = {"uid": "1", "error": "cannot get document summary"}
-
-    [alert] = from_source(run_daily_check(**HAS_CYP2C19), "ClinVar")
-    assert "c.2A>G" in alert["description"]
 
 
 def test_the_analysis_reads_the_same_classification(clinvar_has):
@@ -357,6 +353,20 @@ def test_an_answer_whose_fields_have_new_names_is_a_failed_lookup(
     answers[question] = answer
 
     assert last_line(**PERSON).endswith(f"1 failed lookups ({service} 1)")
+
+
+@pytest.mark.parametrize("record", [
+    {"uid": "1", "error": "cannot get document summary"},
+    {"uid": "1", "title": "Invented variant", "classification": classified_as("Pathogenic")},
+    {},
+], ids=["withdrawn", "a field with a new name", "missing"])
+def test_a_variant_that_cannot_be_read_costs_no_other(last_line, clinvar_has, answers, record):  # noqa: F811
+    clinvar_has(classified_as("Pathogenic"), classified_as("Pathogenic"))
+    answers["esummary.fcgi?db=clinvar"]["result"]["1"] = record
+
+    assert last_line(**HAS_CYP2C19).endswith(
+        " 1 raw, 1 new relevant alerts, 0 entries not looked up, 1 failed lookups (ClinVar 1)"
+    )
 
 
 def test_the_log_counts_each_service_by_itself(last_line, instead):

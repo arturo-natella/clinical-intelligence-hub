@@ -9,6 +9,7 @@ Uses NCBI E-utilities (free API).
 
 import json
 import logging
+import re
 import urllib.parse
 import urllib.request
 from datetime import date, timedelta
@@ -65,8 +66,9 @@ class ClinVarMonitor:
                     title = result.get("title", "")
                     significance = result.get("clinical_significance", "")
 
-                    # Alert if significance changed or new entry
-                    if significance and "pathogenic" in significance.lower():
+                    # Alert if significance changed or new entry. The labs disagree on one
+                    # with "Conflicting classifications of pathogenicity"
+                    if re.search(r"\bpathogenic\b", significance, re.IGNORECASE):
                         alerts.append(MonitoringAlert(
                             source="ClinVar",
                             title=f"Variant update: {variant.gene}",
@@ -154,19 +156,20 @@ class ClinVarMonitor:
 
         results = []
         for uid in ids:
-            entry = summary["result"][uid]
-            if "error" in entry:
-                continue  # The record was withdrawn
-
-            # It was called clinical_significance until 2024. With neither, ClinVar has
-            # changed its answer again: an error then, not "nothing found"
+            entry = summary["result"].get(uid, {})
+            # It was called clinical_significance until 2024
             classification = (
-                entry.get("germline_classification") or entry["clinical_significance"]
+                entry.get("germline_classification") or entry.get("clinical_significance")
             )
-            results.append({
-                "uid": uid,
-                "title": entry.get("title", ""),
-                "clinical_significance": classification["description"],
-            })
+            if classification:
+                results.append({
+                    "uid": uid,
+                    "title": entry.get("title", ""),
+                    "clinical_significance": classification["description"],
+                })
+
+        # The others were withdrawn, or ClinVar has changed its answer again
+        if len(results) < len(ids):
+            self._search_terms.failed["ClinVar"] += 1
 
         return results
