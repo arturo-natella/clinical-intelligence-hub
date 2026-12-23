@@ -76,6 +76,7 @@ class ClinicalTrialsMonitor:
                     ))
 
             except Exception as e:
+                self._search_terms.failed["ClinicalTrials.gov"] += 1
                 logger.debug(
                     "ClinicalTrials.gov search failed (error_type=%s)",
                     type(e).__name__,
@@ -97,35 +98,27 @@ class ClinicalTrialsMonitor:
 
         url = f"{API_BASE}?{urllib.parse.urlencode(params)}"
 
-        try:
-            req = urllib.request.Request(
-                url, headers={"User-Agent": "ClinicalIntelligenceHub/1.0"}
-            )
-            with urllib.request.urlopen(req, timeout=15) as response:
-                data = json.loads(response.read().decode())
+        req = urllib.request.Request(
+            url, headers={"User-Agent": "ClinicalIntelligenceHub/1.0"}
+        )
+        with urllib.request.urlopen(req, timeout=15) as response:
+            data = json.loads(response.read().decode())
 
-            studies = data.get("studies", [])
-            results = []
+        studies = data["studies"]
+        results = []
 
-            for study in studies:
-                protocol = study.get("protocolSection", {})
-                ident = protocol.get("identificationModule", {})
-                status_mod = protocol.get("statusModule", {})
-                design = protocol.get("designModule", {})
-                desc = protocol.get("descriptionModule", {})
+        for study in studies:
+            protocol = study.get("protocolSection", {})
+            ident = protocol.get("identificationModule", {})
+            status_mod = protocol.get("statusModule", {})
+            design = protocol.get("designModule", {})
+            desc = protocol.get("descriptionModule", {})
 
-                results.append({
-                    "title": ident.get("briefTitle", ""),
-                    "nct_id": ident.get("nctId", ""),
-                    "phase": ", ".join(design.get("phases", [])),
-                    "summary": desc.get("briefSummary", ""),
-                })
+            results.append({
+                "title": ident.get("briefTitle", ""),
+                "nct_id": ident.get("nctId", ""),
+                "phase": ", ".join(design.get("phases", [])),
+                "summary": desc.get("briefSummary", ""),
+            })
 
-            return results
-
-        except Exception as e:
-            logger.debug(
-                "ClinicalTrials.gov API call failed (error_type=%s)",
-                type(e).__name__,
-            )
-            return []
+        return results

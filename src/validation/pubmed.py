@@ -63,6 +63,7 @@ class PubMedClient:
         """
         self._api_key = api_key
         self._email = email
+        self.failed = 0  # searches without an answer that could be read
 
     def search(self, query: str, max_results: int = 10) -> list[LiteratureCitation]:
         """
@@ -81,6 +82,7 @@ class PubMedClient:
             return articles
 
         except Exception as e:
+            self.failed += 1
             logger.error("PubMed search failed (error_type=%s)", type(e).__name__)
             return []
 
@@ -271,6 +273,7 @@ class PubMedClient:
                     continue
 
         except ET.ParseError as e:
+            self.failed += 1
             logger.error("PubMed XML parse failed (error_type=%s)", type(e).__name__)
 
         return citations

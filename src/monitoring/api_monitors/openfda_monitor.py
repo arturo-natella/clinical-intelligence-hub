@@ -94,6 +94,7 @@ class OpenFDAMonitor:
                             state=recall.get("status"),
                         ))
             except Exception as e:
+                self._search_terms.failed["OpenFDA"] += 1
                 logger.debug(
                     "OpenFDA recall check failed (error_type=%s)",
                     type(e).__name__,
@@ -122,10 +123,12 @@ class OpenFDAMonitor:
                             state="",  # The number of reports grows all the time
                         ))
             except Exception as e:
+                self._search_terms.failed["OpenFDA"] += 1
                 logger.debug(
                     "OpenFDA adverse-events check failed (error_type=%s)",
                     type(e).__name__,
                 )
 
+        self._search_terms.failed["OpenFDA"] += client.failed
         logger.info(f"OpenFDA monitor found {len(alerts)} alerts")
         return alerts

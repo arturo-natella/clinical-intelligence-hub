@@ -73,6 +73,7 @@ class MonitoringScheduler:
                 all_alerts.extend(alerts)
                 logger.info(f"  {name}: {len(alerts)} alerts")
             except Exception as e:
+                self._search_terms.failed[name] += 1
                 logger.error(
                     "  %s monitor failed (error_type=%s)",
                     name,
@@ -85,10 +86,13 @@ class MonitoringScheduler:
         # Assess relevance and store
         new_alerts = self._process_alerts(all_alerts)
 
+        failed = +self._search_terms.failed  # without the zeros
+        by_service = ", ".join(f"{name} {number}" for name, number in failed.items())
         logger.info(
             f"API monitoring complete: {len(all_alerts)} raw, "
             f"{len(new_alerts)} new relevant alerts, "
-            f"{len(self._search_terms.not_searched)} entries not looked up"
+            f"{len(self._search_terms.not_searched)} entries not looked up, "
+            f"{failed.total()} failed lookups" + (f" ({by_service})" if failed else "")
         )
         return new_alerts
 

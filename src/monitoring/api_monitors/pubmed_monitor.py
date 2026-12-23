@@ -171,8 +171,10 @@ class PubMedMonitor:
                     alerts.append(alert)
 
             except Exception as e:
+                self._search_terms.failed["PubMed"] += 1
                 logger.debug("PubMed query failed (error_type=%s)", type(e).__name__)
 
+        self._search_terms.failed["PubMed"] += client.failed
         logger.info("PubMed monitor found %d alerts from %d queries",
                      len(alerts), len(queries))
         return alerts

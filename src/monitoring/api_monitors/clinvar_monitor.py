@@ -101,6 +101,7 @@ class ClinVarMonitor:
                         ))
 
             except Exception as e:
+                self._search_terms.failed["ClinVar"] += 1
                 logger.debug(
                     "ClinVar check failed (error_type=%s)",
                     type(e).__name__,
@@ -110,7 +111,7 @@ class ClinVarMonitor:
         return alerts
 
     def _search_clinvar(self, query: str, max_results: int = 5) -> list[dict]:
-        """Search ClinVar via E-utilities."""
+        """Search ClinVar via E-utilities. Raises when its answer can't be read."""
         # Step 1: esearch for IDs
         params = {
             "db": "clinvar",
@@ -124,54 +125,48 @@ class ClinVarMonitor:
 
         url = f"{EUTILS_BASE}/esearch.fcgi?{urllib.parse.urlencode(params)}"
 
-        try:
-            req = urllib.request.Request(
-                url, headers={"User-Agent": "ClinicalIntelligenceHub/1.0"}
-            )
-            with urlopen_in_turn(req) as response:
-                data = json.loads(response.read().decode())
+        req = urllib.request.Request(
+            url, headers={"User-Agent": "ClinicalIntelligenceHub/1.0"}
+        )
+        with urlopen_in_turn(req) as response:
+            data = json.loads(response.read().decode())
 
-            ids = data.get("esearchresult", {}).get("idlist", [])
-            if not ids:
-                return []
-
-            # Step 2: esummary for details
-            params2 = {
-                "db": "clinvar",
-                "id": ",".join(ids),
-                "retmode": "json",
-                "email": self._email,
-            }
-            if self._api_key:
-                params2["api_key"] = self._api_key
-
-            url2 = f"{EUTILS_BASE}/esummary.fcgi?{urllib.parse.urlencode(params2)}"
-            req2 = urllib.request.Request(
-                url2, headers={"User-Agent": "ClinicalIntelligenceHub/1.0"}
-            )
-            with urlopen_in_turn(req2) as response2:
-                summary = json.loads(response2.read().decode())
-
-            results = []
-            result_data = summary.get("result", {})
-            for uid in ids:
-                entry = result_data.get(uid, {})
-                # It was called clinical_significance until 2024
-                classification = (
-                    entry.get("germline_classification") or entry.get("clinical_significance")
-                )
-                if classification:
-                    results.append({
-                        "uid": uid,
-                        "title": entry.get("title", ""),
-                        "clinical_significance": classification.get("description", ""),
-                    })
-
-            return results
-
-        except Exception as e:
-            logger.debug(
-                "ClinVar search failed (error_type=%s)",
-                type(e).__name__,
-            )
+        ids = data["esearchresult"]["idlist"]
+        if not ids:
             return []
+
+        # Step 2: esummary for details
+        params2 = {
+            "db": "clinvar",
+            "id": ",".join(ids),
+            "retmode": "json",
+            "email": self._email,
+        }
+        if self._api_key:
+            params2["api_key"] = self._api_key
+
+        url2 = f"{EUTILS_BASE}/esummary.fcgi?{urllib.parse.urlencode(params2)}"
+        req2 = urllib.request.Request(
+            url2, headers={"User-Agent": "ClinicalIntelligenceHub/1.0"}
+        )
+        with urlopen_in_turn(req2) as response2:
+            summary = json.loads(response2.read().decode())
+
+        results = []
+        for uid in ids:
+            entry = summary["result"][uid]
+            if "error" in entry:
+                continue  # The record was withdrawn
+
+            # It was called clinical_significance until 2024. With neither, ClinVar has
+            # changed its answer again: an error then, not "nothing found"
+            classification = (
+                entry.get("germline_classification") or entry["clinical_significance"]
+            )
+            results.append({
+                "uid": uid,
+                "title": entry.get("title", ""),
+                "clinical_significance": classification["description"],
+            })
+
+        return results

@@ -89,10 +89,12 @@ class RxNormMonitor:
                     ))
 
             except Exception as e:
+                self._search_terms.failed["RxNorm"] += 1
                 logger.debug(
                     "RxNorm check failed (error_type=%s)",
                     type(e).__name__,
                 )
 
+        self._search_terms.failed["RxNorm"] += self._client.failed
         logger.info(f"RxNorm monitor found {len(alerts)} alerts")
         return alerts

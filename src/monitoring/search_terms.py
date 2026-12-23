@@ -9,6 +9,7 @@ is stored, because alerting/relevance.py drops an alert without it.
 
 import logging
 import re
+from collections import Counter
 from collections.abc import Iterator
 from functools import cached_property
 from itertools import groupby
@@ -163,6 +164,8 @@ class SearchTerms:
     def __init__(self):
         # Entries that may name a person or a place, or that the patient may not have
         self.not_searched: list[str] = []
+        # Lookups that got no answer, or one that can't be read, by service
+        self.failed: Counter[str] = Counter()
 
     @cached_property
     def finds_names(self) -> bool:

@@ -10,6 +10,7 @@ API: https://api.pharmgkb.org/
 
 import json
 import logging
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -87,6 +88,7 @@ class PharmGKBMonitor:
                             ))
 
             except Exception as e:
+                self._search_terms.failed["PharmGKB"] += 1
                 logger.debug(
                     "PharmGKB check failed (error_type=%s)",
                     type(e).__name__,
@@ -121,6 +123,7 @@ class PharmGKBMonitor:
                         state=str(gl.get("name")),
                     ))
             except Exception as e:
+                self._search_terms.failed["PharmGKB"] += 1
                 logger.debug(
                     "PharmGKB guideline check failed (error_type=%s)",
                     type(e).__name__,
@@ -131,62 +134,45 @@ class PharmGKBMonitor:
 
     def _get_clinical_annotations(self, gene: str) -> list[dict]:
         """Get clinical annotations for a gene from PharmGKB."""
-        url = f"{API_BASE}/clinicalAnnotation?gene={urllib.parse.quote(gene)}"
+        results = []
+        for item in self._ask(f"clinicalAnnotation?gene={urllib.parse.quote(gene)}"):
+            drugs = []
+            for rel in item.get("relatedChemicals", []):
+                drugs.append(rel.get("name", ""))
 
-        try:
-            req = urllib.request.Request(
-                url, headers={"User-Agent": "ClinicalIntelligenceHub/1.0"}
-            )
-            with urllib.request.urlopen(req, timeout=15) as response:
-                data = json.loads(response.read().decode())
+            results.append({
+                "id": item.get("id", ""),
+                "drugs": drugs,
+                "summary": item.get("summary", ""),
+                "url": f"https://www.pharmgkb.org/clinicalAnnotation/{item.get('id', '')}",
+            })
 
-            results = []
-            for item in data.get("data", []):
-                drugs = []
-                for rel in item.get("relatedChemicals", []):
-                    drugs.append(rel.get("name", ""))
-
-                results.append({
-                    "id": item.get("id", ""),
-                    "drugs": drugs,
-                    "summary": item.get("summary", ""),
-                    "url": f"https://www.pharmgkb.org/clinicalAnnotation/{item.get('id', '')}",
-                })
-
-            return results
-
-        except Exception as e:
-            logger.debug(
-                "PharmGKB clinical annotation query failed (error_type=%s)",
-                type(e).__name__,
-            )
-            return []
+        return results
 
     def _get_drug_guidelines(self, drug_name: str) -> list[dict]:
         """Get pharmacogenomic guidelines for a drug."""
-        url = f"{API_BASE}/guideline?chemical={urllib.parse.quote(drug_name)}"
+        results = []
+        for item in self._ask(f"guideline?chemical={urllib.parse.quote(drug_name)}"):
+            results.append({
+                "id": item.get("id", ""),
+                "name": item.get("name", ""),
+                "source": item.get("source", ""),
+                "url": f"https://www.pharmgkb.org/guideline/{item.get('id', '')}",
+            })
 
+        return results
+
+    @staticmethod
+    def _ask(question: str) -> list[dict]:
+        """The records that PharmGKB finds. Raises when its answer can't be read."""
+        req = urllib.request.Request(
+            f"{API_BASE}/{question}", headers={"User-Agent": "ClinicalIntelligenceHub/1.0"}
+        )
         try:
-            req = urllib.request.Request(
-                url, headers={"User-Agent": "ClinicalIntelligenceHub/1.0"}
-            )
             with urllib.request.urlopen(req, timeout=15) as response:
-                data = json.loads(response.read().decode())
-
-            results = []
-            for item in data.get("data", []):
-                results.append({
-                    "id": item.get("id", ""),
-                    "name": item.get("name", ""),
-                    "source": item.get("source", ""),
-                    "url": f"https://www.pharmgkb.org/guideline/{item.get('id', '')}",
-                })
-
-            return results
-
-        except Exception as e:
-            logger.debug(
-                "PharmGKB guideline query failed (error_type=%s)",
-                type(e).__name__,
-            )
-            return []
+                return json.loads(response.read().decode())["data"]
+        except urllib.error.HTTPError as e:
+            # An address that is gone gives a 404 too, but not with this message
+            if e.code == 404 and b"No results" in e.read():
+                return []
+            raise

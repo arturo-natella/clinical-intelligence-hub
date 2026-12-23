@@ -27,6 +27,9 @@ RXNORM_BASE = "https://rxnav.nlm.nih.gov/REST"
 class RxNormClient:
     """NLM RxNorm API client for medication standardization."""
 
+    def __init__(self):
+        self.failed = 0  # requests without an answer that could be read
+
     def resolve_medication(self, name: str) -> Optional[dict]:
         """
         Resolve a medication name to its standardized RxNorm entry.
@@ -43,7 +46,7 @@ class RxNormClient:
             if not data:
                 return None
 
-            candidates = data.get("approximateGroup", {}).get("candidate", [])
+            candidates = data["approximateGroup"].get("candidate", [])
             if not candidates:
                 return None
 
@@ -64,6 +67,7 @@ class RxNormClient:
             }
 
         except Exception as e:
+            self.failed += 1
             logger.error("RxNorm resolution failed (error_type=%s)", type(e).__name__)
             return None
 
@@ -100,10 +104,10 @@ class RxNormClient:
                 return data.get("properties", {})
             return None
         except Exception:
+            self.failed += 1
             return None
 
-    @staticmethod
-    def _api_call(url: str, params: dict) -> Optional[dict]:
+    def _api_call(self, url: str, params: dict) -> Optional[dict]:
         """Make an API call to RxNorm/NLM."""
         if params:
             query_string = urllib.parse.urlencode(params)
@@ -121,10 +125,11 @@ class RxNormClient:
                 return json.loads(response.read().decode())
 
         except urllib.error.HTTPError as e:
-            if e.code == 404:
-                return None
+            # Not even a 404 means "nothing found": RxNorm says that without an error
+            self.failed += 1
             logger.warning("RxNorm HTTP error (status=%s)", e.code)
             return None
         except Exception as e:
+            self.failed += 1
             logger.error("RxNorm API call failed (error_type=%s)", type(e).__name__)
             return None

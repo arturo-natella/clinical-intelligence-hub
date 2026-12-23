@@ -6,13 +6,18 @@ The answers here have the shape of the real ones of 2026-12-23. The person and t
 are invented.
 """
 
+import io
+import logging
+import urllib.error
+
 import pytest
 
+from src.monitoring.api_monitors.rxnorm_monitor import RxNormMonitor
 from src.validation import _http
 from src.validation.clinvar import ClinVarClient
 from test_monitoring_alerts import answers, from_source  # noqa: F401
 from test_outbound_privacy import (  # noqa: F401
-    NCBI, Clock, articles, network, presidio, run_daily_check, services, with_presidio,
+    GEMINI, NCBI, Clock, articles, network, presidio, run_daily_check, services, with_presidio,
 )
 
 HAS_CYP2C19 = {"genetics": [{"gene": "CYP2C19", "variant": "*2/*2"}]}
@@ -218,3 +223,112 @@ def test_a_lookup_that_ncbi_refuses_is_made_again(
     asked = [request for request in network.sent_to(NCBI) if f"db={database}" in request.url]
     assert asked[0].url == asked[1].url
     assert clock.now >= refused_at[0] + 2  # what NCBI asks for
+
+
+# ── Nothing found, or no answer? ────────────────────────────
+
+PERSON = {
+    "medications": [{"name": "Meclizine", "status": "active"}],
+    "diagnoses": [{"name": "Gout", "status": "Active"}],
+    "genetics": [{"gene": "CYP2C19", "variant": "*2/*2"}],
+}
+# Part of an address that each service is asked at, and how many lookups that costs
+SERVICES = {
+    "PubMed": ("db=pubmed", 2),  # the medicine and the condition
+    "OpenFDA": ("api.fda.gov", 2),  # recalls and reactions
+    "ClinVar": ("db=clinvar", 1),
+    "RxNorm": ("rxnav.nlm.nih.gov", 1),
+    "ClinicalTrials.gov": ("clinicaltrials.gov", 1),
+    "PharmGKB": ("api.pharmgkb.org", 2),  # the gene and the medicine
+}
+
+
+def refusal(status: int, body: str = "") -> urllib.error.HTTPError:
+    return urllib.error.HTTPError("", status, "refused", {}, io.BytesIO(body.encode()))
+
+
+NO_ANSWER = {
+    "it is down": lambda: refusal(503),
+    "it refuses": lambda: refusal(429),
+    "it does not know the question any more": lambda: refusal(400),
+    "the address is gone": lambda: refusal(404, "<html>Cannot GET /drug/event.json</html>"),
+    "there is no connection": lambda: urllib.error.URLError("no route to host"),
+    "it takes too long": lambda: TimeoutError("timed out"),
+    "a sign-in page answers instead": (200, "<html>Sign in to use the Wi-Fi</html>"),
+    "it answers in another way": (200, {"message": "Welcome to version 2"}),
+}
+# What the services say when they have nothing. Two of them do it with an error
+NOTHING_FOUND = {
+    "db=": (200, {"esearchresult": {"count": "0", "idlist": []}}),
+    "rxnav.nlm.nih.gov": (200, {"approximateGroup": {"inputTerm": None}}),
+    "clinicaltrials.gov": (200, {"studies": []}),
+    "api.fda.gov": lambda: refusal(
+        404, '{"error": {"code": "NOT_FOUND", "message": "No matches found!"}}'
+    ),
+    "api.pharmgkb.org": lambda: refusal(
+        404, '{"status": "fail", "data": {"errors": [{"message": "No results matching criteria."}]}}'
+    ),
+}
+
+
+@pytest.fixture
+def last_line(run_daily_check, answers, caplog):  # noqa: F811
+    """Run the daily check. Returns the last line of its log."""
+    def last_line(**person) -> str:
+        caplog.set_level(logging.DEBUG)
+        run_daily_check(**person)
+        return [r.getMessage() for r in caplog.records if r.name == "CIH-Scheduler"][-1]
+
+    return last_line
+
+
+@pytest.fixture
+def instead(network, answers):  # noqa: F811
+    """Let every request with this in its address have another answer, or an error."""
+    def instead(part: str, answer):
+        for host in network.replies.keys() - {GEMINI}:
+            def other(url, reply=network.replies[host]):
+                if part not in url:
+                    return reply(url)
+                if callable(answer):
+                    raise answer()
+                return answer
+
+            network.replies[host] = other
+
+    return instead
+
+
+@pytest.mark.parametrize("answer", NO_ANSWER.values(), ids=NO_ANSWER)
+@pytest.mark.parametrize("service", SERVICES)
+def test_the_log_counts_the_lookups_that_a_service_did_not_answer(
+    last_line, instead, service, answer
+):
+    part, lookups = SERVICES[service]
+    instead(part, answer)
+
+    assert last_line(**PERSON).endswith(f"{lookups} failed lookups ({service} {lookups})")
+
+
+def test_the_log_counts_each_service_by_itself(last_line, instead):
+    instead("db=clinvar", (503, {}))
+    instead("api.fda.gov", (503, {}))
+
+    assert last_line(**PERSON).endswith("3 failed lookups (OpenFDA 2, ClinVar 1)")
+
+
+def test_nothing_found_is_not_a_failed_lookup(last_line, instead):
+    for service, answer in NOTHING_FOUND.items():
+        instead(service, answer)
+
+    assert last_line(**PERSON).endswith(" 0 raw, 0 new relevant alerts, "
+                                        "0 entries not looked up, 0 failed lookups")
+
+
+def test_a_check_that_breaks_off_counts_as_a_failed_lookup(last_line, monkeypatch):
+    def broken(self, profile):
+        raise RuntimeError("invented")
+
+    monkeypatch.setattr(RxNormMonitor, "check", broken)
+
+    assert last_line(**PERSON).endswith("1 failed lookups (RxNorm 1)")
