@@ -581,7 +581,7 @@ def test_alerts_move_with_a_profile_that_the_app_adds_to_another(
     """Unlocking adds a leftover "My Records" to the profile with the same person's records."""
     vault = EncryptedVault(tmp_path, "invented")
     records = as_stored(medications=[
-        *PERSON["medications"], {"name": "Meclizine for Margaret Whitcombe", "status": "active"},
+        *PERSON["medications"], {"name": "Meclizine (mother)", "status": "active"},
     ]).model_dump(mode="json")
     vault.save_profile(records, vault.create_profile("My Records"))
     check_as("My Records")
