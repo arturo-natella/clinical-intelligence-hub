@@ -2968,6 +2968,7 @@ def sweep_now():
         query_summary = {
             "total_queries": len(queries),
             "categories": {},
+            "not_searched": list(monitor.not_searched),
         }
         for q in queries:
             cat = q.get("category", "unknown")

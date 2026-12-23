@@ -2973,6 +2973,11 @@ var App = {
             var summaryText = "Searched " + (summary.total_queries || 0)
                 + " queries (" + (catParts.join(", ") || "none") + "). "
                 + "Found " + alerts.length + " result" + (alerts.length !== 1 ? "s" : "") + ".";
+            var notSearched = summary.not_searched || [];
+            if (notSearched.length) {
+                summaryText += " Not searched, in case they include a name or address, or don't "
+                    + "apply to you: " + notSearched.join("; ") + ".";
+            }
 
             safeSetHtml(statusDiv,
                 '<div style="padding:12px 16px; background:var(--bg-secondary); '
@@ -3012,8 +3017,11 @@ var App = {
             } else {
                 safeSetHtml($("alerts-list"),
                     '<div style="color:var(--text-muted); text-align:center; padding:40px;">'
-                    + 'No new publications found in the past 30 days. '
-                    + 'This is good \u2014 no urgent updates for your profile.</div>'
+                    + (summary.total_queries
+                        ? 'No new publications found in the past 30 days. '
+                          + 'This is good \u2014 no urgent updates for your profile.'
+                        : 'Nothing was searched.')
+                    + '</div>'
                 );
             }
 
