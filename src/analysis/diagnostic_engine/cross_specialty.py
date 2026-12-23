@@ -999,7 +999,7 @@ class CrossSpecialtyEngine:
                     "threshold": threshold,
                     "diagnostic_source": profile.get("diagnostic_source", ""),
                     "evidence_source": (
-                        f"Validated systemic disease pattern database "
+                        f"Systemic disease pattern database "
                         f"({len(SYSTEMIC_DISEASE_TRIADS)} clinically documented "
                         f"multi-specialty conditions)"
                     ),

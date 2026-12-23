@@ -21,7 +21,7 @@ def test_connection_model_retains_layer_fields():
         "total_hits": 5,
         "total_possible": 12,
         "matched_labs": ["ferritin", "transferrin saturation"],
-        "evidence_source": "Validated systemic disease pattern database",
+        "evidence_source": "Systemic disease pattern database",
         "diagnostic_source": "ACG Clinical Guideline (2019)",
         "pubmed_verified": True,
     }
@@ -32,7 +32,7 @@ def test_connection_model_retains_layer_fields():
     assert dumped["total_hits"] == 5
     assert dumped["total_possible"] == 12
     assert dumped["matched_labs"] == ["ferritin", "transferrin saturation"]
-    assert dumped["evidence_source"].startswith("Validated")
+    assert dumped["evidence_source"].startswith("Systemic")
     assert dumped["diagnostic_source"].startswith("ACG")
     assert dumped["pubmed_verified"] is True
 

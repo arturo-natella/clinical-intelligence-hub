@@ -1053,7 +1053,7 @@ class ReportBuilder:
     def _section_8_cross_disciplinary(self, analysis: AnalysisResults):
         """Cross-specialty connections that individual doctors might miss."""
         origin_labels = {
-            "pattern_database": "Validated pattern database",
+            "pattern_database": "Pattern database",
             "local_ai": "Local AI suggestion (not verified)",
             "cloud_analysis": "Cloud cross-disciplinary analysis",
         }
@@ -1066,7 +1066,7 @@ class ReportBuilder:
 
         self._doc.add_paragraph(
             "These connections come from up to three layers of analysis: a "
-            "validated multi-specialty disease pattern database, suggestions "
+            "multi-specialty disease pattern database, suggestions "
             "from a local AI model (not verified), and — when cloud "
             "analysis is enabled — a cross-disciplinary review spanning 29 "
             "medical specialties and 7 adjacent health domains. Individual "

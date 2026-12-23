@@ -209,7 +209,7 @@ def test_repeating_what_the_pattern_table_found_confirms_nothing(local_model, mo
 
     finding = under(report_lines(patient, tmp_path), "VASCULITIS (invented)")
 
-    assert "Identified by: Validated pattern database" in finding
+    assert "Identified by: Pattern database" in finding
     assert "Diagnostic criteria: Invented criteria" in finding
 
 
@@ -293,6 +293,19 @@ def test_the_pattern_tables_own_source_is_kept(sample_patient):
     ]
     assert from_the_table
     assert all("pattern database" in finding["evidence_source"] for finding in from_the_table)
+
+
+def test_the_pattern_table_is_not_called_validated(sample_patient, tmp_path):
+    """An AI model wrote it, and nobody has compared its lists of symptoms with their sources."""
+    findings = app_module.app.test_client().get("/api/cross-disciplinary").get_json()
+    report = report_lines(sample_patient, tmp_path)
+    start = report.index("8. Cross-Disciplinary Insights")
+    section = report[start:report.index("Community Reports (Unverified)", start)]
+
+    assert "Identified by: Pattern database" in section
+    assert "validated" not in json.dumps(section).lower()
+    assert "validated" not in json.dumps(findings).lower()
+    assert "validated" not in json.dumps(on_the_map(findings)).lower()
 
 
 def test_suggestions_saved_earlier_are_computed_again(local_model):
