@@ -23,6 +23,7 @@ from typing import NamedTuple
 
 from src.analysis.gemini_config import create_client, generate_content
 from src.models import AlertSeverity, MonitoringAlert, PatientProfile
+from src.monitoring.api_monitors import as_recorded
 from src.monitoring.search_terms import SearchTerms
 from src.privacy import redactor
 
@@ -236,15 +237,15 @@ class PubMedMonitor:
                 gene = self._search_term(variant.gene)
                 if not gene:
                     continue
+                stored = as_recorded(
+                    variant.gene, variant.variant, "variant", details=[variant.phenotype]
+                )
                 queries.append({
                     "query": (
                         f'"{gene}"[Title] AND '
                         f'"pharmacogenomics"[MeSH Terms]'
                     ),
-                    "relevance": (
-                        f"Patient has {variant.gene} {variant.variant} variant "
-                        f"({variant.phenotype})."
-                    ),
+                    "relevance": f"Patient has {stored}.",
                     "severity": AlertSeverity.MODERATE,
                     "category": CATEGORY_GENETICS,
                 })

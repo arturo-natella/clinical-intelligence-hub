@@ -15,6 +15,7 @@ import urllib.request
 from datetime import date, timedelta
 
 from src.models import AlertSeverity, MonitoringAlert, PatientProfile
+from src.monitoring.api_monitors import as_recorded
 from src.monitoring.search_terms import SearchTerms
 from src.validation._http import urlopen_in_turn
 
@@ -57,6 +58,7 @@ class ClinVarMonitor:
             gene = self._search_terms.clean(variant.gene)
             if not gene:
                 continue
+            stored = as_recorded(variant.gene, variant.variant, details=[variant.phenotype])
 
             try:
                 query = f"{gene}[gene] AND {date_str}:3000[MDAT]"
@@ -78,8 +80,7 @@ class ClinVarMonitor:
                                 f"Current significance: {significance}."
                             ),
                             relevance_explanation=(
-                                f"Patient has {variant.gene} {variant.variant} "
-                                f"({variant.phenotype}). "
+                                f"Patient has {stored}. "
                                 f"Updated classification may affect clinical guidance."
                             ),
                             severity=AlertSeverity.HIGH,
@@ -95,7 +96,7 @@ class ClinVarMonitor:
                                 f"Significance: {significance}."
                             ),
                             relevance_explanation=(
-                                f"Patient has {variant.gene} {variant.variant}."
+                                f"Patient has {as_recorded(variant.gene, variant.variant)}."
                             ),
                             severity=AlertSeverity.LOW,
                             finding_id=f"{variant.gene} {result['uid']}",

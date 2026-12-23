@@ -11,6 +11,7 @@ import logging
 from datetime import date, timedelta
 
 from src.models import AlertSeverity, MonitoringAlert, PatientProfile
+from src.monitoring.api_monitors import as_recorded
 from src.monitoring.search_terms import SearchTerms
 
 logger = logging.getLogger("CIH-Monitor-OpenFDA")
@@ -82,8 +83,8 @@ class OpenFDAMonitor:
                                 f"Status: {recall.get('status', 'Unknown')}."
                             ),
                             relevance_explanation=(
-                                f"Patient is currently taking {med.name} "
-                                f"({med.dosage} {med.frequency})."
+                                "Patient is currently taking "
+                                f"{as_recorded(med.name, details=(med.dosage, med.frequency))}."
                             ),
                             severity=severity,
                             # Different recalls often read the same, and the products of one

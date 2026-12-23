@@ -15,6 +15,7 @@ import urllib.parse
 import urllib.request
 
 from src.models import AlertSeverity, MonitoringAlert, PatientProfile
+from src.monitoring.api_monitors import as_recorded
 from src.monitoring.search_terms import SearchTerms
 from src.validation._http import urlopen_in_turn
 
@@ -57,6 +58,7 @@ class PharmGKBMonitor:
             gene = self._search_terms.clean(variant.gene)
             if not gene:
                 continue
+            stored = as_recorded(variant.gene, variant.variant, details=[variant.phenotype])
 
             try:
                 annotations = self._get_clinical_annotations(gene)
@@ -79,10 +81,7 @@ class PharmGKBMonitor:
                                     f"{variant.gene} and {drug}: "
                                     f"{ann.get('summary', 'Updated guidance available.')}."
                                 ),
-                                relevance_explanation=(
-                                    f"Patient has {variant.gene} {variant.variant} "
-                                    f"({variant.phenotype}) and takes {drug}."
-                                ),
+                                relevance_explanation=f"Patient has {stored} and takes {drug}.",
                                 severity=AlertSeverity.HIGH,
                                 url=ann.get("url"),
                                 finding_id=ann["id"] and f"{variant.gene} {drug} {ann['id']}",

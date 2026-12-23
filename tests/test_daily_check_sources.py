@@ -213,6 +213,48 @@ def test_the_daily_check_tells_what_pharmgkb_has_on_a_gene_and_a_medicine(
     )}
 
 
+# ── Why an alert matters ────────────────────────────────────
+
+
+@pytest.mark.parametrize("medicine, gene, takes, has, studied", [
+    pytest.param({}, {}, "Meclizine", "CYP2C19", "CYP2C19 variant", id="names only"),
+    pytest.param(
+        {"dosage": "25 mg"}, {"phenotype": "Poor Metabolizer"},
+        "Meclizine (25 mg)", "CYP2C19 (Poor Metabolizer)", "CYP2C19 variant (Poor Metabolizer)",
+        id="some details",
+    ),
+    pytest.param(
+        {"dosage": "25 mg", "frequency": "daily"},
+        {"variant": "*2/*2", "phenotype": "Poor Metabolizer"},
+        "Meclizine (25 mg daily)", "CYP2C19 *2/*2 (Poor Metabolizer)",
+        "CYP2C19 *2/*2 variant (Poor Metabolizer)", id="every detail",
+    ),
+])
+def test_an_alert_tells_only_what_the_record_says(
+    run_daily_check, answers, clinvar_has, rxnorm_has, medicine, gene, takes, has, studied  # noqa: F811
+):
+    """The page shows it as "Why this matters". Nobody takes "Meclizine (None None)"."""
+    rxnorm_has("Meclizine", "BN", "Obsolete")
+    clinvar_has(classified_as("Pathogenic"), classified_as("Benign"))
+    answers["data/summaryAnnotation"] = {"data": [
+        {"id": 1, "name": "Invented", "relatedChemicals": [{"name": "meclizine"}]},
+    ]}
+
+    found = run_daily_check(
+        medications=[{"name": "Meclizine", "status": "active", **medicine}],
+        genetics=[{"gene": "CYP2C19", "clinical_significance": "Actionable", **gene}],
+    )
+    why = {(alert["source"], alert["relevance_explanation"]) for alert in found}
+    assert why >= {
+        ("RxNorm", f"Patient is currently prescribed {takes}."),
+        ("OpenFDA", f"Patient is currently taking {takes}."),
+        ("ClinVar", f"Patient has {has}. Updated classification may affect clinical guidance."),
+        ("PharmGKB", f"Patient has {has} and takes meclizine."),
+        ("PubMed", f"Patient has {studied}."),
+    }
+    assert [text for _, text in why if "None" in text] == []
+
+
 # ── Services that refuse fast callers ───────────────────────
 
 

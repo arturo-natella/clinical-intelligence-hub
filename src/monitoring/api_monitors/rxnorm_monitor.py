@@ -11,6 +11,7 @@ Uses the free NLM RxNorm API.
 import logging
 
 from src.models import AlertSeverity, MonitoringAlert, PatientProfile
+from src.monitoring.api_monitors import as_recorded
 from src.monitoring.search_terms import SearchTerms
 
 logger = logging.getLogger("CIH-Monitor-RxNorm")
@@ -83,8 +84,8 @@ class RxNormMonitor:
                             f"discontinued or renamed."
                         ),
                         relevance_explanation=(
-                            f"Patient is currently prescribed {med.name} "
-                            f"({med.dosage} {med.frequency})."
+                            "Patient is currently prescribed "
+                            f"{as_recorded(med.name, details=(med.dosage, med.frequency))}."
                         ),
                         severity=AlertSeverity.HIGH,
                     ))
