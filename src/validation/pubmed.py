@@ -2,7 +2,8 @@
 Clinical Intelligence Hub — Pass 5: PubMed Literature Search
 
 Uses NCBI E-utilities (free public API) to search PubMed for
-clinical evidence supporting AI-detected findings.
+clinical evidence supporting AI-detected findings, and to check
+that a paper a model lists is a real one.
 
 API: https://eutils.ncbi.nlm.nih.gov/entrez/eutils/
 Free tier: 3 requests/second without API key, 10/sec with key.
@@ -10,9 +11,13 @@ Free tier: 3 requests/second without API key, 10/sec with key.
 
 import json
 import logging
+import re
+import time
+import unicodedata
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
+from itertools import combinations
 from typing import Optional
 
 from src.models import LiteratureCitation
@@ -22,6 +27,30 @@ logger = logging.getLogger("CIH-PubMed")
 EUTILS_BASE = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils"
 
 
+def _words(title: str) -> list[str]:
+    """The words of a title, without capitals or accents and with "beta" for "β".
+
+    A "The" or "A" at the start is left out, as it is in some PubMed titles.
+    """
+    text = unicodedata.normalize("NFKD", title.casefold())
+    text = "".join(c for c in text if not unicodedata.combining(c))
+    text = re.sub("[α-ω]", lambda letter: unicodedata.name(letter[0]).split()[-1].lower(), text)
+    words = re.findall(r"[^\W_]+", text)
+    return words[1:] if words[:1] in (["the"], ["a"], ["an"]) else words
+
+
+def _same_title(listed: str, record: str, or_part: bool = False) -> bool:
+    """Whether two titles differ only in how they are typed.
+
+    With `or_part`, the listed one may lack a subtitle or the name of a series.
+    """
+    parts = re.split(r"[:.?]\s|--", record) if or_part else [record]
+    return any(
+        "".join(_words(listed)) == "".join(_words(" ".join(parts[start:end])))
+        for start, end in combinations(range(len(parts) + 1), 2)
+    )
+
+
 class PubMedClient:
     """NCBI PubMed literature search via E-utilities."""
 
@@ -29,10 +58,10 @@ class PubMedClient:
         """
         Args:
             api_key: Optional NCBI API key (increases rate limit to 10/sec)
-            email: Required by NCBI for usage tracking
+            email: Optional contact address for NCBI; none is sent without it
         """
         self._api_key = api_key
-        self._email = email or "clinicalintelligencehub@example.com"
+        self._email = email
 
     def search(self, query: str, max_results: int = 10) -> list[LiteratureCitation]:
         """
@@ -84,6 +113,45 @@ class PubMedClient:
         query = f'"{condition}" AND "{specialty}" AND (review[pt] OR meta-analysis[pt])'
         return self.search(query, max_results=5)
 
+    def find_paper(self, title: str, year=None, doi=None) -> Optional[LiteratureCitation]:
+        """PubMed's record of a paper, or None when it has none with that title.
+
+        Looks it up by DOI, or by title and year when there is no DOI. The year and
+        DOI can be as a model wrote them. Raises when PubMed does not answer.
+        """
+        words = _words(title)
+        by_doi = re.search(r"10\.\d{4,9}/[!#-~]{1,200}", str(doi))
+        by_year = re.search(r"(19|20)\d\d", str(year))
+        if words and by_doi:
+            query = f'"{by_doi[0].rstrip(".,;")}"[doi]'
+        elif words and by_year:
+            # [ti:~0] means side by side in the title; PubMed's search fails on very long
+            # ones. Letters about a paper often carry its exact title.
+            query = (
+                f'"{" ".join(words[:40])}"[ti:~0] AND {by_year[0]}[dp] '
+                "NOT (letter[pt] OR comment[pt])"
+            )
+        else:
+            return None
+
+        pmids = self._ask(self._esearch, query, 10)
+        papers = self._ask(self._efetch, pmids) if pmids else []
+        for paper in papers:
+            if _same_title(title, paper.title, or_part=bool(by_doi)):
+                return paper
+        return None
+
+    @staticmethod
+    def _ask(request, *args):
+        """Make a request, up to three times. Stays under NCBI's three a second."""
+        for wait in (0.34, 1, 2):
+            time.sleep(wait)
+            try:
+                return request(*args)
+            except Exception as e:
+                error = e
+        raise error
+
     # ── E-utilities API ─────────────────────────────────────
 
     def _esearch(self, query: str, max_results: int) -> list[str]:
@@ -94,26 +162,22 @@ class PubMedClient:
             "retmax": str(max_results),
             "sort": "relevance",
             "retmode": "json",
-            "email": self._email,
         }
+        if self._email:
+            params["email"] = self._email
         if self._api_key:
             params["api_key"] = self._api_key
 
         url = f"{EUTILS_BASE}/esearch.fcgi?{urllib.parse.urlencode(params)}"
 
-        try:
-            req = urllib.request.Request(
-                url,
-                headers={"User-Agent": "ClinicalIntelligenceHub/1.0"},
-            )
-            with urllib.request.urlopen(req, timeout=15) as response:
-                data = json.loads(response.read().decode())
+        req = urllib.request.Request(
+            url,
+            headers={"User-Agent": "ClinicalIntelligenceHub/1.0"},
+        )
+        with urllib.request.urlopen(req, timeout=15) as response:
+            data = json.loads(response.read().decode())
 
-            return data.get("esearchresult", {}).get("idlist", [])
-
-        except Exception as e:
-            logger.error("PubMed esearch failed (error_type=%s)", type(e).__name__)
-            return []
+        return data["esearchresult"]["idlist"]
 
     def _efetch(self, pmids: list[str]) -> list[LiteratureCitation]:
         """Fetch article details for a list of PMIDs."""
@@ -124,26 +188,22 @@ class PubMedClient:
             "db": "pubmed",
             "id": ",".join(pmids),
             "retmode": "xml",
-            "email": self._email,
         }
+        if self._email:
+            params["email"] = self._email
         if self._api_key:
             params["api_key"] = self._api_key
 
         url = f"{EUTILS_BASE}/efetch.fcgi?{urllib.parse.urlencode(params)}"
 
-        try:
-            req = urllib.request.Request(
-                url,
-                headers={"User-Agent": "ClinicalIntelligenceHub/1.0"},
-            )
-            with urllib.request.urlopen(req, timeout=15) as response:
-                xml_data = response.read().decode()
+        req = urllib.request.Request(
+            url,
+            headers={"User-Agent": "ClinicalIntelligenceHub/1.0"},
+        )
+        with urllib.request.urlopen(req, timeout=15) as response:
+            xml_data = response.read().decode()
 
-            return self._parse_pubmed_xml(xml_data)
-
-        except Exception as e:
-            logger.error("PubMed efetch failed (error_type=%s)", type(e).__name__)
-            return []
+        return self._parse_pubmed_xml(xml_data)
 
     def _parse_pubmed_xml(self, xml_data: str) -> list[LiteratureCitation]:
         """Parse PubMed XML response into LiteratureCitation models."""
@@ -181,18 +241,20 @@ class PubMedClient:
                     year = None
                     pub_date = article_elem.find("Journal/JournalIssue/PubDate")
                     if pub_date is not None:
-                        year_elem = pub_date.find("Year")
-                        if year_elem is not None:
-                            try:
-                                year = int(year_elem.text)
-                            except (ValueError, TypeError):
-                                pass
+                        # Some records only have a MedlineDate, such as "2005 Mar 19-25"
+                        date = pub_date.findtext("Year") or pub_date.findtext("MedlineDate")
+                        digits = re.search(r"\d{4}", date or "")
+                        year = int(digits[0]) if digits else None
 
                     # DOI
                     doi = None
                     for id_elem in article_elem.findall("ELocationID"):
                         if id_elem.get("EIdType") == "doi":
                             doi = id_elem.text
+                    if not doi:
+                        # Many older records have it only here. The reference list
+                        # further down holds the DOIs of other papers.
+                        doi = article.findtext("PubmedData/ArticleIdList/ArticleId[@IdType='doi']")
 
                     citations.append(LiteratureCitation(
                         title=title,
@@ -224,6 +286,8 @@ class PubMedClient:
 
         first = authors[0]
         last_name = first.find("LastName")
+        if last_name is None:
+            last_name = first.find("CollectiveName")  # a study group, not a person
         initials = first.find("Initials")
 
         if last_name is not None:
