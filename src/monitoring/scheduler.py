@@ -406,11 +406,11 @@ def main():
 
     if alerts:
         print(f"\n{'=' * 50}")
-        print(f"Found {len(alerts)} relevant alerts:")
+        print(f"Found {len(alerts)} relevant alerts. The Alerts page shows them in full.")
         for a in alerts:
             sev = a.severity.value if hasattr(a.severity, "value") else str(a.severity)
-            print(f"  [{sev}] {a.title}")
-            print(f"    {a.description[:100]}...")
+            # No title: it can name the person, and launchd keeps this in a file
+            print(f"  [{sev}] {a.source}")
         print(f"{'=' * 50}")
     else:
         print("\nNo new relevant alerts found.")

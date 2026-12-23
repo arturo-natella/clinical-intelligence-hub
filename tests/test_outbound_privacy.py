@@ -35,6 +35,7 @@ import src.ui.app as app_module
 from src.analysis.environmental_sync import EnvironmentalDataSync
 from src.encryption import EncryptedVault
 from src.models import Diagnosis, GeneticVariant, Medication, PatientProfile
+from src.monitoring import scheduler
 from src.monitoring.api_monitors.clinical_trials_monitor import ClinicalTrialsMonitor
 from src.monitoring.api_monitors.clinvar_monitor import ClinVarMonitor
 from src.monitoring.api_monitors.openfda_monitor import OpenFDAMonitor
@@ -1457,6 +1458,25 @@ def test_an_entry_that_the_redactor_fails_on_costs_the_daily_check_no_other(
     assert looked_up(network) == every_service_asked("Meclizine", "Gout", "CYP2C19")
     assert "3 entries not looked up" in caplog.text
     assert "Whitcombe" not in caplog.text
+
+
+def test_the_daily_check_prints_how_many_alerts_it_found_but_names_nobody(
+    services, with_presidio, tmp_path, monkeypatch, capsys
+):
+    """launchd keeps what it prints in a file that "Delete my data" leaves on the Mac."""
+    EncryptedVault(tmp_path, "invented").save_profile(as_stored(medications=[
+        {"name": "Meclizine, prescribed to Margaret Whitcombe, DOB 03/15/1962", "status": "active"},
+    ]).model_dump(mode="json"))
+    monkeypatch.setattr(sys, "argv", [
+        "scheduler", "--data-dir", str(tmp_path), "--passphrase", "invented",
+    ])
+
+    scheduler.main()
+
+    printed = capsys.readouterr().out
+    assert "Found 4 relevant alerts" in printed
+    assert printed.count("OpenFDA") == 2
+    assert [who for who in WHO_AND_WHERE if who in printed] == []
 
 
 # ── The analysis ────────────────────────────────────────────
