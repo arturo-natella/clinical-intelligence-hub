@@ -1387,6 +1387,7 @@ def test_the_daily_check_keeps_every_alert_about_an_entry_with_a_remark(
         "Drug recall: Meclizine per Dr. Cox",
         "PGx guideline: Meclizine per Dr. Cox",
         "PGx update: CYP2C19 (blood test) + clopidogrel",
+        "Some sources could not be checked",  # about Clopidogrel
         "Variant update: CYP2C19 (blood test)",
     ]
     for alert in others:

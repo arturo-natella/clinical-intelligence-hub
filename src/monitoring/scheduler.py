@@ -17,7 +17,7 @@ import subprocess
 import sys
 import time
 import traceback
-from datetime import datetime
+from datetime import date
 from pathlib import Path
 from typing import Optional
 
@@ -56,20 +56,21 @@ class MonitoringScheduler:
         # Load API keys
         api_keys = self._load_api_keys()
 
-        # Run each monitor with error isolation
+        # Run each monitor with error isolation. When one can't be checked, the person reads
+        # what it looks for
         monitors = [
-            ("PubMed", self._run_pubmed, api_keys),
-            ("OpenFDA", self._run_openfda, api_keys),
-            ("ClinVar", self._run_clinvar, api_keys),
-            ("RxNorm", self._run_rxnorm, api_keys),
-            ("ClinicalTrials.gov", self._run_clinical_trials, api_keys),
-            ("PharmGKB", self._run_pharmgkb, api_keys),
+            ("PubMed", "new research", self._run_pubmed),
+            ("OpenFDA", "recalls and side effects", self._run_openfda),
+            ("ClinVar", "gene variants", self._run_clinvar),
+            ("RxNorm", "discontinued medicines", self._run_rxnorm),
+            ("ClinicalTrials.gov", "clinical trials", self._run_clinical_trials),
+            ("PharmGKB", "how genes affect medicines", self._run_pharmgkb),
         ]
 
-        for name, runner, keys in monitors:
+        for name, _, runner in monitors:
             try:
                 logger.info(f"Running {name} monitor...")
-                alerts = runner(keys)
+                alerts = runner(api_keys)
                 all_alerts.extend(alerts)
                 logger.info(f"  {name}: {len(alerts)} alerts")
             except Exception as e:
@@ -82,6 +83,9 @@ class MonitoringScheduler:
                 logger.debug(traceback.format_exc())
 
         self._store_left_out()
+        self._store_not_checked([
+            f"{name} ({news})" for name, news, _ in monitors if self._search_terms.failed[name]
+        ])
 
         # Assess relevance and store
         new_alerts = self._process_alerts(all_alerts)
@@ -232,31 +236,57 @@ class MonitoringScheduler:
         """
         # Sorted, so that the same entries always make the same text
         entries = "; ".join(sorted(self._search_terms.not_searched))
-        description = entries and (
-            "The daily check looks up your medicines, conditions and genes online. It left these "
-            f"out, in case they include a name or address, or don't apply to you: {entries}."
+        self._store_notice(
+            "entries-not-checked", "which entries were not looked up",
+            title="Some entries were not checked",
+            description=entries and (
+                "The daily check looks up your medicines, conditions and genes online. It left "
+                "these out, in case they include a name or address, or don't apply to you: "
+                f"{entries}."
+            ),
+            relevance=(
+                "The daily check can't tell you about a recall or other news for these. "
+                "Your pharmacist or doctor can look them up."
+            ),
         )
+
+    def _store_not_checked(self, sources: list[str]):
+        """Name the sources where a lookup failed, in one alert.
+
+        It has the date, so that it comes back every day until they answer, also after it was
+        set aside. A source that stays silent has to be repaired.
+        """
+        names = ", ".join(sources)
+        self._store_notice(
+            "sources-not-checked", "which sources could not be checked",
+            title="Some sources could not be checked",
+            description=names and (
+                f"On {date.today():%B %-d}, the daily check could not look up everything at: "
+                f"{names}."
+            ),
+            relevance=(
+                "There may be news that isn't shown here yet. The next daily check tries again. "
+                "If you see this for several days in a row, something needs fixing."
+            ),
+        )
+
+    def _store_notice(self, name: str, tells: str, title: str, description: str, relevance: str):
+        """Keep one alert about the check itself, or remove it when there is no description."""
         try:
             from src.database import Database
             db = Database(self.data_dir / "cih.db")
             db.replace_alert(
-                alert_id=f"{self._profile_id}-entries-not-checked",
+                alert_id=f"{self._profile_id}-{name}",
                 source="Daily check",
-                title="Some entries were not checked",
+                title=title,
                 description=description.encode(errors="ignore").decode(),
-                relevance=(
-                    "The daily check can't tell you about a recall or other news for these. "
-                    "Your pharmacist or doctor can look them up."
-                ),
+                relevance=relevance,
                 severity=AlertSeverity.INFO.value,
                 profile_id=self._profile_id,
             )
             db.close()
         except Exception as e:
-            logger.error(
-                "Failed to store which entries were not looked up (error_type=%s)",
-                type(e).__name__,
-            )
+            logger.error("Failed to store %s (error_type=%s)", tells, type(e).__name__)
 
     def _process_alerts(self, alerts: list[MonitoringAlert]) -> list[MonitoringAlert]:
         """Assess relevance, store in DB, generate addendums. Returns the new ones."""

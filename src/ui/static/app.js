@@ -3073,9 +3073,16 @@ var App = {
 
             safeSetHtml(statusDiv,
                 '<div style="padding:12px 16px; background:var(--bg-secondary); '
-                + 'border-radius:8px; margin-bottom:16px; border-left:3px solid var(--accent-teal);">'
+                + 'border-radius:8px; margin-bottom:16px; border-left:3px solid var(--accent-'
+                + (summary.failed ? "amber" : "teal") + ');">'
                 + '<div style="font-size:13px; color:var(--text-secondary);">'
-                + escapeHtml(summaryText) + '</div></div>'
+                + escapeHtml(summaryText) + '</div>'
+                + (summary.failed
+                    ? '<div style="font-size:14px; color:var(--accent-amber); margin-top:8px;">'
+                      + summary.failed + " of " + summary.total_queries + " searches failed, so "
+                      + "there may be news that isn't shown here. Please try again later.</div>"
+                    : "")
+                + '</div>'
             );
 
             // Render results into alerts-list
@@ -3106,7 +3113,7 @@ var App = {
                         + "</div>";
                 }
                 safeSetHtml(container, html);
-            } else {
+            } else if (!summary.failed) {
                 safeSetHtml($("alerts-list"),
                     '<div style="color:var(--text-muted); text-align:center; padding:40px;">'
                     + (summary.total_queries
@@ -3128,6 +3135,8 @@ var App = {
         } finally {
             btn.disabled = false;
             btn.textContent = "Sweep Now";
+            // The alerts have moved if they are still there, as this box is not as high now
+            App._alertsReadyAt = Math.max(App._alertsReadyAt, performance.now() + 1000);
         }
     },
 

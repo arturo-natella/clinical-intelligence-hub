@@ -18,15 +18,19 @@ from datetime import date
 
 import pytest
 
+from src.database import Database
+from src.monitoring import scheduler
 from src.monitoring.api_monitors.rxnorm_monitor import RxNormMonitor
 from src.validation import _http
 from src.validation.clinvar import ClinVarClient
 from src.validation.openfda import OpenFDAClient
 from src.validation.pubmed import PubMedClient
 from src.validation.rxnorm import RxNormClient
+from test_alerts_page import client, page  # noqa: F401
 from test_monitoring_alerts import answers, from_source  # noqa: F401
 from test_outbound_privacy import (  # noqa: F401
-    GEMINI, NCBI, Clock, articles, network, presidio, run_daily_check, services, with_presidio,
+    GEMINI, NCBI, Clock, articles, network, presidio, press_sweep_now, run_daily_check, run_page,
+    services, with_presidio,
 )
 
 HAS_CYP2C19 = {"genetics": [{"gene": "CYP2C19", "variant": "*2/*2"}]}
@@ -534,18 +538,19 @@ def test_nothing_found_is_not_a_failed_lookup(last_line, instead):
                                         "0 entries not looked up, 0 failed lookups")
 
 
-@pytest.mark.parametrize("service, client", [
-    ("PubMed", PubMedClient), ("OpenFDA", OpenFDAClient), ("RxNorm", RxNormClient),
+@pytest.mark.parametrize("service, client, lookups", [
+    # Sweep Now says how many of PubMed's searches failed
+    ("PubMed", PubMedClient, 2), ("OpenFDA", OpenFDAClient, 1), ("RxNorm", RxNormClient, 1),
 ])
 def test_a_client_that_does_not_start_counts_as_a_failed_lookup(
-    last_line, monkeypatch, service, client
+    last_line, monkeypatch, service, client, lookups
 ):
     def broken(self, **settings):
         raise RuntimeError("invented")
 
     monkeypatch.setattr(client, "__init__", broken)
 
-    assert last_line(**PERSON).endswith(f"1 failed lookups ({service} 1)")
+    assert last_line(**PERSON).endswith(f"{lookups} failed lookups ({service} {lookups})")
 
 
 def test_a_check_that_breaks_off_counts_as_a_failed_lookup(last_line, monkeypatch):
@@ -555,3 +560,130 @@ def test_a_check_that_breaks_off_counts_as_a_failed_lookup(last_line, monkeypatc
     monkeypatch.setattr(RxNormMonitor, "check", broken)
 
     assert last_line(**PERSON).endswith("1 failed lookups (RxNorm 1)")
+
+
+# ── What the person sees ────────────────────────────────────
+
+NOT_CHECKED = "Some sources could not be checked"
+
+
+@pytest.mark.parametrize("question, source", [
+    ("db=pubmed", "PubMed (new research)"),
+    ("api.fda.gov", "OpenFDA (recalls and side effects)"),
+    ("db=clinvar", "ClinVar (gene variants)"),
+    ("rxnav.nlm.nih.gov", "RxNorm (discontinued medicines)"),
+    ("clinicaltrials.gov", "ClinicalTrials.gov (clinical trials)"),
+    (PHARMGKB, "PharmGKB (how genes affect medicines)"),
+])
+def test_the_page_says_which_source_could_not_be_checked(
+    run_daily_check, instead, page, question, source  # noqa: F811
+):
+    instead(question, (503, {}))
+    run_daily_check(**PERSON)
+
+    shown = page.open()
+    assert shown[:2] == [NOT_CHECKED, "Set aside"] and len(shown) > 2
+    assert f"the daily check could not look up everything at: {source}.</div>" in page.html
+    assert (
+        "Why this matters: There may be news that isn't shown here yet. The next daily check "
+        "tries again. If you see this for several days in a row, something needs fixing.</div>"
+    ) in page.html
+
+
+def test_no_alerts_is_not_all_the_page_says_when_nothing_could_be_checked(
+    run_daily_check, instead, page  # noqa: F811
+):
+    instead("", lambda: urllib.error.URLError("no route to host"))
+    run_daily_check(**PERSON)
+
+    assert page.open() == [NOT_CHECKED, "Set aside"]
+    assert (
+        "could not look up everything at: PubMed (new research), OpenFDA (recalls and side "
+        "effects), ClinVar (gene variants), RxNorm (discontinued medicines), ClinicalTrials.gov "
+        "(clinical trials), PharmGKB (how genes affect medicines).</div>"
+    ) in page.html
+    assert "No alerts" not in page.html
+
+
+def test_the_page_says_no_alerts_when_every_source_has_nothing(
+    run_daily_check, instead, page  # noqa: F811
+):
+    for service, answer in NOTHING_FOUND.items():
+        instead(service, answer)
+    run_daily_check(**PERSON)
+
+    assert page.open() == []
+    assert "No alerts." in page.html
+
+
+def test_the_notice_comes_back_every_day_until_the_source_answers(
+    run_daily_check, answers, page, monkeypatch  # noqa: F811
+):
+    """A source that stays silent has to be repaired. Set aside for good, nobody would know."""
+    def check_on(day: int) -> list[str]:
+        class Today(date):
+            @classmethod
+            def today(cls):
+                return cls(2026, 12, day)
+
+        monkeypatch.setattr(scheduler, "date", Today)
+        run_daily_check(**PERSON)
+        return page.open()
+
+    answers["db=clinvar"] = "<html>Sign in to use the Wi-Fi</html>"
+    assert check_on(3)[0] == NOT_CHECKED
+    assert ">On December 3, the daily check " in page.html
+    assert page.press("Set aside")[0] == "1 set aside — show"
+    assert check_on(3)[0] == "1 set aside — show"
+
+    assert check_on(4)[0] == NOT_CHECKED
+    assert ">On December 4, the daily check " in page.html
+    assert page.press("Set aside")[0] == "1 set aside — show"
+
+    del answers["db=clinvar"]
+    assert check_on(5)[0] not in (NOT_CHECKED, "1 set aside — show")
+
+
+def test_a_notice_that_cannot_be_saved_costs_no_alert(
+    run_daily_check, instead, monkeypatch, caplog
+):
+    def fail(self, **notice):
+        raise ValueError("invented")
+
+    monkeypatch.setattr(Database, "replace_alert", fail)
+    instead("db=clinvar", (503, {}))
+
+    assert from_source(run_daily_check(**PERSON), "ClinicalTrials.gov") != []
+    assert "Failed to store which sources could not be checked" in caplog.text
+
+
+# ── "Sweep Now", which asks PubMed only ─────────────────────
+
+
+@pytest.mark.parametrize("question, failed", [
+    pytest.param("a part of no search", 0, id="every search was answered"),
+    pytest.param("safety", 1, id="one was not"),
+    pytest.param("db=pubmed", 3, id="none was"),
+])
+def test_sweep_now_says_how_many_searches_failed(
+    press_sweep_now, instead, question, failed  # noqa: F811
+):
+    instead(question, (503, {}))
+    replies = {
+        "/api/alerts?profile=": [{"title": "A recall", "severity": "high"}],
+        "/api/sweep-now": press_sweep_now({"clinical_timeline": PERSON | {"genetics": []}}),
+    }
+
+    after = run_page("App.loadAlerts().then(() => App.sweepNow())", replies)
+
+    told = after["sweep-status"]["innerHTML"]
+    assert (
+        f">{failed} of 3 searches failed, so there may be news that isn't shown here. "
+        "Please try again later.</div>" in told
+    ) is (failed > 0)
+    assert ("searches failed" in told) is (failed > 0)
+    assert ("border-left:3px solid var(--accent-amber)" in told) is (failed > 0)
+    # With nothing found, the alerts stay. It isn't good news either
+    shown = after["alerts-list"]["innerHTML"]
+    assert ("A recall" in shown, "Article 1" in shown) == (failed == 3, failed < 3)
+    assert "This is good" not in shown

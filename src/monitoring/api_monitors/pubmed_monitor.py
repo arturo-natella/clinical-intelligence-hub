@@ -74,6 +74,7 @@ class PubMedMonitor:
         self._search_terms = search_terms or SearchTerms()
         self._search_term = self._search_terms.clean
         self.not_searched = self._search_terms.not_searched
+        self.failed = self._search_terms.failed
         self._contexts: dict[str, str] = {}  # what Gemini is told about each alert, by its id
 
     # ── Public API ──────────────────────────────────────────
@@ -121,7 +122,7 @@ class PubMedMonitor:
             from src.validation.pubmed import PubMedClient
             client = PubMedClient(api_key=self._api_key)
         except Exception as e:
-            self._search_terms.failed["PubMed"] += 1
+            self._search_terms.failed["PubMed"] += len(queries)
             logger.error("PubMed client init failed (error_type=%s)", type(e).__name__)
             return []
 

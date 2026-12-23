@@ -3124,6 +3124,7 @@ def sweep_now():
 
         # Execute the sweep
         alerts = monitor.check_from_dict(profile, days_back=30)
+        query_summary["failed"] = monitor.failed["PubMed"]
 
         # Convert to serializable dicts
         results = []
