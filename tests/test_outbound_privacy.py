@@ -6,6 +6,7 @@ typed in Settings. What they send must not say who the person is or where they l
 Every name, address and number in this file is invented.
 """
 
+import importlib.util
 import io
 import json
 import re
@@ -21,7 +22,6 @@ import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
 
-import httpx
 import pytest
 
 import src.analysis.gemini_config as gemini_config
@@ -39,6 +39,11 @@ WEATHER = "api.weather.gov"
 
 
 # ── A stand-in for the internet ─────────────────────────────
+
+# The Gemini client sends through one of these. Which one depends on its version.
+HTTP_LIBRARIES = [
+    importlib.import_module(name) for name in ("httpx", "httpx2") if importlib.util.find_spec(name)
+]
 
 
 @dataclass
@@ -86,21 +91,35 @@ def network(monkeypatch):
             raise urllib.error.HTTPError(request.full_url, status, "refused", {}, None)
         return io.BytesIO(content)
 
-    def handle_request(transport, request):
-        status, content = network.answer(
-            str(request.url), request.headers.items(), request.read(),
-            request.extensions["timeout"]["read"],
-        )
-        return httpx.Response(status, content=content, headers={"content-type": "application/json"})
+    def recorder(library):
+        def handle_request(transport, request):
+            try:
+                status, content = network.answer(
+                    str(request.url), request.headers.items(), request.read(),
+                    request.extensions["timeout"]["read"],
+                )
+            except TimeoutError as error:
+                raise library.ReadTimeout(str(error)) from error
+            return library.Response(
+                status, content=content, headers={"content-type": "application/json"}
+            )
+
+        return handle_request
+
+    went_around = []
 
     def refuse(*args, **kwargs):
+        went_around.append(args)
         raise OSError("a request went around the recorder")
 
     monkeypatch.setattr(urllib.request, "urlopen", urlopen)
-    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", handle_request)
+    for library in HTTP_LIBRARIES:
+        monkeypatch.setattr(library.HTTPTransport, "handle_request", recorder(library))
     monkeypatch.setattr(socket, "getaddrinfo", refuse)
     monkeypatch.setattr(socket.socket, "connect", refuse)
-    return network
+    yield network
+    # The sweep carries on after that error, so a test could pass with a request missing
+    assert went_around == []
 
 
 # ── Sweep Now ───────────────────────────────────────────────
@@ -282,7 +301,7 @@ def test_sweep_gives_up_on_gemini_within_a_minute(
             clock.sleep(first_error_after)
             return 503, {"error": {"message": "overloaded"}}
         clock.sleep(network.requests[-1].seconds_allowed or float("inf"))
-        raise httpx.ReadTimeout("no answer")
+        raise TimeoutError("no answer")
 
     network.replies[GEMINI] = reply
 
