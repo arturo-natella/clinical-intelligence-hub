@@ -1,20 +1,23 @@
 """
-Two buttons reach outside services on their own, outside the analysis pipeline:
-"Sweep Now" on the Alerts page asks Gemini, and "Sync Data" looks up the location
-typed in Settings. What they send must not say who the person is or where they live.
+What goes to outside services must not say who the person is or where they live.
+"Sweep Now" on the Alerts page asks PubMed and Gemini, "Sync Data" looks up the
+location typed in Settings, and the analysis asks Gemini.
 
 Every name, address and number in this file is invented.
 """
 
+import calendar
 import importlib.util
 import io
 import json
+import logging
 import re
 import shutil
 import socket
 import subprocess
 import sys
 import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -29,6 +32,8 @@ import src.privacy.redactor as redactor_module
 import src.ui.app as app_module
 from src.analysis.environmental_sync import EnvironmentalDataSync
 from src.encryption import EncryptedVault
+from src.models import PatientProfile
+from src.ui.pipeline import Pipeline
 
 GEMINI = "generativelanguage.googleapis.com"
 NCBI = "eutils.ncbi.nlm.nih.gov"
@@ -121,6 +126,39 @@ def network(monkeypatch):
     assert went_around == []
 
 
+# ── The page ────────────────────────────────────────────────
+
+
+def run_page(action: str, replies: dict) -> dict:
+    """Run one of the page's own functions. Returns what it changed, by element id."""
+    if not shutil.which("node"):
+        pytest.skip("Node unavailable")
+    app_js = Path(__file__).parents[1] / "src" / "ui" / "static" / "app.js"
+    script = f"""
+        const vm = require('vm'), fs = require('fs');
+        const element = () => ({{
+            style: {{}}, textContent: '', appendChild() {{}}, addEventListener() {{}},
+            get innerHTML() {{ return this.html ?? this.textContent.replace(/</g, '&lt;'); }},
+            set innerHTML(html) {{ this.html = html; }},
+        }});
+        const page = {{}};
+        const context = vm.createContext({{
+            console, setTimeout, clearTimeout, window: {{ addEventListener() {{}} }},
+            document: {{
+                addEventListener() {{}}, createElement: element,
+                getElementById: (id) => page[id] = page[id] || element(),
+            }},
+        }});
+        vm.runInContext(fs.readFileSync({json.dumps(str(app_js))}, 'utf8'), context);
+        const replies = {json.dumps(replies)};
+        context.api = async (path) => replies[path];
+        vm.runInContext({json.dumps(action)}, context).then(
+            () => process.stdout.write(JSON.stringify(page)));
+    """
+    done = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True)
+    return json.loads(done.stdout)
+
+
 # ── Sweep Now ───────────────────────────────────────────────
 
 
@@ -150,9 +188,23 @@ def without_presidio(request, monkeypatch):
         monkeypatch.setattr("presidio_analyzer.AnalyzerEngine", engine)
 
 
-@pytest.fixture(params=["the button", "the scheduler"])
-def sweep(request, network, monkeypatch, tmp_path):
-    """Run a sweep from each place that starts one. Returns the article titles shown."""
+@pytest.fixture
+def press_sweep_now(network, monkeypatch):
+    def press_sweep_now(profile) -> dict:
+        monkeypatch.setattr(app_module, "_passphrase", "invented")
+        monkeypatch.setattr(app_module, "_demo_mode", False)
+        monkeypatch.setattr(
+            app_module, "_profile_data", {**profile, "settings": {"gemini_api_key": "invented-key"}}
+        )
+        response = app_module.app.test_client().post("/api/sweep-now")
+        assert response.status_code == 200
+        return response.get_json()
+
+    return press_sweep_now
+
+
+@pytest.fixture
+def articles(network, monkeypatch):
     found = []
 
     def pubmed(url):
@@ -172,15 +224,12 @@ def sweep(request, network, monkeypatch, tmp_path):
     monkeypatch.setenv("MEDPREP_GEMINI_MIN_INTERVAL_SECONDS", "0")
     monkeypatch.setenv("MEDPREP_GEMINI_RETRY_BACKOFF_SECONDS", "0")
 
+
+@pytest.fixture(params=["the button", "the scheduler"])
+def sweep(request, articles, press_sweep_now, tmp_path):
+    """Run a sweep from each place that starts one. Returns the article titles shown."""
     def press_the_button(profile):
-        monkeypatch.setattr(app_module, "_passphrase", "invented")
-        monkeypatch.setattr(app_module, "_demo_mode", False)
-        monkeypatch.setattr(
-            app_module, "_profile_data", {**profile, "settings": {"gemini_api_key": "invented-key"}}
-        )
-        response = app_module.app.test_client().post("/api/sweep-now")
-        assert response.status_code == 200
-        return [alert["title"] for alert in response.get_json()["alerts"]]
+        return [alert["title"] for alert in press_sweep_now(profile)["alerts"]]
 
     def run_the_scheduler(profile):
         from src.monitoring.scheduler import MonitoringScheduler
@@ -207,7 +256,7 @@ PROFILE = {
             {"name": "Hashimoto thyroiditis, followed by Dr. Alan Whitcombe", "status": "Active"},
         ],
         "medications": [
-            {"name": "Levothyroxine", "status": "active"},
+            {"name": "Levothyroxine (from Dr. Whitcombe)", "status": "active"},
             {"name": "Meclizine, prescribed to Margaret Whitcombe, DOB 03/15/1962", "status": "active"},
         ],
         "symptoms": [{
@@ -215,7 +264,11 @@ PROFILE = {
             "episodes": [{}, {}, {}],
             "counter_definitions": [{"doctor_claim": "stress, says Dr. Renée Muñoz"}],
         }],
-        "genetics": [{"gene": "CYP2C19", "variant": "*2/*2", "phenotype": "Poor metabolizer"}],
+        "genetics": [{
+            "gene": "CYP2C19 (Alan Whitcombe)", "variant": "*2/*2, per Dr. Renée Muñoz",
+            "phenotype": "Poor metabolizer",
+            "clinical_significance": "Actionable",
+        }],
     },
 }
 WHO_AND_WHERE = [
@@ -230,13 +283,678 @@ THREE_ARTICLES = {
 }
 
 
+def as_stored(**timeline) -> PatientProfile:
+    page = {"provenance": {"source_file": "invented.pdf"}}
+    return PatientProfile.model_validate({"clinical_timeline": {
+        kind: [{**entry, **page} for entry in entries] for kind, entries in timeline.items()
+    }})
+
+
+def asked_of_pubmed(network) -> str:
+    return "\n".join(request.text for request in network.sent_to(NCBI))
+
+
+def test_sweep_asks_pubmed_what_is_wrong_but_not_who_or_where(sweep, network, with_presidio):
+    sweep(PROFILE)
+
+    asked = asked_of_pubmed(network)
+    assert [secret for secret in WHO_AND_WHERE if secret in asked] == []
+    for name in ("Hashimoto thyroiditis", "Levothyroxine", "Meclizine", "Dizziness", "stress",
+                 "CYP2C19", "*2/*2"):
+        assert f'"{name}"[' in asked
+
+
+def test_the_daily_check_asks_pubmed_what_is_wrong_but_not_who_or_where(network, with_presidio):
+    network.replies[NCBI] = 200, {"esearchresult": {"idlist": []}}
+    timeline = PROFILE["clinical_timeline"]
+
+    pubmed_monitor.PubMedMonitor().check(as_stored(
+        **{kind: timeline[kind] for kind in ("diagnoses", "medications", "genetics")}
+    ))
+
+    asked = asked_of_pubmed(network)
+    assert [secret for secret in WHO_AND_WHERE if secret in asked] == []
+    for name in ("Hashimoto thyroiditis", "Levothyroxine", "Meclizine", "CYP2C19"):
+        assert f'"{name}"[' in asked
+
+
+def test_without_presidio_pubmed_is_asked_only_about_single_words_and_known_names(
+    sweep, network, without_presidio
+):
+    """Nothing else can tell a person from an illness."""
+    timeline = PROFILE["clinical_timeline"]
+    known = {"name": "Atrial fibrillation, seen by Dr. Alan Whitcombe", "status": "Active"}
+
+    sweep({"clinical_timeline": {**timeline, "diagnoses": [*timeline["diagnoses"], known]}})
+
+    asked = asked_of_pubmed(network)
+    assert [secret for secret in WHO_AND_WHERE if secret in asked] == []
+    for name in ("Levothyroxine", "CYP2C19", "Atrial fibrillation"):
+        assert f'"{name}"[' in asked
+    assert "Hashimoto" not in asked
+
+
+def test_sweep_tries_once_to_start_the_redactor(sweep, monkeypatch):
+    """Without the language model every try is a download that fails, and someone is waiting."""
+    tries = []
+
+    def engine():
+        tries.append(1)
+        raise SystemExit(1)
+
+    monkeypatch.setattr(redactor_module, "_shared_redactor", None)
+    monkeypatch.setattr("presidio_analyzer.AnalyzerEngine", engine)
+
+    sweep(PROFILE)
+
+    assert len(tries) == 1
+
+
+@pytest.fixture
+def searched(network, with_presidio):
+    """What PubMed is asked about when this is typed as a diagnosis. None if it isn't asked."""
+    network.replies[NCBI] = 200, {"esearchresult": {"idlist": []}}
+
+    def searched(typed: str) -> str | None:
+        network.requests.clear()
+        pubmed_monitor.PubMedMonitor().check_from_dict(
+            {"clinical_timeline": {"diagnoses": [{"name": typed, "status": "Active"}]}}
+        )
+        if not network.requests:
+            return None
+        [request] = network.sent_to(NCBI)
+        query = urllib.parse.parse_qs(urllib.parse.urlsplit(request.url).query)["term"][0]
+        return re.match(r'"(.*?)"\[MeSH Terms\]', query)[1]
+
+    return searched
+
+
+@pytest.mark.parametrize("name", [
+    "Essential hypertension", "Type 2 diabetes mellitus with hyperglycemia", "Crohn's disease",
+    "Diabetes mellitus, type 2", "Sensitivity to light", "Pain at rest", "Pain At Rest",
+    "Hospital-acquired pneumonia", "Newly diagnosed type 2 diabetes", "Proliferative DR",
+    "Vitamin D3 2,000 units", "long COVID", "CHRONIC KIDNEY DISEASE, STAGE 3", "rs1799853",
+    "H. Pylori Gastritis", "Tylenol #3", "HLA-B*57:01", "Humalog Mix 75/25", "Timolol 0.5%",
+    "Vitamin D 50,000 units weekly", "Symbicort 160-4.5 mcg", "Prolonged PT",
+    "Nausea & Vomiting", "Calcium + Vitamin D", "Super B Complex", "Stage 2 decubitus ulcer",
+    "Palmar 4th finger nodule", "Mometasone", "Sonata", "Janumet 50-1000",
+    "Estradiol 0.0375 patch", "Vitamin D3 2000 IU", "Vitamin C 1000 mg", "Vitamin D 2000 units",
+    "Vitamin D3 5000 unit capsule", "Vitamin B12 5000 mcg", "Normal saline 1000 mL",
+    "Guillain–Barré Syndrome", "Hepatitis B Virus", "Factor V Leiden", "VITAMIN K ANTAGONIST",
+    "Type A Influenza", "Group A Strep", "Protein S Deficiency", "Influenza A Virus",
+    "Class I Obesity", "Grade I Diastolic Dysfunction", "Stage I Melanoma",
+    # The redactor takes these for a person or a place
+    "Rivaroxaban", "Plavix", "Hypercholesterolemia", "COVID-19", "MUTYH",
+    "Deep Vein Thrombosis", "Lung carcinoma", "Hep C", "Insulin Lispro", "ferrous sulfate",
+    "Amlodipine/Valsartan", "Sacubitril/Valsartan", "BCR/ABL", "Toujeo Max",
+    "STATUS POST CHOLECYSTECTOMY",
+    # Names turned around, as old problem lists print them
+    "Arthritis, rheumatoid", "Cancer, breast", "STENOSIS, SPINAL", "Hernia - inguinal",
+    "Vertigo, benign positional", "Prothrombin G20210A", "MTHFR 677C>T", "One A Day",
+    "BRCA1 5382insC", "BRCA1 c.68_69delAG", "Factor V Leiden rs6025", "HLA-B*1502", "*5701",
+    "Blood in Urine", "Screening for Colorectal Cancer", "LEVOTHYROXINE 50 MCG",
+    "Leg cramps at night", "Pain in my left eye", "Carcinoma in situ", "OMEPRAZOLE DR 20 MG",
+    # What follows is never part of a person's name
+    "Montelukast sodium", "MONTELUKAST 10 MG ORAL TABLET", "Cartia XT", "MUCINEX DM",
+    "Humalog KwikPen", "Ventolin HFA 90 mcg", "Losartan Potassium 50 MG Oral Tablet",
+    "Advair Diskus", "Trelegy Ellipta", "SPIRIVA RESPIMAT", "Pulmicort Flexhaler",
+    "Asmanex Twisthaler", "PROAIR RESPICLICK", "Novolog FlexPen", "Levemir FlexTouch",
+    "Albuterol 0.09 MG/ACTUAT Metered Dose Inhaler",
+    *(f"Mobic 15 {unit}" for unit in ("g", "IU", "mcg", "mg", "mL", "unit", "units", "%")),
+    *(f"Mobic 1.5 mg/{per}" for per in ("actuat", "day", "dose", "hr", "mL")),
+    "ALBUTEROL INHALER", "SORE THROAT", "Frozen shoulder", "Polymyalgia rheumatica",
+    "Monoclonal gammopathy of undetermined significance", "HALLUX VALGUS", "FLU SHOT", "Prevnar 20",
+    "Low vit. D", "Augmentin 875-125", "Pain that may come and go", "polycythemia vera",
+    "Graves' disease", "Burkitt's lymphoma", "Fanconi's anemia", "Poor mental health",
+    "Children's Tylenol", "rib fracture", "shin splints", "preservision areds 2",
+    # The doubt is part of these names, so it is searched with them
+    "Family history of breast cancer", "Suspected sleep apnea",
+    "Encounter for screening for malignant neoplasm of colon",
+])
+def test_an_ordinary_name_is_searched_as_typed(searched, name):
+    assert searched(name) == name
+
+
+def test_a_claim_that_was_set_aside_is_not_searched():
+    queries = pubmed_monitor.PubMedMonitor()._build_queries_from_dict({"clinical_timeline": {
+        "symptoms": [{
+            "symptom_name": "Dizziness", "episodes": [{}, {}],
+            "counter_definitions": [{"doctor_claim": "stress", "archived": True}],
+        }],
+    }})
+
+    assert [query for query in queries if "stress" in query["query"]] == []
+    assert len(queries) == 1
+
+
+@pytest.mark.parametrize("entry, sent", [
+    (250, "250"),
+    ("Gout (\ud83d) flare", "Gout flare"),  # half an emoji
+])
+def test_an_odd_entry_does_not_stop_the_sweep(searched, entry, sent):
+    assert searched(entry) == sent
+
+
+@pytest.mark.parametrize("pasted", ["Mild Case ", "mild pain/bad day "])
+def test_a_pasted_page_does_not_hold_up_the_sweep(with_presidio, pasted):
+    monitor = pubmed_monitor.PubMedMonitor()
+    monitor._search_term("two words")  # starts everything that is started once
+    start = time.perf_counter()
+    monitor._search_term("Asthma, " + pasted * 3000)
+
+    assert time.perf_counter() - start < 1
+
+
+@pytest.mark.parametrize("typed, sent", [
+    ("Hypertension, followed by Dr. Alan Whitcombe", "Hypertension"),
+    ("Hypertension followed by Dr. Alan Whitcombe", "Hypertension"),
+    ("Dizziness since moving to 14 Maple Street, Dunmore, PA 18512", "Dizziness"),
+    ("stress, says Dr. Renée Muñoz", "stress"),
+    ("stress, dr munoz thinks", "stress"),
+    # The redactor misses the private part of these
+    ("Type 2 diabetes per Joyce Contreras NP", "Type 2 diabetes"),
+    ("Asthma born March fifteenth 1962", "Asthma"),
+    ("Diabetes mellitus, type 2, DOB March 15, 1962", "Diabetes mellitus, type 2"),
+    ("Asthma 3/15/62", "Asthma"),
+    ("Asthma 3-15-62", "Asthma"),
+    ("Asthma 3 / 14 / 1962", "Asthma"),
+    ("tremor dob 9.9.56", "tremor"),
+    ("Asthma, SSN 123456789", "Asthma"),
+    ("Asthma, member ABC12345678", "Asthma"),
+    ("Diabetes H1234-007 plan member 8812", "Diabetes"),
+    ("Diabetes XEH482A7139", "Diabetes"),
+    ("Hypertension 4829", "Hypertension"),
+    ("Hypertension W4829", "Hypertension"),
+    ("Hypertension W482913", "Hypertension"),
+    ("Asthma patient of Mendez", "Asthma"),
+    ("Asthma pt of Mendez", "Asthma"),
+    ("Asthma Dr. Graham", "Asthma"),
+    ("Asthma w/ Dr. Graham", "Asthma"),
+    ("Asthma via Dr Tran", "Asthma"),
+    ("asthma patient: opal", "asthma"),
+    ("Asthma, monitored by Joyce Contreras NP", "Asthma"),
+    ("asthma d.o.b. 15 mar 1962", "asthma"),
+    ("Asthma birthday March 15", "Asthma"),
+    ("Asthma birthdate 9-Aug-1958", "Asthma"),
+    ("Asthma date of birth 15 March 1962", "Asthma"),
+    ("Hypertension 14-MAR-1962", "Hypertension"),
+    ("Asthma March 14 1962", "Asthma"),
+    ("asthma 3rd of may", "asthma"),
+    ("Asthma Mar. 14", "Asthma"),
+    ("Asthma 14MAR62", "Asthma"),
+    ("asthma bday 3/14", "asthma"),
+    ("asthma b-day 3/14", "asthma"),
+    ("Asthma birth date 9/58", "Asthma"),
+    ("Diabetes Medicare 1EG4-TE5-MK73", "Diabetes"),
+    ("Diabetes Medicaid ZX 4471 K", "Diabetes"),
+    ("Diabetes 1EG4-TE5-MK73", "Diabetes"),
+    ("Diabetes 1EG4TE5MK73", "Diabetes"),
+    ("Asthma MRN447", "Asthma"),
+    ("Asthma SSN ending 6789", "Asthma"),
+    *((f"Gout 401{sign}87{sign}2643", "Gout") for sign in "-–‑ ."),
+    *((f"Gout, call 215{sign}836{sign}2356", "Gout") for sign in "-–‑ ."),
+    ("Asthma 555-0142", "Asthma"),
+    ("Asthma 570 555-0142", "Asthma"),
+    ("Asthma -- Robert Scott NP", "Asthma"),
+    ("Asthma--Robert Scott NP", "Asthma"),
+    ("stress from Boyd Steel", "stress"),
+    ("Migraine, Cox Medical Center", "Migraine"),
+    ("Migraine Cox Medical Center", "Migraine"),
+    ("Migraine - Cox Medical Center", "Migraine"),
+    ("Migraine; Cox Medical Center", "Migraine"),
+    ("Migraine: Cox Medical Center", "Migraine"),
+    *((f"Migraine Cox {place}", "Migraine") for place in (
+        "Clinic", "Hospital", "School", "Pharmacy", "Family Practice", "Associates", "Institute",
+        "University", "Cardiology", "Dermatology", "Neurology", "Oncology", "Radiology", "Urology",
+        "County", "Township", "Health",
+    )),
+    ("Migraine Mary Cox Family Practice", "Migraine"),
+    ("Migraine/Thomas Clinic", "Migraine"),
+    ("Migraine--Thomas Cardiology", "Migraine"),
+    ("chest pain cox medical center", "chest pain"),
+    # The app's own lists lack these
+    ("hashimoto thyroiditis novak medical center", "hashimoto thyroiditis"),
+    ("Sialadenitis, Cox Medical Center", "Sialadenitis"),
+    ("Meclizine prescribed to George", "Meclizine"),
+    ("Meclizine, prescribed by Dr. Cox for vertigo", "Meclizine"),
+    ("Hashimoto thyroiditis per Dr Harrison", "Hashimoto thyroiditis"),
+    ("Migraine treated at Dunmore Regional Hospital", "Migraine"),
+    ("Tremor at Young Elementary School", "Tremor"),
+    ("Tremor at Boyd Steel", "Tremor"),
+    ("Asthma:Thomas Cardiology", "Asthma"),
+    # Side notes, however they are typed
+    ("CHEST PAIN AT WORK AT HICKS STEEL", "CHEST PAIN AT WORK"),
+    ("tremor in dunmore", "tremor"),
+    ("levothyroxine for siobhan", "levothyroxine"),
+    ("asthma after leaving dunmore", "asthma"),
+    ("asthma because of george", "asthma"),
+    ("asthma when tomasz visits", "asthma"),
+    ("ASTHMA DR PRICE", "ASTHMA"),
+    ("asthma doctor king", "asthma"),
+    ("Type 2 diabetes c/o Tomasz Black", "Type 2 diabetes"),
+    # After a comma or a dash, only medical words are searched
+    ("Migraine, Cox Neurology Associates", "Migraine"),
+    ("Migraine, cox neurology", "Migraine"),
+    ("Migraine - Boyd Family Medicine", "Migraine"),
+    ("Migraine -Margaret Whitcombe", "Migraine"),
+    ("Back pain. Hector Field", "Back pain"),
+    ("Asthma.Keisha Fox", "Asthma"),
+    ("Migraine- Margaret Whitcombe", "Migraine"),
+    ("Asthma, Margaret Whitcombe", "Asthma"),
+    ("asthma, keisha fox", "asthma"),
+    ("ASTHMA, K FOX", "ASTHMA"),
+    ("Asthma, date of birth March 15, 1962", "Asthma"),
+    ("Asthma, MRN 563 150 557", "Asthma"),
+    ("Asthma, policy 88-412-A", "Asthma"),
+    ("Asthma, 62", "Asthma"),
+    ("Asthma, my 60th", "Asthma"),
+    ("Asthma, 14 Maple", "Asthma"),
+    ("Hypertension: Opal", "Hypertension"),
+    ("Asthma: Opal, diabetes", "Asthma"),
+    ("Asthma,14 Maple", "Asthma"),
+    ("Asthma, Dunmore PA", "Asthma"),
+    ("Asthma, Margaret\u200bWhitcombe", "Asthma"),
+    ("Sarcoidosis, works at Rosenthal Foods", "Sarcoidosis"),
+    ("T2DM – controlled", "T2DM"),
+    ("TIA in 2019", "TIA"),
+    ("Arthritis, rheumatoid, Cox Neurology", "Arthritis, rheumatoid"),
+    ("Diabetes mellitus, type 2, sees Black", "Diabetes mellitus, type 2"),
+    ("Arthritis, rheumatoid since 2019", "Arthritis, rheumatoid"),
+    ("Metformin 1,000 mg per day", "Metformin 1,000 mg"),
+    ("Migraine, unspecified, not intractable, without status migrainosus", "Migraine"),
+    ("Breast cancer, HER2 negative", "Breast cancer"),
+    ("Breast cancer, HER2-negative", "Breast cancer"),
+    # Brackets hold a remark or a second name
+    ("Essential (primary) hypertension", "Essential hypertension"),
+    ("Rivaroxaban (Xarelto)", "Rivaroxaban"),
+    ("Deep Vein Thrombosis, followed by Dr. Alan Whitcombe", "Deep Vein Thrombosis"),
+    ("Migraine (Thomas Cardiology)", "Migraine"),
+    ("Migraine [Thomas\nCardiology", "Migraine"),
+    ("Essential [primary] hypertension", "Essential hypertension"),
+    # Half a phone number is left once the brackets are gone
+    ("Asthma, call (570) 555-0142", "Asthma"),
+    # A sign next to a name can hide it from the redactor
+    ("Asthma_Margaret_Whitcombe", "Asthma"),
+    ("Asthma|Carlos Gutierrez", "Asthma"),
+    ("Asthma #James Hill", "Asthma"),
+    ("Asthma • Priya Nguyen", "Asthma"),
+    ('Asthma "Priya Nguyen"', "Asthma"),
+    ("HTN 'Kline'", "HTN"),
+    ("Asthma **Priya Nguyen**", "Asthma"),
+    ("Asthma—Priya Nguyen", "Asthma"),
+    ("Asthma\\nMargaret Whitcombe", "Asthma"),
+    ("Type 2 diabetes M. Whitcombe", "Type 2 diabetes"),
+    ("Asthma M.Whitcombe", "Asthma"),
+    ("Type 2 diabetes M Whitcombe", "Type 2 diabetes"),
+    ("CHEST PAIN K SMITH", "CHEST PAIN"),
+    ("Asthma margaret.whitcombe@example.com", "Asthma"),
+    *((f"Migraine mychart.dunmore.{end}", "Migraine") for end in ("edu", "gov", "net", "org")),
+    ("asthma facebook.com/keisha.fox.9", "asthma"),
+    ("Headache triggered by light", "Headache"),
+    # Signs and list numbers around the name
+    ("• Gout", "Gout"), ("* Gout", "Gout"), ("1) Gout", "Gout"), ("a) Gout", "Gout"), ("2. Gout", "Gout"),
+    ("<b>Gout</b>", "Gout"),
+    ('"Bad nerves"', "Bad nerves"), ("Eliquis®", "Eliquis"), ("Gout*", "Gout"),
+    ("Type 2\ndiabetes", "Type 2 diabetes"), ("Deep Vein Thrombosis,", "Deep Vein Thrombosis"),
+    ("Migraine –", "Migraine"), ("Asthma.", "Asthma"),
+    # Other kinds of apostrophe and hyphen
+    ("Crohn’s disease", "Crohn's disease"), ("Crohn´s disease", "Crohn's disease"),
+    ("Crohn`s disease", "Crohn's disease"), ("Rh− disease", "Rh- disease"),
+    *((f"Guillain{hyphen}Barré Syndrome", "Guillain-Barré Syndrome") for hyphen in "‑‐"),
+    # A hidden space or hyphen, and an accent stored as a character of its own
+    ("Asthma\u200bper\u200bJoyce Contreras NP", "Asthma"),
+    ("Hyper\u00adtension", "Hypertension"), ("Sjo\u0308gren's syndrome", "Sjögren's syndrome"),
+    # Half an emoji, which cannot be sent at all
+    ("Headache \ud83d", "Headache"),
+])
+def test_a_remark_about_the_person_is_not_searched(searched, typed, sent):
+    assert searched(typed) == sent
+
+
+@pytest.mark.parametrize("month", [
+    *calendar.month_name[1:], *calendar.month_abbr[1:], "Sept",
+])
+def test_no_day_of_the_year_is_searched(searched, month):
+    assert searched(f"Asthma {month} 14") == "Asthma"
+    assert searched(f"asthma 14{month.lower()}62") == "asthma"
+
+
+@pytest.mark.parametrize("verb", [
+    "diagnosed", "followed", "given", "managed", "ordered", "prescribed", "referred", "seen",
+    "started", "taken", "treated", "moved", "told",
+])
+def test_what_was_done_and_where_is_not_searched(searched, verb):
+    for word in ("at", "by", "to"):
+        assert searched(f"Migraine {verb} {word} dunmore infirmary") == "Migraine"
+
+
+@pytest.mark.parametrize("typed", [
+    "Margaret Whitcombe",
+    "Whitcombe, Margaret",
+    # The redactor finds only the first name
+    "Hill, Ingrid DOB 3/15/62",
+    "Fox, Keisha - Hypertension",
+    "Fox, Keisha, hypertension",
+    "Simpson, George",
+    "FOX, KEISHA M",
+    "HYPERTENSION MAY SCOTT",
+    # Printed the way scanned pages do, which the redactor often misses
+    "FOX, KEISHA",
+    "Hypertension FOX, KEISHA",
+    "FOX, KEISHA - HYPERTENSION",
+    "FOX,PRIYA",
+    "Hypertension PRIYA MUÑOZ",
+    "Hypertension PRIYA GUTIERREZ",
+    "Hypertension PRIYA O'BRIEN",
+    "ATRIAL FIBRILLATION MARGARET WHITCOMBE",
+    "HYPERTENSION UNDER CARE OF VIKRAM SCOTT",
+    # This one it finds only in capitals
+    "CHEST PAIN MARGARET",
+    "Margaret's asthma",
+    "VIKRAM'S ASTHMA",
+    "Margaret inhaler",
+    "Dunmore Hospital",
+    "Dunmore Regional Hospital - tremor",
+    # What comes first may be anything, and it misses these names
+    "Scott - Hypertension",
+    "Scott: metoprolol 25 mg",
+    "Scott, CKD stage 3",
+    "Scott, heart failure",
+    "Opal - hypertension follow-up",
+    "Scott's diabetes checkup",
+    "SCOTT'S DIABETES CHECKUP",
+    "Opal; hypertension",
+    "Scott--hypertension",
+    "Opal | Type 2 diabetes",
+    "Opal 3/15/62 heart failure, stable",
+    "OPAL 3/15/62 HEART FAILURE",
+    "Opal MRN 447 - gout",
+    "PCP: Kline, HTN visit",
+    "PCP: Scott, HTN",
+    "Scott, May - asthma",
+    "Opal's asthma",
+    "Banks' asthma",
+    "Diagnosis: Hypertension",
+    "Smith-Jones Clinic",
+    "Tomasz 62",
+    "Asthma Margaret Whitcombe",
+    "Meclizine for Margaret Whitcombe",
+    # What stands between or inside the words hides these from it
+    "Meclizine for <b>Margaret</b> Whitcombe",
+    "Asthma & Margaret Whitcombe",
+    "ASTHMA/PRIYA NGUYEN",
+    "Asthma + Priya Nguyen",
+    "Rodriguez (Richard) type 2 diabetes",
+    "fox, keisha",
+    "fox, oluwaseun",
+    "hill, oluwaseun",
+    "fox, an",
+    "smith-jones, priya",
+    "asthma keisha fox",
+    "@keishafox asthma",
+    "PATIENT: fox, priya",
+    "chest pain&beatriz fox",
+    "Gout+Yuki McDonald",
+    "Meclizine:Priya Nguyen",
+    "stress from my wife priya's death",
+    "Asthma Kei\u00adsha Fox",
+    "Patient: Margaret Whitcombe",
+    "Margaret Whitcombe, born March fifteenth 1962",
+    "14 Maple Street, Dunmore, PA 18512",
+    "M12345678",
+])
+def test_an_entry_is_left_out_when_the_person_is_part_of_the_name(searched, typed):
+    assert searched(typed) is None
+
+
+@pytest.mark.parametrize("verb", [
+    "are", "had", "has", "have", "is", "said", "says", "sees", "thinks", "wants", "was", "were",
+])
+def test_a_sentence_is_not_searched(searched, verb):
+    assert searched(f"Opal {verb} chest pain") is None
+    assert searched(f"OPAL {verb.upper()} CHEST PAIN") is None
+
+
+@pytest.mark.parametrize("relative", [
+    "aunt", "brother", "cousin", "dad", "daughter", "father", "grandma", "grandmother",
+    "grandpa", "husband", "mom", "mother", "nephew", "niece", "sister", "sisters", "son",
+    "stepson", "uncle", "wife",
+])
+def test_a_condition_of_a_relative_is_not_searched(searched, relative):
+    """Without the remark, Gemini would take it for the patient's own."""
+    assert searched(f"Breast cancer ({relative})") is None
+    assert searched(f"BREAST CANCER ({relative.upper()})") is None
+    assert searched(f"{relative} opal breast cancer") is None
+
+
+@pytest.mark.parametrize("remark", [
+    "ruled out", "rule out", "r/o", "possible", "probable", "suspected", "unlikely", "denied",
+    "denies", "negative", "neg", "family history", "family hx",
+])
+def test_a_condition_the_patient_may_not_have_is_not_searched(searched, remark):
+    for entry in ("Stroke, {}", "Stroke ({})", "Stroke ({}", "Stroke [{}]", "Stroke - {}", "Stroke – {}"):
+        assert searched(entry.format(remark)) is None
+    assert searched(f"STROKE, {remark.upper()}") is None
+
+
+def test_a_common_name_is_never_taken_for_a_medical_word(searched):
+    """Some are also a medicine, a condition or an abbreviation on the app's own lists."""
+    names = """
+        Allegra Bayer Cal Fe Gad Graves Head Ida Mag Tia
+        James Robert John Michael David William Richard Joseph Thomas Charles Daniel Mark Paul
+        George Edward Frank Raymond Jack Dennis Jerry Henry Walter Harold Carl Arthur Roger Bill
+        Mary Patricia Linda Barbara Susan Karen Nancy Betty Margaret Sandra Carol Ruth Sharon Donna
+        Anna Ruby Rose Grace Hope Faith Joy Iris Pearl Opal Violet Lily Dawn April May June Amber
+        Smith Johnson Williams Brown Jones Garcia Miller Davis Rodriguez Martinez Wilson Moore Lee
+        White Harris Clark Lewis Young Walker Hall Allen King Wright Hill Scott Green Baker Adams
+        Nelson Carter Mitchell Roberts Turner Phillips Campbell Parker Evans Edwards Collins Stewart
+        Morris Rogers Reed Cook Morgan Bell Murphy Bailey Cooper Cox Ward Price Bennett Wood Barnes
+        Ross Long Foster Sanders Butler Fisher Stone Rice Black Fox Day Banks Payne Burns Love Short
+        Toledo Mobile Reading Flint Bath Phoenix Buffalo Orlando Cleveland Columbus Boston Salem
+    """.split()
+
+    assert [name for name in names if searched(f"Asthma, {name}") != "Asthma"] == []
+
+
+# Each of these could name a person as a part of the condition, medicine or gene itself
+LEFT_OUT = {
+    "diagnoses": [{"name": "Margaret's asthma", "status": "Active"}],
+    "medications": [{"name": "Meclizine for Margaret Whitcombe", "status": "active"}],
+    "symptoms": [{"symptom_name": "Margaret's headache", "episodes": [{}, {}]}],
+    "genetics": [{"gene": "Alan Whitcombe CYP2C19", "variant": "*2/*2",
+                  "clinical_significance": "Actionable"}],
+}
+
+
+def test_no_search_is_made_for_an_entry_that_is_left_out(sweep, network, with_presidio):
+    sweep({"clinical_timeline": LEFT_OUT})
+
+    assert network.requests == []
+
+
+def test_the_daily_check_makes_no_search_for_an_entry_that_is_left_out(network, with_presidio):
+    pubmed_monitor.PubMedMonitor().check(as_stored(
+        **{kind: LEFT_OUT[kind] for kind in ("diagnoses", "medications", "genetics")}
+    ))
+
+    assert network.requests == []
+
+
+def test_a_claim_or_allele_that_is_left_out_adds_no_search(sweep, network, with_presidio):
+    sweep({"clinical_timeline": {
+        "symptoms": [{"symptom_name": "Dizziness", "episodes": [{}, {}],
+                      "counter_definitions": [{"doctor_claim": "Margaret's nerves"}]}],
+        "genetics": [
+            {"gene": "CYP2C19", "variant": "*2 like Margaret Whitcombe"},
+            {"gene": "HFE", "variant": "C282Y"},  # not an allele, which has a "*"
+        ],
+    }})
+
+    searches = [request for request in network.sent_to(NCBI) if "esearch" in request.url]
+    assert len(searches) == 3
+
+
+def test_the_button_names_the_entries_it_left_out(press_sweep_now, articles, with_presidio):
+    summary = press_sweep_now({"clinical_timeline": {
+        "diagnoses": [
+            {"name": "Margaret's asthma", "status": "Active"},
+            {"name": "Margaret's asthma", "status": "Chronic"},
+            {"name": "Gout, followed by Dr. Alan Whitcombe", "status": "Active"},
+            {"name": "", "status": "Active"},
+            {"name": "M12345678", "status": "Active"},
+        ],
+        "medications": [{"name": "Meclizine for Margaret Whitcombe", "status": "active"}],
+        # Noted once, so it would not have been searched anyway
+        "symptoms": [{"symptom_name": "Margaret's headache", "episodes": [{}]}],
+    }})["query_summary"]
+
+    assert sorted(summary["not_searched"]) == [
+        "M12345678", "Margaret's asthma", "Meclizine for Margaret Whitcombe"
+    ]
+    assert summary["total_queries"] == 1
+
+
+def test_the_page_shows_every_entry_as_typed(press_sweep_now, articles, with_presidio):
+    """Only what is sent gets shortened: "Breast cancer" is not "Breast cancer (in remission)"."""
+    alerts = press_sweep_now(PROFILE)["alerts"]
+
+    reasons = " ".join(alert["relevance"] for alert in alerts)
+    for name, typed in {
+        "Hashimoto": "Hashimoto thyroiditis, followed by Dr. Alan Whitcombe",
+        "Levothyroxine": "Levothyroxine (from Dr. Whitcombe)",
+        "Meclizine": "Meclizine, prescribed to Margaret Whitcombe, DOB 03/15/1962",
+        "Dizziness": "Dizziness since moving to 14 Maple Street, Dunmore, PA 18512",
+        "stress": "stress, says Dr. Renée Muñoz",
+        "CYP2C19": "CYP2C19 (Alan Whitcombe)",
+        "*2/*2": "*2/*2, per Dr. Renée Muñoz",
+    }.items():
+        assert reasons.count(name) == reasons.count(typed) > 0
+
+
+@pytest.fixture
+def daily_check(articles, with_presidio, tmp_path):
+    """Run the daily check. Returns the reasons it saved with PubMed's articles."""
+    from src.database import Database
+    from src.monitoring.scheduler import MonitoringScheduler
+
+    def daily_check(**timeline) -> list:
+        scheduler = MonitoringScheduler(tmp_path, "invented")
+        scheduler._profile = as_stored(**timeline)
+        scheduler.run_api_monitors()
+        db = Database(tmp_path / "cih.db")
+        saved = db.get_unaddressed_alerts()
+        db.close()
+        return sorted(a["relevance_explanation"] for a in saved if a["source"] == "PubMed")
+
+    return daily_check
+
+
+def test_the_daily_check_keeps_what_it_finds_for_an_entry_with_a_remark(daily_check):
+    """It drops an article when the reason doesn't hold the entry as it is stored."""
+    assert daily_check(
+        diagnoses=[{"name": "Gout (since 2019)", "status": "Active"}],
+        medications=[{"name": "Meclizine per Dr. Cox", "status": "active"}],
+        genetics=[{"gene": "CYP2C19 (blood test)", "variant": "*2/*2",
+                   "phenotype": "Poor metabolizer", "clinical_significance": "Actionable"}],
+    ) == [
+        "Patient has CYP2C19 (blood test) *2/*2 variant (Poor metabolizer).",
+        "Patient has active diagnosis: Gout (since 2019).",
+        "Patient is currently taking Meclizine per Dr. Cox.",
+    ]
+
+
+def test_an_entry_that_was_cut_short_does_not_cost_the_daily_check_the_others(daily_check):
+    """Half an emoji can't be saved."""
+    assert daily_check(diagnoses=[
+        {"name": "Gout (\ud83d)", "status": "Active"}, {"name": "Asthma", "status": "Active"},
+    ]) == ["Patient has active diagnosis: Asthma."]
+
+
+def test_the_log_does_not_say_what_was_left_out(sweep, with_presidio, caplog):
+    caplog.set_level(logging.DEBUG)
+
+    sweep({"clinical_timeline": {"diagnoses": [
+        {"name": "Gout", "status": "Active"}, {"name": "Margaret's asthma", "status": "Active"},
+    ]}})
+
+    assert "1 entries not searched" in caplog.text
+    assert "Margaret" not in caplog.text
+
+
+@pytest.mark.parametrize("not_searched, shown", [
+    (["Margaret's asthma", "<b>Whitcombe</b>, Margaret"],
+     "Found 0 results. Not searched, in case they include a name or address, "
+     "or don't apply to you: Margaret's asthma; &lt;b>Whitcombe&lt;/b>, Margaret.</div>"),
+    ([], "Found 0 results.</div>"),
+    (None, "Found 0 results.</div>"),
+])
+def test_the_page_names_the_entries_that_were_left_out(not_searched, shown):
+    page = run_page("App.sweepNow()", {"/api/sweep-now": {
+        "alerts": [], "query_summary": {"total_queries": 1, "not_searched": not_searched},
+    }})
+
+    assert shown in page["sweep-status"]["innerHTML"]
+
+
+@pytest.mark.parametrize("searches, good_news", [(2, True), (0, False)])
+def test_the_page_calls_it_good_news_only_after_a_search(searches, good_news):
+    page = run_page("App.sweepNow()", {"/api/sweep-now": {
+        "alerts": [], "query_summary": {"total_queries": searches, "not_searched": ["Bad nerves"]},
+    }})
+
+    assert ("This is good" in page["alerts-list"]["innerHTML"]) is good_news
+
+
+def test_sweep_tells_gemini_no_remark_that_the_redactor_misses(sweep, network, with_presidio):
+    sweep({"clinical_timeline": {
+        "diagnoses": [
+            {"name": "Type 2 diabetes per Joyce Contreras NP", "status": "Active"},
+            {"name": "Hypertension FOX, KEISHA", "status": "Active"},
+        ],
+        "medications": [{"name": "Metformin, patient of White Family Medicine", "status": "active"}],
+        "symptoms": [{"symptom_name": "Tremor treated at Dunmore Regional Hospital",
+                      "episodes": [{}, {}]}],
+        "genetics": [{"gene": "CYP2C19 (Cox Medical Center)", "variant": "*2/*2"}],
+    }})
+
+    [request] = network.sent_to(GEMINI)
+    private = ("Joyce", "Contreras", "FOX", "KEISHA", "White Family", "Dunmore", "Cox")
+    assert [word for word in private if word in request.text] == []
+    for name in ("Type 2 diabetes", "Metformin", "Tremor", "CYP2C19"):
+        assert name in request.text
+
+
+def test_a_name_in_a_genetic_finding_does_not_reach_gemini(sweep, network, with_presidio):
+    """This field is not shortened for a search, so only the redactor stands in the way."""
+    sweep({"clinical_timeline": {"genetics": [{
+        "gene": "CYP2C19", "variant": "*2/*2", "phenotype": "Reduced, says Dr. Alan Whitcombe",
+    }]}})
+
+    [request] = network.sent_to(GEMINI)
+    assert "Whitcombe" not in request.text
+    assert "CYP2C19 (Reduced" in request.text
+
+
+def test_a_finding_that_looks_like_a_name_stays_in_the_reason_shown(with_presidio):
+    """The redactor takes "Poor Metabolizer" for a person, but PubMed is never asked about it."""
+    monitor = pubmed_monitor.PubMedMonitor()
+
+    queries = monitor._build_queries_from_dict({"clinical_timeline": {"genetics": [
+        {"gene": "CYP2C19", "variant": "*2/*2", "phenotype": "Poor Metabolizer"},
+    ]}})
+
+    assert "Poor Metabolizer" in queries[0]["relevance"]
+    assert monitor.not_searched == []
+
+
 def test_sweep_tells_gemini_what_is_wrong_but_not_who_or_where(sweep, network, with_presidio):
     sweep(PROFILE)
 
     [request] = network.sent_to(GEMINI)
     assert [secret for secret in WHO_AND_WHERE if secret in request.text] == []
     for fact in ("Hashimoto thyroiditis", "Levothyroxine", "Meclizine", "Dizziness", "stress",
-                 "CYP2C19", "Poor metabolizer", "Article 1"):
+                 "CYP2C19", "Poor metabolizer", "Article 1", "Dizziness to stress",
+                 "Meclizine for Hashimoto thyroiditis"):
         assert fact in request.text
 
 
@@ -357,6 +1075,14 @@ def test_sweep_still_drops_poor_matches_and_puts_the_best_first(sweep, network, 
     assert sweep(THREE_ARTICLES) == ["Article 3", "Article 2"]
 
 
+def test_a_remark_does_not_save_an_article_from_a_low_score(sweep, network, with_presidio):
+    network.replies[GEMINI] = scores({0: 0.1})
+
+    assert sweep({"clinical_timeline": {"diagnoses": [
+        {"name": "Gout, followed by Dr. Alan Whitcombe", "status": "Active"},
+    ]}}) == []
+
+
 def test_sweep_keeps_an_article_when_gemini_could_not_see_why_it_matters(
     sweep, network, with_presidio
 ):
@@ -364,11 +1090,28 @@ def test_sweep_keeps_an_article_when_gemini_could_not_see_why_it_matters(
     Gemini then sees no reason for that article, and a low score must not hide it."""
     network.replies[GEMINI] = scores({0: 0.1, 1: 0.1, 2: 0.9})
 
-    assert sweep({"clinical_timeline": {"diagnoses": [
-        {"name": "Hypertension", "status": "Active"},
-        {"name": "Gout, followed by Dr. Alan Whitcombe", "status": "Active"},
-        {"name": "Asthma", "status": "Active"},
+    assert sweep({"clinical_timeline": {"medications": [
+        {"name": "Metformin", "status": "active"},
+        {"name": "Rivaroxaban", "status": "active"},
     ]}}) == ["Article 3", "Article 2"]
+
+
+# ── The analysis ────────────────────────────────────────────
+
+
+def test_the_analysis_prepares_nothing_for_gemini_without_presidio(without_presidio, tmp_path):
+    """The rules that are left when Presidio is missing can't find names."""
+    pipeline = Pipeline(tmp_path, "invented")
+    pipeline._profile = PatientProfile.model_validate({"clinical_timeline": {"diagnoses": [{
+        "name": "Hypertension, followed by Dr. Alan Whitcombe",
+        "provenance": {"source_file": "invented.pdf"},
+    }]}})
+
+    redacted = pipeline._pass_1_5_redaction()
+
+    assert pipeline._redacted_profile_dict is None
+    assert redacted is False
+    assert not pipeline._local_processing_ready([{}], 1, redacted)
 
 
 # ── The location typed in Settings ──────────────────────────
@@ -695,31 +1438,10 @@ def test_a_county_and_state_are_looked_up_as_before(press_sync_data, network, tm
 ])
 def test_the_page_says_why_nothing_was_looked_up(message, shown):
     """Reloading the page data after a sync rewrites the status line, which hid the reason."""
-    if not shutil.which("node"):
-        pytest.skip("Node unavailable")
-    app_js = Path(__file__).parents[1] / "src" / "ui" / "static" / "app.js"
-    replies = {
+    page = run_page("App.syncEnvironmentalData()", {
         "/api/environmental/sync": {"message": message, "summary": {"skipped": 2}, "results": []},
         "/api/environmental": {"sync_settings": {"last_run_at": "2026-12-22T12:00:00"}, "risks": []},
-    }
-    script = f"""
-        const vm = require('vm'), fs = require('fs');
-        const element = () => ({{ style: {{}}, appendChild() {{}}, addEventListener() {{}} }});
-        const page = {{}};
-        const context = vm.createContext({{
-            console, setTimeout, clearTimeout, window: {{ addEventListener() {{}} }},
-            document: {{
-                addEventListener() {{}}, createElement: element,
-                getElementById: (id) => page[id] = page[id] || element(),
-            }},
-        }});
-        vm.runInContext(fs.readFileSync({json.dumps(str(app_js))}, 'utf8'), context);
-        const replies = {json.dumps(replies)};
-        context.api = async (path) => replies[path];
-        vm.runInContext('App.syncEnvironmentalData()', context).then(
-            () => process.stdout.write(JSON.stringify(page['env-sync-status'])));
-    """
-    done = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True)
+    })
 
-    status = json.loads(done.stdout)
+    status = page["env-sync-status"]
     assert (status["textContent"], status["style"]["display"]) == (shown, "block")

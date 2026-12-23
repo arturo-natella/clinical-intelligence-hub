@@ -680,12 +680,10 @@ class Pipeline:
 
             redactor = PIIRedactor(db=self._db)
             self._redactor = redactor
-            if (
-                self._fallback_candidates
-                and not getattr(redactor, "_presidio_available", False)
-            ):
+            # The rules that are left without Presidio can't find names
+            if not getattr(redactor, "_presidio_available", False):
                 raise RuntimeError(
-                    "Presidio is required before raw-document cloud fallback"
+                    "Presidio is required before cloud analysis"
                 )
             profile_dict = self._profile.model_dump(mode="json")
             self._redacted_profile_dict = self._sanitize_cloud_metadata(
@@ -727,7 +725,8 @@ class Pipeline:
             count = summary.get("total", 0) if summary else 0
             logger.info(f"PII redaction complete — {count} entities redacted")
             return True
-        except Exception as e:
+        # spaCy calls sys.exit() when it can't install Presidio's language model
+        except (Exception, SystemExit) as e:
             error_type = type(e).__name__
             logger.error(
                 "PII redaction failed — external API calls will be blocked "
