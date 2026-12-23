@@ -1,9 +1,9 @@
 """
 Clinical Intelligence Hub — RxNorm Monitoring
 
-Checks for medication updates: new NDCs, label changes, and
-discontinued medications. NLM retired its Drug Interaction API in
-January 2024, so the monitor no longer checks for new interaction data.
+Checks for medicines that RxNorm has retired, such as a brand that is
+no longer sold. NLM retired its Drug Interaction API in January 2024, so
+the monitor no longer checks for new interaction data.
 
 Uses the free NLM RxNorm API.
 """
@@ -14,6 +14,9 @@ from src.models import AlertSeverity, MonitoringAlert, PatientProfile
 from src.monitoring.search_terms import SearchTerms
 
 logger = logging.getLogger("CIH-Monitor-RxNorm")
+
+# RxNorm's term types for a brand, an ingredient, one of its salts, and several ingredients
+NAME_TYPES = ("BN", "IN", "PIN", "MIN")
 
 
 class RxNormMonitor:
@@ -56,11 +59,19 @@ class RxNormMonitor:
 
             try:
                 resolved = self._client.resolve_medication(med_name)
-                if not resolved:
+                # A medicine that is still listed has a term type
+                if not resolved or resolved.get("tty"):
                     continue
 
-                # Check if medication has been updated/obsoleted
-                status = resolved.get("status", "")
+                concept = self._client.get_status(resolved["rxcui"])
+                # The closest match can be another medicine: "Baby Gas" for "baby aspirin".
+                # And RxNorm retires entries like "metformin 500 MG", which is no news
+                if concept.get("tty") not in NAME_TYPES or (
+                    concept["name"].lower() != med_name.lower()
+                ):
+                    continue
+
+                status = concept["status"]
                 if status.lower() in ("obsolete", "remapped"):
                     alerts.append(MonitoringAlert(
                         source="RxNorm",

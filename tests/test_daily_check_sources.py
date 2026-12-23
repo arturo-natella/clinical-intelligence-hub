@@ -10,7 +10,9 @@ import pytest
 
 from src.validation.clinvar import ClinVarClient
 from test_monitoring_alerts import answers, from_source  # noqa: F401
-from test_outbound_privacy import articles, network, run_daily_check, services  # noqa: F401
+from test_outbound_privacy import (  # noqa: F401
+    articles, network, presidio, run_daily_check, services, with_presidio,
+)
 
 HAS_CYP2C19 = {"genetics": [{"gene": "CYP2C19", "variant": "*2/*2"}]}
 
@@ -97,3 +99,58 @@ def test_the_analysis_reads_the_details_of_a_variant(clinvar_has):
     variant = ClinVarClient().get_variant("1")
     assert variant["condition_names"] == ["Invented condition", "Another"]
     assert variant["molecular_consequence"] == "missense variant; initiator_codon_variant"
+
+
+# ── RxNorm ──────────────────────────────────────────────────
+
+
+@pytest.fixture
+def rxnorm_has(answers):  # noqa: F811
+    """The name that RxNorm finds closest to any medicine, and what it says about it."""
+    def rxnorm_has(name: str, kind: str, status: str):
+        answers["approximateTerm.json"] = {"approximateGroup": {"candidate": [
+            {"rxcui": "1", "score": "9.32", "rank": "1", "name": name, "source": "RXNORM"},
+        ]}}
+        listed = {"properties": {"rxcui": "1", "name": name, "synonym": "", "tty": kind}}
+        answers["rxcui/1/properties.json"] = listed if status == "Active" else {}
+        answers["rxcui/1/historystatus.json"] = {"rxcuiStatusHistory": {
+            "metaData": {"status": status, "source": "RXNORM", "activeEndDate": "092018"},
+            "attributes": {"rxcui": "1", "name": name, "tty": kind},
+        }}
+
+    return rxnorm_has
+
+
+def test_the_daily_check_tells_of_a_brand_that_rxnorm_retired(run_daily_check, rxnorm_has):
+    rxnorm_has("Vioxx", "BN", "Obsolete")
+
+    found = run_daily_check(medications=[{"name": "Vioxx", "status": "active"}])
+    [alert] = from_source(found, "RxNorm")
+    assert (alert["severity"], alert["title"], alert["description"]) == (
+        "high", "Medication status change: Vioxx",
+        "Vioxx has been marked as 'Obsolete' in RxNorm. "
+        "This may indicate the medication has been discontinued or renamed.",
+    )
+
+
+@pytest.mark.parametrize("typed, closest, kind, status", [
+    pytest.param("Metformin 500 mg", "metformin 500 MG", "SCDC", "Obsolete", id="a strength"),
+    pytest.param(
+        "Metformin ER", "metformin Extended Release Suspension", "SCDF", "Obsolete", id="a form",
+    ),
+    pytest.param("Baby aspirin", "Baby Gas", "BN", "Obsolete", id="another medicine"),
+    pytest.param("Toprol XL", "Toprol XL", "BN", "NotCurrent", id="a name RxNorm never had"),
+    pytest.param("Warfarin", "warfarin", "IN", "Active", id="a medicine that is listed"),
+])
+def test_rxnorm_raises_no_false_alarm(
+    run_daily_check, rxnorm_has, network, with_presidio, typed, closest, kind, status  # noqa: F811
+):
+    """What RxNorm answers for these names, all of them in everyday use."""
+    rxnorm_has(closest, kind, status)
+
+    found = run_daily_check(medications=[{"name": typed, "status": "active"}])
+    assert from_source(found, "RxNorm") == []
+
+    asked = [request.url for request in network.sent_to("rxnav.nlm.nih.gov")]
+    assert "approximateTerm" in asked[0]
+    assert ("historystatus" in asked[-1]) == (status != "Active")

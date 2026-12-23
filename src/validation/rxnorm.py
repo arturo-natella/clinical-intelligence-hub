@@ -67,6 +67,26 @@ class RxNormClient:
             logger.error("RxNorm resolution failed (error_type=%s)", type(e).__name__)
             return None
 
+    def get_status(self, rxcui: str) -> dict:
+        """
+        Whether RxNorm still lists a concept. For one that it retired,
+        resolve_medication() can't give more than the number.
+
+        Returns its status (such as "Active" or "Obsolete"), name and term
+        type (tty), or an empty dict without an answer.
+        """
+        data = self._api_call(f"{RXNORM_BASE}/rxcui/{rxcui}/historystatus.json", {})
+        if not data:
+            return {}
+
+        history = data["rxcuiStatusHistory"]
+        concept = history["attributes"]
+        return {
+            "status": history["metaData"]["status"],
+            "name": concept["name"],
+            "tty": concept["tty"],
+        }
+
     # ── Helpers ──────────────────────────────────────────────
 
     def _get_properties(self, rxcui: str) -> Optional[dict]:
