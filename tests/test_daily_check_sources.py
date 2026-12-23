@@ -666,7 +666,7 @@ def test_a_notice_that_cannot_be_saved_costs_no_alert(
     pytest.param("db=pubmed", 3, id="none was"),
 ])
 def test_sweep_now_says_how_many_searches_failed(
-    press_sweep_now, instead, question, failed  # noqa: F811
+    press_sweep_now, instead, with_presidio, question, failed  # noqa: F811
 ):
     instead(question, (503, {}))
     replies = {
