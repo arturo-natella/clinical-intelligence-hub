@@ -642,6 +642,37 @@ def test_tracker_readings_stay_out_of_the_redacted_cloud_copy(monkeypatch, tmp_p
     ]
 
 
+def test_doctor_questions_stay_out_of_the_redacted_cloud_copy(monkeypatch, tmp_path):
+    """Free text the patient types: keeping it must not start sending it."""
+    import src.privacy.redactor as redactor_module
+    from src.ui.pipeline import Pipeline
+
+    monkeypatch.setattr(redactor_module, "PIIRedactor", _PassThroughRedactor)
+    pipeline = Pipeline(tmp_path, PASSPHRASE)
+    pipeline._profile = PatientProfile.model_validate({
+        **_saved_profile(),
+        "analysis": {
+            "questions_for_doctor": [
+                {"question": "Is the synthetic dose right?", "source": "user"},
+                "Is the synthetic legacy question still relevant?",
+            ],
+            "flags": [{
+                "category": "lab_threshold",
+                "title": "Synthetic flag",
+                "description": "A finding of the analysis, not typed by anyone.",
+                "severity": "low",
+            }],
+        },
+    })
+
+    assert pipeline._pass_1_5_redaction() is True
+
+    cloud_copy = pipeline._redacted_profile_dict
+    assert "questions_for_doctor" not in cloud_copy["analysis"]
+    assert [f["title"] for f in cloud_copy["analysis"]["flags"]] == ["Synthetic flag"]
+    assert len(pipeline._profile.analysis.questions_for_doctor) == 2
+
+
 def test_tracker_readings_stay_out_of_the_refreshed_cloud_copy(monkeypatch, tmp_path):
     """Pass 2 re-redacts the profile; Pass 3-4 must still not see the tracker."""
     from src.ui.pipeline import Pipeline

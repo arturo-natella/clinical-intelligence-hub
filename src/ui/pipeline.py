@@ -726,10 +726,14 @@ class Pipeline:
     def _profile_for_cloud(self) -> dict:
         """The profile as handed to redaction for cloud analysis.
 
-        Tracker readings the patient logged stay local: they never reached
-        cloud analysis before the profile model kept them.
+        Tracker readings and questions for the doctor stay local. The patient
+        types both freely, and what the UI saves of them never reached cloud
+        analysis before the profile model kept it.
         """
-        return self._profile.model_dump(mode="json", exclude={"vitals_log"})
+        return self._profile.model_dump(
+            mode="json",
+            exclude={"vitals_log": True, "analysis": {"questions_for_doctor"}},
+        )
 
     def _pass_1_5_redaction(self):
         """Redact PII before cloud analysis.
