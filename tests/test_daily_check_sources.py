@@ -175,6 +175,44 @@ def test_rxnorm_raises_no_false_alarm(
     assert ("historystatus" in asked[-1]) == (status != "Active")
 
 
+# ── PharmGKB, which is called ClinPGx now ───────────────────
+
+PHARMGKB = "api.clinpgx.org"
+
+
+@pytest.mark.parametrize("stored", ["Clopidogrel", "Clopidogrel (blood thinner)"])
+def test_the_daily_check_tells_what_pharmgkb_has_on_a_gene_and_a_medicine(
+    run_daily_check, answers, stored  # noqa: F811
+):
+    answers["/v1/data/summaryAnnotation?view=min&location.genes.symbol=CYP2C19"] = {"data": [{
+        "id": 1000000001, "accessionId": "PA100000001",
+        "name": "CYP2C19*1, CYP2C19*2; clopidogrel; Invented Disease (level 1A Efficacy)",
+        "levelOfEvidence": {"term": "1A"}, "types": ["Efficacy"],
+        "relatedChemicals": [{"objCls": "Chemical", "id": "PA100001", "name": "clopidogrel"}],
+    }]}
+    # It knows medicines in small letters only
+    answers["/v1/data/guidelineAnnotation?relatedChemicals.name=clopidogrel"] = {"data": [{
+        "objCls": "Guideline Annotation", "id": "PA100000002", "source": "CPIC",
+        "name": "Annotation of CPIC Clinical Guideline for clopidogrel and CYP2C19",
+    }]}
+
+    found = run_daily_check(medications=[{"name": stored, "status": "active"}], **HAS_CYP2C19)
+    assert {
+        (alert["severity"], alert["title"], alert["description"], alert["url"])
+        for alert in from_source(found, "PharmGKB")
+    } == {(
+        "high", "PGx update: CYP2C19 + clopidogrel",
+        "PharmGKB clinical annotation for CYP2C19 and clopidogrel: "
+        "CYP2C19*1, CYP2C19*2; clopidogrel; Invented Disease (level 1A Efficacy).",
+        "https://www.clinpgx.org/summaryAnnotation/1000000001",
+    ), (
+        "moderate", f"PGx guideline: {stored}",
+        f"Pharmacogenomic guideline for {stored}: "
+        "Annotation of CPIC Clinical Guideline for clopidogrel and CYP2C19. Source: CPIC.",
+        "https://www.clinpgx.org/guidelineAnnotation/PA100000002",
+    )}
+
+
 # ── Services that refuse fast callers ───────────────────────
 
 
@@ -207,17 +245,19 @@ def refused(network, answers, clock):  # noqa: F811
         network.replies[host] = count
 
     limit(NCBI, 3)  # for all its databases together
+    limit(PHARMGKB, 2)
     return refused
 
 
 def test_the_daily_check_asks_no_faster_than_allowed(run_daily_check, refused, network):  # noqa: F811
     run_daily_check(
+        medications=[{"name": "Clopidogrel", "status": "active"}],
         diagnoses=[{"name": "Gout", "status": "Active"}],
         genetics=[{"gene": gene, "variant": "*2/*2"} for gene in ("CYP2C19", "CYP2C9")],
     )
 
     asked = " ".join(request.url for request in network.requests)
-    assert "db=pubmed" in asked and "db=clinvar" in asked
+    assert "db=pubmed" in asked and "db=clinvar" in asked and asked.count(PHARMGKB) == 3
     assert refused == []
 
 
@@ -283,7 +323,7 @@ QUESTIONS = [
     ("RxNorm", "properties.json", 1),
     ("RxNorm", "historystatus.json", 1),
     ("ClinicalTrials.gov", "clinicaltrials.gov", 1),
-    ("PharmGKB", "api.pharmgkb.org", 2),  # the gene and the medicine
+    ("PharmGKB", PHARMGKB, 2),  # the gene and the medicine
 ]
 
 
@@ -309,7 +349,7 @@ NOTHING_FOUND = {
     "api.fda.gov": lambda: refusal(
         404, '{"error": {"code": "NOT_FOUND", "message": "No matches found!"}}'
     ),
-    "api.pharmgkb.org": lambda: refusal(
+    PHARMGKB: lambda: refusal(
         404, '{"status": "fail", "data": {"errors": [{"message": "No results matching criteria."}]}}'
     ),
 }
@@ -379,6 +419,10 @@ def test_an_empty_answer_is_a_failed_lookup(
     ("ClinicalTrials.gov", "clinicaltrials.gov", {"studies": [{"protocolSection": {
         "identification": {"nctId": "NCT00000001", "briefTitle": "Invented trial"},
     }}]}),
+    ("PharmGKB", "data/summaryAnnotation", {"data": [
+        {"id": 1, "name": "Invented", "chemicals": [{"name": "meclizine"}]},
+    ]}),
+    ("PharmGKB", "data/guidelineAnnotation", {"data": [{"number": "PA1", "title": "Invented"}]}),
 ])
 def test_an_answer_whose_fields_have_new_names_is_a_failed_lookup(
     last_line, answers, service, question, answer  # noqa: F811

@@ -4,8 +4,8 @@ Clinical Intelligence Hub — PharmGKB Monitoring
 Checks for updated pharmacogenomic guidelines and drug-gene
 annotations relevant to the patient's genetic profile.
 
-Uses PharmGKB REST API (free, public).
-API: https://api.pharmgkb.org/
+Uses the REST API of ClinPGx, as PharmGKB is called now (free, public).
+API: https://api.clinpgx.org/
 """
 
 import json
@@ -16,10 +16,11 @@ import urllib.request
 
 from src.models import AlertSeverity, MonitoringAlert, PatientProfile
 from src.monitoring.search_terms import SearchTerms
+from src.validation._http import urlopen_in_turn
 
 logger = logging.getLogger("CIH-Monitor-PharmGKB")
 
-API_BASE = "https://api.pharmgkb.org/v1/data"
+API_BASE = "https://api.clinpgx.org/v1/data"
 
 
 class PharmGKBMonitor:
@@ -44,6 +45,13 @@ class PharmGKBMonitor:
         if not timeline:
             return []
 
+        # Without remarks such as "(blood thinner)", as PharmGKB names them
+        patient_meds = {
+            self._search_terms.clean(m.name).lower()
+            for m in (timeline.medications or [])
+            if m.status and getattr(m.status, "value", str(m.status)).lower() in ("active", "prn")
+        }
+
         # Check gene-based clinical annotations
         for variant in (timeline.genetics or []):
             gene = self._search_terms.clean(variant.gene)
@@ -56,12 +64,6 @@ class PharmGKBMonitor:
                 for ann in annotations:
                     # Check if any of patient's medications appear
                     ann_drugs = ann.get("drugs", [])
-                    patient_meds = {
-                        m.name.lower()
-                        for m in (timeline.medications or [])
-                        if m.status and getattr(m.status, "value", str(m.status)).lower() in ("active", "prn")
-                    }
-
                     matching_drugs = [
                         d for d in ann_drugs
                         if d.lower() in patient_meds
@@ -135,16 +137,14 @@ class PharmGKBMonitor:
     def _get_clinical_annotations(self, gene: str) -> list[dict]:
         """Get clinical annotations for a gene from PharmGKB."""
         results = []
-        for item in self._ask(f"clinicalAnnotation?gene={urllib.parse.quote(gene)}"):
-            drugs = []
-            for rel in item.get("relatedChemicals", []):
-                drugs.append(rel.get("name", ""))
-
+        symbol = urllib.parse.quote(gene)
+        for item in self._ask(f"summaryAnnotation?view=min&location.genes.symbol={symbol}"):
             results.append({
-                "id": item.get("id", ""),
-                "drugs": drugs,
-                "summary": item.get("summary", ""),
-                "url": f"https://www.pharmgkb.org/clinicalAnnotation/{item.get('id', '')}",
+                "id": item["id"],
+                "drugs": [chemical["name"] for chemical in item["relatedChemicals"]],
+                # Such as "CYP2C19*1, CYP2C19*2; clopidogrel (level 1A Efficacy)"
+                "summary": item["name"],
+                "url": f"https://www.clinpgx.org/summaryAnnotation/{item['id']}",
             })
 
         return results
@@ -152,12 +152,13 @@ class PharmGKBMonitor:
     def _get_drug_guidelines(self, drug_name: str) -> list[dict]:
         """Get pharmacogenomic guidelines for a drug."""
         results = []
-        for item in self._ask(f"guideline?chemical={urllib.parse.quote(drug_name)}"):
+        name = urllib.parse.quote(drug_name.lower())  # It knows no "Clopidogrel"
+        for item in self._ask(f"guidelineAnnotation?relatedChemicals.name={name}"):
             results.append({
-                "id": item.get("id", ""),
-                "name": item.get("name", ""),
-                "source": item.get("source", ""),
-                "url": f"https://www.pharmgkb.org/guideline/{item.get('id', '')}",
+                "id": item["id"],
+                "name": item["name"],
+                "source": item["source"],
+                "url": f"https://www.clinpgx.org/guidelineAnnotation/{item['id']}",
             })
 
         return results
@@ -169,7 +170,7 @@ class PharmGKBMonitor:
             f"{API_BASE}/{question}", headers={"User-Agent": "ClinicalIntelligenceHub/1.0"}
         )
         try:
-            with urllib.request.urlopen(req, timeout=15) as response:
+            with urlopen_in_turn(req) as response:
                 return json.loads(response.read().decode())["data"]
         except urllib.error.HTTPError as e:
             # An address that is gone gives a 404 too, but not with this message

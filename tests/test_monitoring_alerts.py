@@ -36,8 +36,8 @@ TAKES_MECLIZINE = {"medications": [{"name": "Meclizine", "status": "active"}]}
 # Parts of the addresses that the daily check asks
 RECALLS = "drug/enforcement.json?search=product_description%3A%22Meclizine"
 REACTIONS = "drug/event.json?search=patient.drug.medicinalproduct%3A%22Meclizine"
-GUIDELINES = "data/guideline?chemical=Meclizine"
-ANNOTATIONS = "data/clinicalAnnotation?gene=CYP2C19"
+GUIDELINES = "data/guidelineAnnotation?relatedChemicals.name=meclizine"
+ANNOTATIONS = "data/summaryAnnotation?view=min&location.genes.symbol=CYP2C19"
 TRIALS = "studies?query.cond=Gout"
 VARIANTS, ARTICLES = "esummary.fcgi?db=clinvar", "efetch.fcgi"
 
@@ -76,7 +76,7 @@ def trials(**summaries: str) -> dict:
 
 def annotations(*medicines: str, **summaries: str) -> dict:
     return {"data": [{
-        "id": number, "summary": summary,
+        "id": number, "name": summary,
         "relatedChemicals": [{"name": name} for name in medicines or ["clopidogrel"]],
     } for number, summary in summaries.items()]}
 
@@ -379,7 +379,7 @@ SHARED = {
         {"Clinical trial: Gout", "Clinical trial: Psoriasis"},
     ),
     "annotation": (
-        "data/clinicalAnnotation", annotations("meclizine", "clopidogrel", a1="Invented"),
+        "data/summaryAnnotation", annotations("meclizine", "clopidogrel", a1="Invented"),
         {f"PGx update: {gene} + {medicine}"
          for gene in ("CYP2C19", "CYP2C9") for medicine in ("meclizine", "clopidogrel")},
     ),

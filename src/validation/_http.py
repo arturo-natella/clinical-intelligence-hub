@@ -27,7 +27,7 @@ DEFAULT_TIMEOUT = 15
 
 # Services that refuse faster callers (HTTP 429), and how many requests they take in a
 # second. At NCBI those for PubMed and ClinVar count together
-A_SECOND = {"eutils.ncbi.nlm.nih.gov": 3}
+A_SECOND = {"eutils.ncbi.nlm.nih.gov": 3, "api.clinpgx.org": 2}
 
 _turns = threading.Lock()
 _answered: dict[str, deque[float]] = {}  # when the last requests were answered
