@@ -372,6 +372,26 @@ class Database:
         ).fetchall()
         return [dict(r) for r in rows]
 
+    def replace_alert(self, alert_id: str, source: str, title: str,
+                      description: str, relevance: str, severity: str):
+        """Save the alert there is only one of, or remove it when there is no description.
+
+        With the same description it stays as it is, so a dismissed one doesn't come back.
+        """
+        conn = self._get_conn()
+        conn.execute(
+            "DELETE FROM monitoring_alerts WHERE alert_id = ? AND description != ?",
+            (alert_id, description)
+        )
+        if description:
+            conn.execute("""
+                INSERT OR IGNORE INTO monitoring_alerts
+                    (alert_id, source, title, description, relevance_explanation,
+                     severity, date_detected)
+                VALUES (?, ?, ?, ?, ?, ?, datetime('now'))
+            """, (alert_id, source, title, description, relevance, severity))
+        conn.commit()
+
     def mark_alert_addressed(self, alert_id: str):
         """Mark an alert as addressed."""
         conn = self._get_conn()
