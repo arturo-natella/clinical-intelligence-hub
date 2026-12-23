@@ -44,8 +44,8 @@ def urlopen_in_turn(request: urllib.request.Request, timeout: int = DEFAULT_TIME
     for last_try in (False, True):
         with _turns:
             answered = _answered.setdefault(request.host, deque(maxlen=limit))
-            # A request can reach the service at any time until its answer. So a second
-            # after the answer to the third-last one, at most two others count
+            # A request can reach the service at any time until it is answered. A second
+            # after the oldest of these answers, that request no longer counts
             if len(answered) == limit:
                 time.sleep(max(0, answered[0] + 1 - time.monotonic()))
             try:
@@ -55,7 +55,7 @@ def urlopen_in_turn(request: urllib.request.Request, timeout: int = DEFAULT_TIME
                     raise
             finally:
                 answered.append(time.monotonic())
-        time.sleep(2)  # What NCBI asks for
+        time.sleep(2)  # NCBI asks for this when it refuses
 
 
 def get_ssl_context() -> ssl.SSLContext:

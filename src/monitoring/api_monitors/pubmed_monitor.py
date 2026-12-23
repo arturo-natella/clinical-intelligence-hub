@@ -120,6 +120,7 @@ class PubMedMonitor:
             from src.validation.pubmed import PubMedClient
             client = PubMedClient(api_key=self._api_key)
         except Exception as e:
+            self._search_terms.failed["PubMed"] += 1
             logger.error("PubMed client init failed (error_type=%s)", type(e).__name__)
             return []
 

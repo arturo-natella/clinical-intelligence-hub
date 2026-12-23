@@ -17,6 +17,9 @@ import pytest
 from src.monitoring.api_monitors.rxnorm_monitor import RxNormMonitor
 from src.validation import _http
 from src.validation.clinvar import ClinVarClient
+from src.validation.openfda import OpenFDAClient
+from src.validation.pubmed import PubMedClient
+from src.validation.rxnorm import RxNormClient
 from test_monitoring_alerts import answers, from_source  # noqa: F401
 from test_outbound_privacy import (  # noqa: F401
     GEMINI, NCBI, Clock, articles, network, presidio, run_daily_check, services, with_presidio,
@@ -324,6 +327,19 @@ def test_the_log_counts_the_lookups_that_a_service_did_not_answer(
     assert last_line(**PERSON).endswith(f"{lookups} failed lookups ({service} {lookups})")
 
 
+@pytest.mark.parametrize("service, question, lookups", [
+    asked for asked in QUESTIONS if asked[1] != "properties.json"
+])
+def test_an_empty_answer_is_a_failed_lookup(
+    last_line, rxnorm_has, instead, service, question, lookups
+):
+    """Only RxNorm gives one, when asked for the properties of a medicine that it retired."""
+    rxnorm_has("Meclizine", "IN", "Obsolete")
+    instead(question, (200, {}))
+
+    assert last_line(**PERSON).endswith(f"{lookups} failed lookups ({service} {lookups})")
+
+
 @pytest.mark.parametrize("service, question, answer", [
     ("ClinVar", "esummary.fcgi?db=clinvar", {"result": {"uids": ["7"], "7": {
         "uid": "7", "title": "Invented variant", "classification": classified_as("Pathogenic"),
@@ -356,6 +372,20 @@ def test_nothing_found_is_not_a_failed_lookup(last_line, instead):
 
     assert last_line(**PERSON).endswith(" 0 raw, 0 new relevant alerts, "
                                         "0 entries not looked up, 0 failed lookups")
+
+
+@pytest.mark.parametrize("service, client", [
+    ("PubMed", PubMedClient), ("OpenFDA", OpenFDAClient), ("RxNorm", RxNormClient),
+])
+def test_a_client_that_does_not_start_counts_as_a_failed_lookup(
+    last_line, monkeypatch, service, client
+):
+    def broken(self, **settings):
+        raise RuntimeError("invented")
+
+    monkeypatch.setattr(client, "__init__", broken)
+
+    assert last_line(**PERSON).endswith(f"1 failed lookups ({service} 1)")
 
 
 def test_a_check_that_breaks_off_counts_as_a_failed_lookup(last_line, monkeypatch):

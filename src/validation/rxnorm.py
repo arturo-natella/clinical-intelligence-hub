@@ -43,7 +43,7 @@ class RxNormClient:
             params = {"term": name, "maxEntries": "1"}
             data = self._api_call(f"{RXNORM_BASE}/approximateTerm.json", params)
 
-            if not data:
+            if data is None:
                 return None
 
             candidates = data["approximateGroup"].get("candidate", [])
@@ -78,7 +78,7 @@ class RxNormClient:
         type (tty), or an empty dict without an answer.
         """
         data = self._api_call(f"{RXNORM_BASE}/rxcui/{rxcui}/historystatus.json", {})
-        if not data:
+        if data is None:
             return {}
 
         history = data["rxcuiStatusHistory"]

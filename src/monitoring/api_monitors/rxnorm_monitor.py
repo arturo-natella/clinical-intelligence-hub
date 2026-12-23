@@ -29,6 +29,7 @@ class RxNormMonitor:
             from src.validation.rxnorm import RxNormClient
             self._client = RxNormClient()
         except Exception:
+            self._search_terms.failed["RxNorm"] += 1
             logger.debug("RxNorm client not available")
 
     def check(self, profile: PatientProfile) -> list[MonitoringAlert]:

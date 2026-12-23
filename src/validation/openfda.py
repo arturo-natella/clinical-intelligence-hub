@@ -50,7 +50,7 @@ class OpenFDAClient:
             }
 
             data = self._api_call("/drug/event.json", params)
-            if not data:
+            if data is None:
                 return []
 
             results = data["results"]
@@ -109,7 +109,7 @@ class OpenFDAClient:
             }
 
             data = self._api_call("/drug/enforcement.json", params)
-            if not data:
+            if data is None:
                 return []
 
             return [

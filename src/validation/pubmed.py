@@ -58,7 +58,8 @@ class PubMedClient:
     def __init__(self, api_key: str = None, email: str = None):
         """
         Args:
-            api_key: Optional NCBI API key (increases rate limit to 10/sec)
+            api_key: Optional NCBI API key. NCBI takes 10 requests a second with one,
+                but urlopen_in_turn() keeps to three
             email: Optional contact address for NCBI; none is sent without it
         """
         self._api_key = api_key

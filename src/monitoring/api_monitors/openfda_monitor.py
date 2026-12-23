@@ -45,6 +45,7 @@ class OpenFDAMonitor:
             from src.validation.openfda import OpenFDAClient
             client = OpenFDAClient(api_key=self._api_key)
         except Exception as e:
+            self._search_terms.failed["OpenFDA"] += 1
             logger.error(
                 "OpenFDA client init failed (error_type=%s)",
                 type(e).__name__,
