@@ -10,6 +10,8 @@ Stores results in SQLite, generates addendum documents for
 significant findings, and provides a CLI entry point.
 """
 
+import hashlib
+import json
 import logging
 import subprocess
 import sys
@@ -32,6 +34,7 @@ class MonitoringScheduler:
         self.data_dir = data_dir
         self._passphrase = passphrase
         self._profile: Optional[PatientProfile] = None
+        self._profile_id: Optional[str] = None
         self._search_terms = SearchTerms()
 
     def run_api_monitors(self) -> list[MonitoringAlert]:
@@ -78,14 +81,14 @@ class MonitoringScheduler:
                 logger.debug(traceback.format_exc())
 
         # Assess relevance and store
-        relevant_alerts = self._process_alerts(all_alerts)
+        new_alerts = self._process_alerts(all_alerts)
 
         logger.info(
             f"API monitoring complete: {len(all_alerts)} raw, "
-            f"{len(relevant_alerts)} relevant alerts, "
+            f"{len(new_alerts)} new relevant alerts, "
             f"{len(self._search_terms.not_searched)} entries not looked up"
         )
-        return relevant_alerts
+        return new_alerts
 
     def run_playwright_monitors(self) -> list[MonitoringAlert]:
         """
@@ -118,13 +121,13 @@ class MonitoringScheduler:
                 type(e).__name__,
             )
 
-        relevant_alerts = self._process_alerts(all_alerts)
+        new_alerts = self._process_alerts(all_alerts)
 
         logger.info(
             f"Playwright monitoring complete: {len(all_alerts)} raw, "
-            f"{len(relevant_alerts)} relevant alerts"
+            f"{len(new_alerts)} new relevant alerts"
         )
-        return relevant_alerts
+        return new_alerts
 
     def run_all(self) -> list[MonitoringAlert]:
         """Run all monitors (API + Playwright)."""
@@ -217,7 +220,7 @@ class MonitoringScheduler:
     # ── Alert Processing ───────────────────────────────
 
     def _process_alerts(self, alerts: list[MonitoringAlert]) -> list[MonitoringAlert]:
-        """Assess relevance, store in DB, generate addendums."""
+        """Assess relevance, store in DB, generate addendums. Returns the new ones."""
         if not alerts:
             return []
 
@@ -228,24 +231,36 @@ class MonitoringScheduler:
         relevant_alerts = [alert for alert, _ in relevant_pairs]
 
         # Store in database
-        self._store_alerts(relevant_alerts)
+        new_alerts = self._store_alerts(relevant_alerts)
 
         # Generate addendums for critical/high severity
         addendum_dir = self.data_dir / "addendums"
         addendum_dir.mkdir(parents=True, exist_ok=True)
-        assessor.generate_addendums(alerts, self._profile, addendum_dir)
+        assessor.generate_addendums(new_alerts, self._profile, addendum_dir)
 
-        return relevant_alerts
+        return new_alerts
 
-    def _store_alerts(self, alerts: list[MonitoringAlert]):
-        """Store alerts in SQLite database."""
+    def _alert_id(self, alert: MonitoringAlert) -> str:
+        """The same on every run for the same finding, so that it is stored once."""
+        finding = alert.finding_id or [alert.title, alert.description, alert.url]
+        # With the profile: what one person dismissed must not be hidden from another
+        parts = [self._profile_id, alert.source, finding]
+        return hashlib.sha256(json.dumps(parts).encode()).hexdigest()
+
+    def _store_alerts(self, alerts: list[MonitoringAlert]) -> list[MonitoringAlert]:
+        """Store alerts in SQLite database. Returns the ones that were not there before."""
+        new_alerts = []
         try:
-            import uuid
             from src.database import Database
             db = Database(self.data_dir / "cih.db")
 
+            # One alert for each finding. The products of one recall can differ in status:
+            # storing them one after the other would bring a dismissed alert back every day
+            findings = {}
             for alert in alerts:
-                alert_id = uuid.uuid4().hex[:12]
+                findings.setdefault(self._alert_id(alert), alert)
+
+            for alert_id, alert in findings.items():
                 severity_str = (
                     alert.severity.value
                     if hasattr(alert.severity, "value")
@@ -253,11 +268,12 @@ class MonitoringScheduler:
                 )
                 # Half an emoji, as in an entry that was cut short, can't be saved, and the
                 # alerts after it would be lost too
-                title, description, relevance = (
-                    text.encode(errors="ignore").decode()
-                    for text in (alert.title, alert.description, alert.relevance_explanation or "")
+                title, description, relevance, state = (
+                    text and text.encode(errors="ignore").decode()
+                    for text in (alert.title, alert.description,
+                                 alert.relevance_explanation or "", alert.state)
                 )
-                db.save_alert(
+                is_new = db.save_alert(
                     alert_id=alert_id,
                     source=alert.source,
                     title=title,
@@ -265,7 +281,10 @@ class MonitoringScheduler:
                     relevance=relevance,
                     severity=severity_str,
                     url=alert.url,
+                    state=state,
                 )
+                if is_new:
+                    new_alerts.append(alert)
 
             db.close()
         except Exception as e:
@@ -273,6 +292,8 @@ class MonitoringScheduler:
                 "Failed to store alerts (error_type=%s)",
                 type(e).__name__,
             )
+            return alerts  # Which of them are new is not known. "None" could hide a recall
+        return new_alerts
 
     # ── Profile Loading ────────────────────────────────
 
@@ -294,6 +315,7 @@ class MonitoringScheduler:
             profile_data = vault.load_profile(profile_id)
             if profile_data:
                 self._profile = PatientProfile(**profile_data)
+                self._profile_id = profile_id
         except Exception as e:
             logger.error(
                 "Failed to load patient profile (error_type=%s)",

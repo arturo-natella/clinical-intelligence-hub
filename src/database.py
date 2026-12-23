@@ -81,7 +81,8 @@ class Database:
                 severity TEXT NOT NULL,
                 url TEXT,
                 date_detected TEXT NOT NULL,
-                addressed INTEGER DEFAULT 0
+                addressed INTEGER DEFAULT 0,
+                state TEXT
             );
 
             -- Pipeline run metadata
@@ -96,6 +97,7 @@ class Database:
         """)
 
         self._migrate_processing_state(conn)
+        self._migrate_monitoring_alerts(conn)
 
         # Try to load sqlite-vec extension for vector search
         self._init_vector_storage(conn)
@@ -123,6 +125,16 @@ class Database:
         for column, statement in migrations.items():
             if column not in columns:
                 conn.execute(statement)
+
+    @staticmethod
+    def _migrate_monitoring_alerts(conn: sqlite3.Connection):
+        """Add the state column to databases from before alerts were saved once."""
+        columns = {
+            row["name"]
+            for row in conn.execute("PRAGMA table_info(monitoring_alerts)")
+        }
+        if "state" not in columns:
+            conn.execute("ALTER TABLE monitoring_alerts ADD COLUMN state TEXT")
 
     def _init_vector_storage(self, conn: sqlite3.Connection):
         """Initializes sqlite-vec for RAG chat vector storage.
@@ -317,16 +329,40 @@ class Database:
 
     def save_alert(self, alert_id: str, source: str, title: str,
                    description: str, relevance: str, severity: str,
-                   url: str = None):
-        """Save a monitoring alert."""
+                   url: str = None, state: str = None) -> bool:
+        """
+        Save a monitoring alert, or update the one with this alert_id.
+
+        An alert that was addressed stays so until its state changes: then it is new again,
+        with a new date. Without a state, that is when its severity or description changes.
+
+        Returns:
+            True if the alert is new, or new again.
+        """
+        if state is None:
+            state = f"{severity}: {description}"
+
         conn = self._get_conn()
-        conn.execute("""
-            INSERT OR REPLACE INTO monitoring_alerts
-                (alert_id, source, title, description, relevance_explanation,
-                 severity, url, date_detected)
-            VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'))
-        """, (alert_id, source, title, description, relevance, severity, url))
+        known = conn.execute(
+            "SELECT 1 FROM monitoring_alerts WHERE alert_id = ? AND state = ?",
+            (alert_id, state)
+        ).fetchone()
+        if known:
+            conn.execute("""
+                UPDATE monitoring_alerts
+                SET title = ?, description = ?, relevance_explanation = ?,
+                    severity = ?, url = ?
+                WHERE alert_id = ?
+            """, (title, description, relevance, severity, url, alert_id))
+        else:
+            conn.execute("""
+                INSERT OR REPLACE INTO monitoring_alerts
+                    (alert_id, source, title, description, relevance_explanation,
+                     severity, url, state, date_detected)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+            """, (alert_id, source, title, description, relevance, severity, url, state))
         conn.commit()
+        return not known
 
     def get_unaddressed_alerts(self) -> list[dict]:
         """Get all alerts that haven't been addressed."""

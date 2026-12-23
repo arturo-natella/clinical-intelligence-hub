@@ -82,6 +82,8 @@ class PharmGKBMonitor:
                                 ),
                                 severity=AlertSeverity.HIGH,
                                 url=ann.get("url"),
+                                finding_id=ann["id"] and f"{variant.gene} {drug} {ann['id']}",
+                                state=str(ann.get("summary")),
                             ))
 
             except Exception as e:
@@ -115,6 +117,8 @@ class PharmGKBMonitor:
                         ),
                         severity=AlertSeverity.MODERATE,
                         url=gl.get("url"),
+                        finding_id=gl["id"] and f"{med.name} {gl['id']}",
+                        state=str(gl.get("name")),
                     ))
             except Exception as e:
                 logger.debug(
@@ -143,6 +147,7 @@ class PharmGKBMonitor:
                     drugs.append(rel.get("name", ""))
 
                 results.append({
+                    "id": item.get("id", ""),
                     "drugs": drugs,
                     "summary": item.get("summary", ""),
                     "url": f"https://www.pharmgkb.org/clinicalAnnotation/{item.get('id', '')}",
@@ -171,6 +176,7 @@ class PharmGKBMonitor:
             results = []
             for item in data.get("data", []):
                 results.append({
+                    "id": item.get("id", ""),
                     "name": item.get("name", ""),
                     "source": item.get("source", ""),
                     "url": f"https://www.pharmgkb.org/guideline/{item.get('id', '')}",
