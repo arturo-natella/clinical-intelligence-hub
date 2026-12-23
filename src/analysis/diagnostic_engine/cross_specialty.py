@@ -1126,14 +1126,16 @@ class CrossSpecialtyEngine:
         already_found = [a["disease"] for a in existing_alerts]
 
         # The model can't look anything up, so it isn't asked for sources: it
-        # makes them up. "Do not name" stays in the description line: ending
-        # on a "do not" rule made medgemma:4b return nothing far more often.
+        # makes them up. Try a new wording on a long record, with its findings
+        # in many orders: some made medgemma:4b answer nothing 1 time in 3.
         prompt = (
             "You are a cross-specialty medical analyst. Below are clinical "
             "findings from a patient's records. Identify any SYSTEMIC diseases "
             "or cross-specialty connections that span multiple specialties \u2014 "
             "conditions where different doctors might each see one piece but "
             "miss the big picture.\n\n"
+            "Work only from these findings, and do not name guidelines, "
+            "studies, journals or organizations.\n\n"
             f"Patient findings: {corpus_summary}\n\n"
             f"Already identified: {', '.join(already_found) or 'none'}\n\n"
             "Return ONLY conditions NOT already identified. For each, provide:\n"
@@ -1142,11 +1144,11 @@ class CrossSpecialtyEngine:
             "- evidence: which patient findings support this (array of strings)\n"
             "- description: plain English explanation written at a 6th grade "
             "reading level. Start with 'Here\u2019s something we found.' and "
-            "explain what it means in simple terms. Do not name guidelines, "
-            "studies, journals or organizations.\n\n"
+            "explain what it means in simple terms.\n\n"
             "Return as JSON array. If nothing new found, return [].\n"
             "CRITICAL: Only suggest conditions with genuine clinical basis "
-            "in the patient's data."
+            "in the patient's data. Every suggestion MUST include at least "
+            "one of the patient findings above."
         )
 
         try:

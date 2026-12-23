@@ -153,9 +153,11 @@ def test_the_local_model_is_not_asked_for_sources(local_model):
 
     [prompt] = local_model
     assert re.findall(r"^- (\w+):", prompt, re.M) == ["disease", "specialties", "evidence", "description"]
-    before, told_not_to, after = prompt.partition("Do not name guidelines, studies, journals or organizations.")
+    before, told_not_to, after = prompt.partition("do not name guidelines, studies, journals or organizations.")
     assert told_not_to
     assert not re.search(r"source|\bcit(e|able|ation)|guideline|stud(y|ies)|journal|literature", before + after, re.I)
+    # The last line used to demand a source. Without a demand there, the small model often answered nothing.
+    assert prompt.endswith("Every suggestion MUST include at least one of the patient findings above.")
 
 
 def test_a_source_the_local_model_names_anyway_is_shown_nowhere(shown):
