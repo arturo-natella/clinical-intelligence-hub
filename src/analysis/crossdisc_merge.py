@@ -9,6 +9,7 @@ report both render the same merged output, so every surface agrees.
 from __future__ import annotations
 
 import re
+from copy import deepcopy
 
 _SEVERITY_RANK = {"critical": 4, "high": 3, "moderate": 2, "low": 1, "info": 0}
 
@@ -146,8 +147,10 @@ def merge_connections(
     """
     dismissed = dismissed_keys or set()
 
+    # A full copy, because merging adds to the lists inside: an article found
+    # for this view must not end up in the saved finding.
     merged: list[dict] = [
-        dict(item) for item in stored or []
+        deepcopy(item) for item in stored or []
         if isinstance(item, dict) and _dedupe_key(item.get("title", "")) not in dismissed
     ]
     index: dict[str, dict] = {}

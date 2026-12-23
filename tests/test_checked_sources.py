@@ -203,6 +203,19 @@ def test_articles_from_a_search_are_not_called_support_for_a_cloud_finding(local
     assert not [line for line in finding if line.startswith("Supporting literature")]
 
 
+def test_such_an_article_is_not_written_into_the_saved_finding(local_model, tmp_path):
+    """There it would lose its label and be printed as support once the local model is quiet."""
+    patient = invented_patient(cross_disciplinary=[{**CLOUD_FINDING, "supporting_literature": []}])
+    found, _ = deep_insights.compute_deep_insight(patient, "cross_specialty")
+    [shown, _] = merge_connections(patient["analysis"]["cross_disciplinary"], found["connections"])
+    assert [article["title"] for article in shown["supporting_literature"]] == [REVIEW.title]
+
+    del patient["analysis"]["cross_specialty_patterns"]
+    finding = under(report_lines(patient, tmp_path), "Vasculitis")
+
+    assert not [line for line in finding if REVIEW.title in line]
+
+
 # Saved while the model still had to name its sources.
 SAVED_EARLIER = {
     "type": "ai_discovered_correlation", "connection_type": "local_ai", "disease": "Vasculitis",
