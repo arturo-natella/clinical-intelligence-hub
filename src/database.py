@@ -82,7 +82,8 @@ class Database:
                 url TEXT,
                 date_detected TEXT NOT NULL,
                 addressed INTEGER DEFAULT 0,
-                state TEXT
+                state TEXT,
+                profile_id TEXT
             );
 
             -- Pipeline run metadata
@@ -128,13 +129,14 @@ class Database:
 
     @staticmethod
     def _migrate_monitoring_alerts(conn: sqlite3.Connection):
-        """Add the state column to databases from before alerts were saved once."""
+        """Add the columns to databases from before alerts were saved once, for each person."""
         columns = {
             row["name"]
             for row in conn.execute("PRAGMA table_info(monitoring_alerts)")
         }
-        if "state" not in columns:
-            conn.execute("ALTER TABLE monitoring_alerts ADD COLUMN state TEXT")
+        for column in ("state", "profile_id"):
+            if column not in columns:
+                conn.execute(f"ALTER TABLE monitoring_alerts ADD COLUMN {column} TEXT")
 
     def _init_vector_storage(self, conn: sqlite3.Connection):
         """Initializes sqlite-vec for RAG chat vector storage.
@@ -329,9 +331,10 @@ class Database:
 
     def save_alert(self, alert_id: str, source: str, title: str,
                    description: str, relevance: str, severity: str,
-                   url: str = None, state: str = None) -> bool:
+                   url: str = None, state: str = None, profile_id: str = None) -> bool:
         """
-        Save a monitoring alert, or update the one with this alert_id.
+        Save a monitoring alert, or update the one with this alert_id. The profile_id says
+        whose it is.
 
         An alert that was addressed stays so until its state changes: then it is new again,
         with a new date. Without a state, that is when its severity or description changes.
@@ -358,9 +361,10 @@ class Database:
             conn.execute("""
                 INSERT OR REPLACE INTO monitoring_alerts
                     (alert_id, source, title, description, relevance_explanation,
-                     severity, url, state, date_detected)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
-            """, (alert_id, source, title, description, relevance, severity, url, state))
+                     severity, url, state, profile_id, date_detected)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+            """, (alert_id, source, title, description, relevance, severity, url, state,
+                  profile_id))
         conn.commit()
         return not known
 
@@ -372,8 +376,22 @@ class Database:
         ).fetchall()
         return [dict(r) for r in rows]
 
+    def get_alerts(self, profile_id: Optional[str]) -> list[dict]:
+        """
+        Get the alerts of this person, addressed or not, and the older ones that don't say
+        whose they are. With two queries, an alert could slip through between.
+        """
+        conn = self._get_conn()
+        rows = conn.execute(
+            "SELECT * FROM monitoring_alerts WHERE profile_id = ? OR profile_id IS NULL "
+            "ORDER BY date_detected DESC",
+            (profile_id,)
+        ).fetchall()
+        return [dict(r) for r in rows]
+
     def replace_alert(self, alert_id: str, source: str, title: str,
-                      description: str, relevance: str, severity: str):
+                      description: str, relevance: str, severity: str,
+                      profile_id: str = None):
         """Save the alert there is only one of, or remove it when there is no description.
 
         With the same description it stays as it is, so a dismissed one doesn't come back.
@@ -387,17 +405,40 @@ class Database:
             conn.execute("""
                 INSERT OR IGNORE INTO monitoring_alerts
                     (alert_id, source, title, description, relevance_explanation,
-                     severity, date_detected)
-                VALUES (?, ?, ?, ?, ?, ?, datetime('now'))
-            """, (alert_id, source, title, description, relevance, severity))
+                     severity, profile_id, date_detected)
+                VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'))
+            """, (alert_id, source, title, description, relevance, severity, profile_id))
         conn.commit()
 
-    def mark_alert_addressed(self, alert_id: str):
-        """Mark an alert as addressed."""
+    def mark_alert_addressed(self, alert_id: str, date_detected: str = None,
+                             addressed: bool = True):
+        """
+        Mark an alert as addressed, or as not addressed any more.
+
+        Pass the date_detected that the person saw: an alert that is new again since then
+        has another one, and is left as it is. They haven't read the news yet.
+        """
         conn = self._get_conn()
         conn.execute(
-            "UPDATE monitoring_alerts SET addressed = 1 WHERE alert_id = ?",
-            (alert_id,)
+            "UPDATE monitoring_alerts SET addressed = ? "
+            "WHERE alert_id = ? AND date_detected = COALESCE(?, date_detected)",
+            (addressed, alert_id, date_detected)
+        )
+        conn.commit()
+
+    def move_alerts(self, profile_id: str, to_profile_id: str):
+        """
+        Give the alerts of one profile to another one with the same person's records.
+
+        Each alert_id starts with the profile's, so the daily check knows the moved ones: none
+        is saved twice, and the ones set aside stay so. What both have stays as the other has it.
+        """
+        conn = self._get_conn()
+        conn.execute(
+            "UPDATE OR IGNORE monitoring_alerts "
+            "SET alert_id = ? || substr(alert_id, length(profile_id) + 1), profile_id = ? "
+            "WHERE profile_id = ?",
+            (to_profile_id, to_profile_id, profile_id)
         )
         conn.commit()
 

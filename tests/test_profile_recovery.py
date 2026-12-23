@@ -9,6 +9,7 @@ Every record here is synthetic.
 """
 
 import json
+import sqlite3
 
 import pytest
 
@@ -320,6 +321,21 @@ def test_a_my_records_copy_and_its_migration_backup_are_folded(tmp_path):
     assert _symptom_ids(vault.load_profile(profile_id)) == ["s1", "s2"]
     assert not (tmp_path / "patient_profile.enc.migrated").exists()
     assert _backups(tmp_path) == [f"{copy_id}.enc", "patient_profile.enc.migrated"]
+
+
+def test_nothing_is_folded_while_the_alerts_cannot_move_along(tmp_path):
+    """Nobody would see them any more. The next unlock tries again."""
+    vault, profile_id = _patient_vault(tmp_path, SAVED, COPY)
+    copy_id = vault.migrate_legacy_profile()
+    (tmp_path / "cih.db").write_text("not a database")
+
+    with pytest.raises(sqlite3.DatabaseError):
+        fold_stray_copies(vault, SAMPLE)
+    assert [p["id"] for p in vault.list_profiles()] == [profile_id, copy_id]
+    assert _symptom_ids(vault.load_profile(profile_id)) == ["s1"]
+
+    (tmp_path / "cih.db").unlink()
+    assert fold_stray_copies(vault, SAMPLE) == 2
 
 
 def test_backups_still_open_with_the_passphrase(tmp_path):

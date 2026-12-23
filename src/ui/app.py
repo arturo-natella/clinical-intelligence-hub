@@ -3016,20 +3016,62 @@ def questions():
     return jsonify({"ok": True, "added": new_q})
 
 
+def _page_is_outdated(profile: str | None) -> bool:
+    """Whether the page that asks shows somebody who isn't open any more.
+
+    The app was started again since the page was loaded, or another window opened somebody
+    else. "No alerts" could then be wrong for the person whose name the page shows.
+    """
+    return profile not in (None, "sample" if _demo_mode else _active_profile_id or "")
+
+
 @app.route("/api/alerts")
 def get_alerts():
-    """Get monitoring alerts."""
+    """Get monitoring alerts. The ones that were set aside are marked as addressed."""
     if not _passphrase:
+        return jsonify({"error": "Vault not unlocked"}), 401
+
+    if _page_is_outdated(request.args.get("profile")):
+        return jsonify({"error": "Another profile is open now"}), 409
+
+    # The alerts are about the real person, so the sample patient has none
+    if _demo_mode:
         return jsonify([])
 
     try:
         from src.database import Database
         db = Database(DATA_DIR / "cih.db")
-        alerts = db.get_unaddressed_alerts()
+        alerts = db.get_alerts(_active_profile_id)
         db.close()
         return jsonify(alerts)
-    except Exception:
-        return jsonify([])
+    except Exception as e:
+        # The type only: an alert's title can name the person
+        logger.error("Reading the alerts failed (error_type=%s)", type(e).__name__)
+        return jsonify({"error": "Could not load the alerts"}), 500
+
+
+@app.route("/api/alerts/set-aside", methods=["POST"])
+def set_alert_aside():
+    """Set an alert aside, or bring it back. Returns all alerts as they are then."""
+    if not _passphrase:
+        return jsonify({"error": "Vault not unlocked"}), 401
+
+    data = request.get_json(silent=True) or {}
+    if _page_is_outdated(data.get("profile")):
+        return jsonify({"error": "Another profile is open now"}), 409
+
+    try:
+        from src.database import Database
+        db = Database(DATA_DIR / "cih.db")
+        db.mark_alert_addressed(
+            data["alert_id"], data["date_detected"], addressed=bool(data["set_aside"])
+        )
+        alerts = db.get_alerts(_active_profile_id)
+        db.close()
+        return jsonify(alerts)
+    except Exception as e:
+        logger.error("Setting an alert aside failed (error_type=%s)", type(e).__name__)
+        return jsonify({"error": "Could not save your choice"}), 500
 
 
 @app.route("/api/sweep-now", methods=["POST"])

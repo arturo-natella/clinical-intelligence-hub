@@ -152,7 +152,7 @@ def run_page(action: str, replies: dict) -> dict:
         }});
         const page = {{}};
         const context = vm.createContext({{
-            console, setTimeout, clearTimeout, window: {{ addEventListener() {{}} }},
+            console, setTimeout, clearTimeout, performance, window: {{ addEventListener() {{}} }},
             document: {{
                 addEventListener() {{}}, createElement: element,
                 getElementById: (id) => page[id] = page[id] || element(),
@@ -1447,7 +1447,7 @@ def test_the_alerts_page_names_the_entries_that_the_daily_check_left_out(
     monkeypatch.setattr(app_module, "_passphrase", "invented")
     alerts = app_module.app.test_client().get("/api/alerts").get_json()
 
-    shown = run_page("App.loadAlerts()", {"/api/alerts": alerts})["alerts-list"]["innerHTML"]
+    shown = run_page("App.loadAlerts()", {"/api/alerts?profile=": alerts})["alerts-list"]["innerHTML"]
 
     assert shown.count("INFO</span><strong>Some entries were not checked</strong>") == 1
     assert (

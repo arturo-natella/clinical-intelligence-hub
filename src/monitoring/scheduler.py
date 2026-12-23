@@ -236,7 +236,7 @@ class MonitoringScheduler:
             from src.database import Database
             db = Database(self.data_dir / "cih.db")
             db.replace_alert(
-                alert_id="entries-not-checked",
+                alert_id=f"{self._profile_id}-entries-not-checked",
                 source="Daily check",
                 title="Some entries were not checked",
                 description=description.encode(errors="ignore").decode(),
@@ -245,6 +245,7 @@ class MonitoringScheduler:
                     "Your pharmacist or doctor can look them up."
                 ),
                 severity=AlertSeverity.INFO.value,
+                profile_id=self._profile_id,
             )
             db.close()
         except Exception as e:
@@ -275,11 +276,14 @@ class MonitoringScheduler:
         return new_alerts
 
     def _alert_id(self, alert: MonitoringAlert) -> str:
-        """The same on every run for the same finding, so that it is stored once."""
+        """The same on every run for the same finding, so that it is stored once.
+
+        It starts with the profile: what one person dismissed must not be hidden from another,
+        and Database.move_alerts puts another profile in its place.
+        """
         finding = alert.finding_id or [alert.title, alert.description, alert.url]
-        # With the profile: what one person dismissed must not be hidden from another
-        parts = [self._profile_id, alert.source, finding]
-        return hashlib.sha256(json.dumps(parts).encode()).hexdigest()
+        digest = hashlib.sha256(json.dumps([alert.source, finding]).encode()).hexdigest()
+        return f"{self._profile_id}-{digest}"
 
     def _store_alerts(self, alerts: list[MonitoringAlert]) -> list[MonitoringAlert]:
         """Store alerts in SQLite database. Returns the ones that were not there before."""
@@ -316,6 +320,7 @@ class MonitoringScheduler:
                     severity=severity_str,
                     url=alert.url,
                     state=state,
+                    profile_id=self._profile_id,
                 )
                 if is_new:
                     new_alerts.append(alert)
