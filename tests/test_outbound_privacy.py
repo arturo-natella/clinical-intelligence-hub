@@ -1,7 +1,8 @@
 """
 What goes to outside services must not say who the person is or where they live.
-"Sweep Now" on the Alerts page asks PubMed and Gemini, "Sync Data" looks up the
-location typed in Settings, and the analysis asks Gemini.
+"Sweep Now" on the Alerts page asks PubMed and Gemini, the daily check asks six
+services, "Sync Data" looks up the location typed in Settings, and the analysis asks
+Gemini.
 
 Every name, address and number in this file is invented.
 """
@@ -22,6 +23,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -33,6 +35,11 @@ import src.ui.app as app_module
 from src.analysis.environmental_sync import EnvironmentalDataSync
 from src.encryption import EncryptedVault
 from src.models import PatientProfile
+from src.monitoring.api_monitors.clinical_trials_monitor import ClinicalTrialsMonitor
+from src.monitoring.api_monitors.clinvar_monitor import ClinVarMonitor
+from src.monitoring.api_monitors.openfda_monitor import OpenFDAMonitor
+from src.monitoring.api_monitors.pharmgkb_monitor import PharmGKBMonitor
+from src.monitoring.api_monitors.rxnorm_monitor import RxNormMonitor
 from src.ui.pipeline import Pipeline
 
 GEMINI = "generativelanguage.googleapis.com"
@@ -835,18 +842,28 @@ def test_the_page_shows_every_entry_as_typed(press_sweep_now, articles, with_pre
 
 
 @pytest.fixture
-def daily_check(articles, with_presidio, tmp_path):
-    """Run the daily check. Returns the reasons it saved with PubMed's articles."""
+def run_daily_check(articles, tmp_path):
+    """Run the daily check. Returns the alerts it saved."""
     from src.database import Database
     from src.monitoring.scheduler import MonitoringScheduler
 
-    def daily_check(**timeline) -> list:
+    def run_daily_check(**timeline) -> list[dict]:
         scheduler = MonitoringScheduler(tmp_path, "invented")
         scheduler._profile = as_stored(**timeline)
         scheduler.run_api_monitors()
         db = Database(tmp_path / "cih.db")
         saved = db.get_unaddressed_alerts()
         db.close()
+        return saved
+
+    return run_daily_check
+
+
+@pytest.fixture
+def daily_check(run_daily_check, with_presidio):
+    """Run the daily check. Returns the reasons it saved with PubMed's articles."""
+    def daily_check(**timeline) -> list:
+        saved = run_daily_check(**timeline)
         return sorted(a["relevance_explanation"] for a in saved if a["source"] == "PubMed")
 
     return daily_check
@@ -1097,6 +1114,254 @@ def test_sweep_keeps_an_article_when_gemini_could_not_see_why_it_matters(
         {"name": "Metformin", "status": "active"},
         {"name": "Rivaroxaban", "status": "active"},
     ]}}) == ["Article 3", "Article 2"]
+
+
+# ── The daily check's other lookups ─────────────────────────
+
+
+# Where each request holds the name that is looked up
+LOOKUPS = {
+    "openFDA recalls": r'api\.fda\.gov/drug/enforcement\.json\?search=product_description:"(.*?)"&',
+    "openFDA reactions": (
+        r'api\.fda\.gov/drug/event\.json\?search=patient\.drug\.medicinalproduct:"(.*?)"&'
+    ),
+    "RxNorm": r"rxnav\.nlm\.nih\.gov/REST/approximateTerm\.json\?\w+=(.*?)&maxEntries",
+    "PharmGKB medicines": r"api\.pharmgkb\.org/v1/data/guideline\?chemical=(.*)",
+    "PharmGKB genes": r"api\.pharmgkb\.org/v1/data/clinicalAnnotation\?gene=(.*)",
+    "ClinVar": r"eutils\.ncbi\.nlm\.nih\.gov/.*/esearch\.fcgi\?db=clinvar&term=(.*?)\[gene\]",
+    "ClinicalTrials.gov": r"clinicaltrials\.gov/api/v2/studies\?query\.cond=(.*?)&filter",
+}
+
+
+def lookup_in(url: str) -> tuple:
+    """Which lookup a request is, and the name it asks about."""
+    readable = urllib.parse.unquote_plus(url)
+    for lookup, pattern in LOOKUPS.items():
+        if found := re.search(pattern, readable):
+            return lookup, found[1]
+    return None, None
+
+
+def looked_up(network) -> dict:
+    """The names each service was asked about."""
+    names = {lookup: [] for lookup in LOOKUPS}
+    for request in network.requests:
+        lookup, name = lookup_in(request.url)
+        if lookup:
+            names[lookup].append(name)
+    return names
+
+
+def every_service_asked(medicine: str, condition: str, gene: str) -> dict:
+    return {
+        "openFDA recalls": [medicine], "openFDA reactions": [medicine],
+        "RxNorm": [medicine], "PharmGKB medicines": [medicine],
+        "PharmGKB genes": [gene], "ClinVar": [gene],
+        "ClinicalTrials.gov": [condition],
+    }
+
+
+@pytest.fixture
+def services(network, articles):
+    """The daily check's other services. Each knows a name only without a remark."""
+    known = ("Meclizine", "Gout", "CYP2C19")
+    answers = {
+        "openFDA recalls": {"results": [{
+            "reason_for_recall": "Invented reason", "classification": "Class II",
+            "status": "Ongoing", "report_date": date.today().strftime("%Y%m%d"),
+            "product_description": "Invented product",
+        }]},
+        "openFDA reactions": {"results": [{"term": "NAUSEA", "count": 5000}]},
+        "RxNorm": {"approximateGroup": {"candidate": [{"rxcui": "6676", "score": "100"}]}},
+        "PharmGKB medicines": {"data": [{"id": "PA1", "name": "Invented", "source": "CPIC"}]},
+        "PharmGKB genes": {"data": [{
+            "id": 1, "summary": "Invented", "relatedChemicals": [{"name": "clopidogrel"}],
+        }]},
+        "ClinVar": {"esearchresult": {"idlist": ["7"]}},
+        "ClinicalTrials.gov": {"studies": [{"protocolSection": {
+            "identificationModule": {"briefTitle": "Invented trial", "nctId": "NCT00000000"},
+        }}]},
+    }
+    about_a_number = {  # what comes after a name was found
+        "esummary.fcgi?db=clinvar": {"result": {"7": {
+            "title": "Invented variant", "clinical_significance": {"description": "Pathogenic"},
+        }}},
+        "/rxcui/6676/properties.json": {"properties": {"name": "meclizine", "tty": "IN"}},
+    }
+    pubmed = network.replies[NCBI]
+
+    def reply(url):
+        lookup, name = lookup_in(url)
+        if name in known:
+            return 200, answers[lookup]
+        for part, answer in about_a_number.items():
+            if part in url:
+                return 200, answer
+        return pubmed(url) if "db=pubmed" in url else (404, {})
+
+    for host in (
+        NCBI, "api.fda.gov", "rxnav.nlm.nih.gov", "clinicaltrials.gov", "api.pharmgkb.org"
+    ):
+        network.replies[host] = reply
+
+
+@pytest.mark.parametrize("remark", [
+    pytest.param(", prescribed to Margaret Whitcombe", id="the person"),
+    pytest.param(", followed by Dr. Alan Whitcombe", id="a doctor"),
+    pytest.param(", DOB 03/15/1962", id="a birth date"),
+    pytest.param(" since moving to 14 Maple Street, Dunmore, PA 18512", id="an address"),
+    pytest.param(" (Dunmore Regional Hospital)", id="a clinic"),
+])
+def test_the_daily_check_tells_no_service_who_or_where(
+    run_daily_check, services, network, with_presidio, remark
+):
+    run_daily_check(
+        medications=[{"name": f"Meclizine{remark}", "status": "active"}],
+        diagnoses=[{"name": f"Gout{remark}", "status": "Active"}],
+        genetics=[{"gene": f"CYP2C19{remark}"}],
+    )
+
+    assert looked_up(network) == every_service_asked("Meclizine", "Gout", "CYP2C19")
+    assert [r.url for r in network.requests if any(who in r.text for who in WHO_AND_WHERE)] == []
+
+
+@pytest.mark.parametrize("medicine, condition, gene", [
+    ("Meclizine", "Gout", "CYP2C19"),
+    ("Metformin 500 mg", "Type 2 diabetes mellitus", "HLA-B*57:01"),
+    ("Amlodipine/Valsartan", "Crohn's disease", "MTHFR 677C>T"),
+    ("Timolol 0.5%", "Nausea & Vomiting", "BRCA1/2"),
+    ("Vitamin D3 2,000 units", "Diabetes mellitus, type 2", "Factor V Leiden"),
+    ("Calcium + Vitamin D", "Guillain–Barré Syndrome", "APOE ε4"),
+    ("Tylenol #3", "COVID-19", "HLA-DQ2/DQ8"),
+    # The redactor takes these for people
+    ("Rivaroxaban", "Hypercholesterolemia", "MUTYH"),
+    ("Montelukast sodium", "Deep Vein Thrombosis", "BCR/ABL"),
+])
+def test_the_daily_check_looks_up_an_ordinary_name_as_typed(
+    run_daily_check, services, network, with_presidio, medicine, condition, gene
+):
+    run_daily_check(
+        medications=[{"name": medicine, "status": "active"}],
+        diagnoses=[{"name": condition, "status": "Active"}],
+        genetics=[{"gene": gene}],
+    )
+
+    assert looked_up(network) == every_service_asked(medicine, condition, gene)
+
+
+def test_the_daily_check_asks_no_service_about_an_entry_that_is_left_out(
+    run_daily_check, services, network, with_presidio
+):
+    run_daily_check(**{kind: LEFT_OUT[kind] for kind in ("diagnoses", "medications", "genetics")})
+
+    assert network.requests == []
+
+
+def test_without_presidio_the_daily_check_looks_up_only_single_words_and_known_names(
+    run_daily_check, services, network, without_presidio
+):
+    run_daily_check(
+        medications=[{"name": "Levothyroxine per Dr. Alan Whitcombe", "status": "active"}],
+        diagnoses=[
+            {"name": "Hashimoto thyroiditis", "status": "Active"},  # not on the app's own list
+            {"name": "Atrial fibrillation (Dunmore Hospital)", "status": "Active"},
+        ],
+        genetics=[{"gene": "CYP2C19"}],
+    )
+
+    assert looked_up(network) == every_service_asked(
+        "Levothyroxine", "Atrial fibrillation", "CYP2C19"
+    )
+
+
+def test_a_monitor_used_by_itself_tells_its_service_no_more(network, services, with_presidio):
+    profile = as_stored(
+        medications=[{"name": "Meclizine per Dr. Alan Whitcombe", "status": "active"},
+                     *LEFT_OUT["medications"]],
+        diagnoses=[{"name": "Gout per Dr. Alan Whitcombe", "status": "Active"},
+                   *LEFT_OUT["diagnoses"]],
+        genetics=[{"gene": "CYP2C19 per Dr. Alan Whitcombe"}, *LEFT_OUT["genetics"]],
+    )
+
+    for monitor in (OpenFDAMonitor(), RxNormMonitor(), PharmGKBMonitor(), ClinVarMonitor(),
+                    ClinicalTrialsMonitor()):
+        monitor.check(profile)
+
+    assert looked_up(network) == every_service_asked("Meclizine", "Gout", "CYP2C19")
+
+
+def test_the_daily_check_keeps_every_alert_about_an_entry_with_a_remark(
+    run_daily_check, services, with_presidio
+):
+    """A service doesn't know the name with the remark. The check drops an alert without it."""
+    saved = run_daily_check(
+        medications=[{"name": "Meclizine per Dr. Cox", "status": "active"},
+                     {"name": "Clopidogrel", "status": "active"}],
+        diagnoses=[{"name": "Gout (since 2019)", "status": "Active"}],
+        genetics=[{"gene": "CYP2C19 (blood test)", "variant": "*2/*2"}],
+    )
+
+    others = [alert for alert in saved if alert["source"] != "PubMed"]
+    assert sorted(alert["title"] for alert in others) == [
+        "Adverse event signal: Meclizine per Dr. Cox",
+        "Clinical trial: Gout (since 2019)",
+        "Drug recall: Meclizine per Dr. Cox",
+        "PGx guideline: Meclizine per Dr. Cox",
+        "PGx update: CYP2C19 (blood test) + clopidogrel",
+        "Variant update: CYP2C19 (blood test)",
+    ]
+    for alert in others:
+        stored = alert["title"].partition(": ")[2].partition(" + ")[0]
+        assert stored in alert["relevance_explanation"]
+
+
+def test_a_medicine_that_was_cut_short_keeps_its_recall_and_costs_no_other(
+    run_daily_check, services, with_presidio
+):
+    """Half an emoji can't be saved. The first alert that fails stops the saving of the rest."""
+    saved = run_daily_check(medications=[
+        {"name": "Meclizine (\ud83d)", "status": "active"}, {"name": "Meclizine", "status": "active"},
+    ])
+
+    assert sorted(alert["title"] for alert in saved if alert["source"] != "PubMed") == [
+        "Adverse event signal: Meclizine", "Adverse event signal: Meclizine ()",
+        "Drug recall: Meclizine", "Drug recall: Meclizine ()",
+        "PGx guideline: Meclizine", "PGx guideline: Meclizine ()",
+    ]
+
+
+def test_the_daily_check_tries_once_to_start_the_redactor(run_daily_check, services, monkeypatch):
+    """Without the language model every try is a download that fails."""
+    tries = []
+
+    def engine():
+        tries.append(1)
+        raise SystemExit(1)
+
+    monkeypatch.setattr(redactor_module, "_shared_redactor", None)
+    monkeypatch.setattr("presidio_analyzer.AnalyzerEngine", engine)
+
+    run_daily_check(
+        medications=[{"name": "Pepto Bismol", "status": "active"}],
+        diagnoses=[{"name": "Hashimoto thyroiditis", "status": "Active"}],
+        genetics=[{"gene": "Factor V Leiden"}],
+    )
+
+    assert len(tries) == 1
+
+
+def test_the_daily_check_logs_how_many_entries_it_left_out_but_not_which(
+    run_daily_check, services, with_presidio, caplog
+):
+    caplog.set_level(logging.DEBUG)
+
+    run_daily_check(
+        medications=[*LEFT_OUT["medications"], {"name": "Meclizine", "status": "active"}],
+        diagnoses=LEFT_OUT["diagnoses"],
+    )
+
+    assert "2 entries not looked up" in caplog.text
+    assert "Margaret" not in caplog.text
 
 
 # ── The analysis ────────────────────────────────────────────

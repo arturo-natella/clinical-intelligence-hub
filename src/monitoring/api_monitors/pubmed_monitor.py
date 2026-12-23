@@ -66,10 +66,11 @@ class PubMedMonitor:
       5. Genetic variants — pharmacogenomic updates for all known variants
     """
 
-    def __init__(self, api_key: str = None, gemini_api_key: str = None):
+    def __init__(self, api_key: str = None, gemini_api_key: str = None,
+                 search_terms: SearchTerms = None):
         self._api_key = api_key
         self._gemini_api_key = gemini_api_key
-        self._search_terms = SearchTerms()
+        self._search_terms = search_terms or SearchTerms()
         self._search_term = self._search_terms.clean
         self.not_searched = self._search_terms.not_searched
         self._contexts: dict[str, str] = {}  # what Gemini is told about each alert, by its id

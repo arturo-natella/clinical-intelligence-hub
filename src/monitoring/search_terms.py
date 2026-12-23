@@ -3,7 +3,8 @@ Clinical Intelligence Hub — What an Outside Service May Be Asked About
 
 People type remarks into the names of conditions and medicines, and records are copied into
 them: "Hypertension, followed by Dr. Alan Whitcombe". Before a monitor looks a name up, this
-keeps only the part that names the condition, medicine or gene.
+keeps only the part that names the condition, medicine or gene. The alert keeps the name as it
+is stored, because alerting/relevance.py drops an alert without it.
 """
 
 import logging

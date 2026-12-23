@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Optional
 
 from src.models import AlertSeverity, MonitoringAlert, PatientProfile
+from src.monitoring.search_terms import SearchTerms
 
 logger = logging.getLogger("CIH-Scheduler")
 
@@ -31,6 +32,7 @@ class MonitoringScheduler:
         self.data_dir = data_dir
         self._passphrase = passphrase
         self._profile: Optional[PatientProfile] = None
+        self._search_terms = SearchTerms()
 
     def run_api_monitors(self) -> list[MonitoringAlert]:
         """
@@ -80,7 +82,8 @@ class MonitoringScheduler:
 
         logger.info(
             f"API monitoring complete: {len(all_alerts)} raw, "
-            f"{len(relevant_alerts)} relevant alerts"
+            f"{len(relevant_alerts)} relevant alerts, "
+            f"{len(self._search_terms.not_searched)} entries not looked up"
         )
         return relevant_alerts
 
@@ -181,34 +184,34 @@ class MonitoringScheduler:
 
     def _run_pubmed(self, api_keys: dict) -> list[MonitoringAlert]:
         from src.monitoring.api_monitors.pubmed_monitor import PubMedMonitor
-        monitor = PubMedMonitor(api_key=api_keys.get("ncbi"))
+        monitor = PubMedMonitor(api_key=api_keys.get("ncbi"), search_terms=self._search_terms)
         return monitor.check(self._profile, days_back=7)
 
     def _run_openfda(self, api_keys: dict) -> list[MonitoringAlert]:
         from src.monitoring.api_monitors.openfda_monitor import OpenFDAMonitor
-        monitor = OpenFDAMonitor(api_key=api_keys.get("openfda"))
+        monitor = OpenFDAMonitor(api_key=api_keys.get("openfda"), search_terms=self._search_terms)
         return monitor.check(self._profile, days_back=30)
 
     def _run_clinvar(self, api_keys: dict) -> list[MonitoringAlert]:
         from src.monitoring.api_monitors.clinvar_monitor import ClinVarMonitor
-        monitor = ClinVarMonitor(api_key=api_keys.get("ncbi"))
+        monitor = ClinVarMonitor(api_key=api_keys.get("ncbi"), search_terms=self._search_terms)
         return monitor.check(self._profile, days_back=30)
 
     def _run_rxnorm(self, api_keys: dict) -> list[MonitoringAlert]:
         from src.monitoring.api_monitors.rxnorm_monitor import RxNormMonitor
-        monitor = RxNormMonitor()
+        monitor = RxNormMonitor(search_terms=self._search_terms)
         return monitor.check(self._profile)
 
     def _run_clinical_trials(self, api_keys: dict) -> list[MonitoringAlert]:
         from src.monitoring.api_monitors.clinical_trials_monitor import (
             ClinicalTrialsMonitor,
         )
-        monitor = ClinicalTrialsMonitor()
+        monitor = ClinicalTrialsMonitor(search_terms=self._search_terms)
         return monitor.check(self._profile)
 
     def _run_pharmgkb(self, api_keys: dict) -> list[MonitoringAlert]:
         from src.monitoring.api_monitors.pharmgkb_monitor import PharmGKBMonitor
-        monitor = PharmGKBMonitor()
+        monitor = PharmGKBMonitor(search_terms=self._search_terms)
         return monitor.check(self._profile)
 
     # ── Alert Processing ───────────────────────────────
@@ -248,12 +251,18 @@ class MonitoringScheduler:
                     if hasattr(alert.severity, "value")
                     else str(alert.severity)
                 )
+                # Half an emoji, as in an entry that was cut short, can't be saved, and the
+                # alerts after it would be lost too
+                title, description, relevance = (
+                    text.encode(errors="ignore").decode()
+                    for text in (alert.title, alert.description, alert.relevance_explanation or "")
+                )
                 db.save_alert(
                     alert_id=alert_id,
                     source=alert.source,
-                    title=alert.title,
-                    description=alert.description,
-                    relevance=alert.relevance_explanation or "",
+                    title=title,
+                    description=description,
+                    relevance=relevance,
                     severity=severity_str,
                     url=alert.url,
                 )

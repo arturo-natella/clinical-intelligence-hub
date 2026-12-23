@@ -14,6 +14,7 @@ import urllib.parse
 import urllib.request
 
 from src.models import AlertSeverity, MonitoringAlert, PatientProfile
+from src.monitoring.search_terms import SearchTerms
 
 logger = logging.getLogger("CIH-Monitor-ClinicalTrials")
 
@@ -22,6 +23,9 @@ API_BASE = "https://clinicaltrials.gov/api/v2/studies"
 
 class ClinicalTrialsMonitor:
     """Monitors ClinicalTrials.gov for relevant new trials."""
+
+    def __init__(self, search_terms: SearchTerms = None):
+        self._search_terms = search_terms or SearchTerms()
 
     def check(self, profile: PatientProfile) -> list[MonitoringAlert]:
         """
@@ -41,8 +45,12 @@ class ClinicalTrialsMonitor:
         ]
 
         for dx in active_conditions:
+            dx_name = self._search_terms.clean(dx.name)
+            if not dx_name:
+                continue
+
             try:
-                trials = self._search_trials(dx.name, status="RECRUITING")
+                trials = self._search_trials(dx_name, status="RECRUITING")
 
                 for trial in trials[:2]:  # Limit to 2 per condition
                     title = trial.get("title", "Untitled trial")
