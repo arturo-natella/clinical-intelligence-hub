@@ -50,9 +50,7 @@ class RxNormClient:
             if not candidates:
                 return None
 
-            rxcui = candidates[0].get("rxcui")
-            if not rxcui:
-                return None
+            rxcui = candidates[0]["rxcui"]
 
             # Get full properties for the resolved medication
             props = self._get_properties(rxcui)
@@ -101,7 +99,7 @@ class RxNormClient:
                 {}
             )
             if data:
-                return data.get("properties", {})
+                return data["properties"]
             return None
         except Exception:
             self.failed += 1

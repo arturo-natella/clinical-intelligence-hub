@@ -56,8 +56,8 @@ class OpenFDAClient:
             results = data["results"]
             return [
                 {
-                    "reaction": r.get("term", "Unknown"),
-                    "count": r.get("count", 0),
+                    "reaction": r["term"],
+                    "count": r["count"],
                 }
                 for r in results
             ]
@@ -118,7 +118,7 @@ class OpenFDAClient:
                     "reason": r.get("reason_for_recall", ""),
                     "classification": r.get("classification", ""),
                     "status": r.get("status", ""),
-                    "report_date": r.get("report_date", ""),
+                    "report_date": r["report_date"],
                     "description": r.get("product_description", ""),
                 }
                 for r in data["results"]

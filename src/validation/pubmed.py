@@ -214,6 +214,8 @@ class PubMedClient:
 
         try:
             root = ET.fromstring(xml_data)
+            if root.tag != "PubmedArticleSet":  # An error message, or someone else's page
+                self.failed += 1
 
             for article in root.findall(".//PubmedArticle"):
                 try:

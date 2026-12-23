@@ -10,6 +10,7 @@ import io
 import itertools
 import logging
 import urllib.error
+from datetime import date
 
 import pytest
 
@@ -239,15 +240,21 @@ PERSON = {
     "diagnoses": [{"name": "Gout", "status": "Active"}],
     "genetics": [{"gene": "CYP2C19", "variant": "*2/*2"}],
 }
-# Part of an address that each service is asked at, and how many lookups that costs
-SERVICES = {
-    "PubMed": ("db=pubmed", 2),  # the medicine and the condition
-    "OpenFDA": ("api.fda.gov", 2),  # recalls and reactions
-    "ClinVar": ("db=clinvar", 1),
-    "RxNorm": ("rxnav.nlm.nih.gov", 1),
-    "ClinicalTrials.gov": ("clinicaltrials.gov", 1),
-    "PharmGKB": ("api.pharmgkb.org", 2),  # the gene and the medicine
-}
+# What the services are asked about this person, and how many lookups fail without an answer.
+# Some are asked a second time, about what they found
+QUESTIONS = [
+    ("PubMed", "esearch.fcgi?db=pubmed", 2),  # the medicine and the condition
+    ("PubMed", "efetch.fcgi", 2),
+    ("OpenFDA", "drug/enforcement.json", 1),
+    ("OpenFDA", "drug/event.json", 1),
+    ("ClinVar", "esearch.fcgi?db=clinvar", 1),
+    ("ClinVar", "esummary.fcgi?db=clinvar", 1),
+    ("RxNorm", "approximateTerm.json", 1),
+    ("RxNorm", "properties.json", 1),
+    ("RxNorm", "historystatus.json", 1),
+    ("ClinicalTrials.gov", "clinicaltrials.gov", 1),
+    ("PharmGKB", "api.pharmgkb.org", 2),  # the gene and the medicine
+]
 
 
 def refusal(status: int, body: str = "") -> urllib.error.HTTPError:
@@ -307,14 +314,33 @@ def instead(network, answers):  # noqa: F811
 
 
 @pytest.mark.parametrize("answer", NO_ANSWER.values(), ids=NO_ANSWER)
-@pytest.mark.parametrize("service", SERVICES)
+@pytest.mark.parametrize("service, question, lookups", QUESTIONS)
 def test_the_log_counts_the_lookups_that_a_service_did_not_answer(
-    last_line, instead, service, answer
+    last_line, rxnorm_has, instead, service, question, lookups, answer
 ):
-    part, lookups = SERVICES[service]
-    instead(part, answer)
+    rxnorm_has("Meclizine", "IN", "Obsolete")  # Only then it is asked for the status
+    instead(question, answer)
 
     assert last_line(**PERSON).endswith(f"{lookups} failed lookups ({service} {lookups})")
+
+
+@pytest.mark.parametrize("service, question, answer", [
+    ("ClinVar", "esummary.fcgi?db=clinvar", {"result": {"uids": ["7"], "7": {
+        "uid": "7", "title": "Invented variant", "classification": classified_as("Pathogenic"),
+    }}}),
+    ("OpenFDA", "drug/enforcement.json", {"results": [{
+        "reported": date.today().strftime("%Y%m%d"), "classification": "Class I",
+    }]}),
+    ("OpenFDA", "drug/event.json", {"results": [{"reaction": "NAUSEA", "reports": 5000}]}),
+    ("RxNorm", "approximateTerm.json", {"approximateGroup": {"candidate": [{"number": "1"}]}}),
+])
+def test_an_answer_whose_fields_have_new_names_is_a_failed_lookup(
+    last_line, answers, service, question, answer  # noqa: F811
+):
+    """ClinVar gave one of its fields another name in 2024. The check found nothing for years."""
+    answers[question] = answer
+
+    assert last_line(**PERSON).endswith(f"1 failed lookups ({service} 1)")
 
 
 def test_the_log_counts_each_service_by_itself(last_line, instead):
