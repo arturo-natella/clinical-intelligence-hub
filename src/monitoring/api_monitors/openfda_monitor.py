@@ -85,6 +85,13 @@ class OpenFDAMonitor:
                                 f"({med.dosage} {med.frequency})."
                             ),
                             severity=severity,
+                            # Different recalls often read the same, and the products of one
+                            # recall can differ in class and reason
+                            finding_id=recall.get("event_id") and (
+                                f"{med.name} {recall['event_id']} {classification} "
+                                f"{recall.get('reason')}"
+                            ),
+                            state=recall.get("status"),
                         ))
             except Exception as e:
                 logger.debug(
@@ -111,6 +118,8 @@ class OpenFDAMonitor:
                                 f"if experiencing {reaction.lower()}."
                             ),
                             severity=AlertSeverity.MODERATE,
+                            finding_id=f"{med.name} {reaction}",
+                            state="",  # The number of reports grows all the time
                         ))
             except Exception as e:
                 logger.debug(

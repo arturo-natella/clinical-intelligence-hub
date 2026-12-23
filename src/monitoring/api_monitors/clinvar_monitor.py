@@ -80,6 +80,8 @@ class ClinVarMonitor:
                                 f"Updated classification may affect clinical guidance."
                             ),
                             severity=AlertSeverity.HIGH,
+                            finding_id=f"{variant.gene} {result['uid']}",
+                            state=significance,
                         ))
                     elif significance:
                         alerts.append(MonitoringAlert(
@@ -93,6 +95,8 @@ class ClinVarMonitor:
                                 f"Patient has {variant.gene} {variant.variant}."
                             ),
                             severity=AlertSeverity.LOW,
+                            finding_id=f"{variant.gene} {result['uid']}",
+                            state=significance,
                         ))
 
             except Exception as e:
@@ -153,6 +157,7 @@ class ClinVarMonitor:
                 entry = result_data.get(uid, {})
                 if entry:
                     results.append({
+                        "uid": uid,
                         "title": entry.get("title", ""),
                         "clinical_significance": entry.get(
                             "clinical_significance", {}).get("description", ""),

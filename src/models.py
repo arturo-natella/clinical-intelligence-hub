@@ -516,6 +516,9 @@ class MonitoringAlert(BaseModel):
     url: Optional[str] = None
     date_detected: datetime = Field(default_factory=datetime.now)
     addressed: bool = False
+    # Every check finds the same things again. These two tell which of them are new.
+    finding_id: Optional[str] = None        # Which finding it is. None: its whole text tells
+    state: Optional[str] = None             # A dismissed alert comes back when this changes
 
 
 # ── Patient Profile (top-level aggregate) ──────────────────

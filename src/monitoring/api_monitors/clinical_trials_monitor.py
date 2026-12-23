@@ -71,6 +71,8 @@ class ClinicalTrialsMonitor:
                         ),
                         severity=AlertSeverity.INFO,
                         url=f"https://clinicaltrials.gov/study/{nct_id}" if nct_id else None,
+                        finding_id=nct_id and f"{dx.name} {nct_id}",
+                        state="",  # Its sponsor edits the text again and again
                     ))
 
             except Exception as e:
