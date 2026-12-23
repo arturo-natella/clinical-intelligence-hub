@@ -9,6 +9,7 @@ is stored, because alerting/relevance.py drops an alert without it.
 
 import logging
 import re
+from collections.abc import Iterator
 from functools import cached_property
 from itertools import groupby
 from unicodedata import normalize
@@ -52,12 +53,16 @@ _REMARK = re.compile(r"""
     | (?:\d{3}[-–.\s])?\d{3}[-–.\s]\d{4}
     # "Mary Cox Family Practice", and in lower case the two words in front
     | (?P<place> (?: [\s/](?-i:[A-Z])[\w'.-]* )+ | (?: \s[\w'.-]+ ){1,2} | ^[\w'.]+(?:-\w+)* )
-      \s(?: Associates | Center | Clinic | County | Hospital | Institute | Pharmacy | Practice
-          | School | Township | University | (?: Cardi | Dermat | Neur | Onc | Radi | Ur )ology
+      \s(?: Associates | Center | Clinic | County | Drug\ Store | Hospital | Institute
+          | Medical\ Group | Nursing\ Home | Pharmacy | Physicians | Practice | School | Township
+          | University | (?: Family | Internal )\ Medicine | (?: Primary | Urgent )\ Care
+          | (?: Cardi | Dermat | Endocrin | Gastroenter | Hemat | Nephr | Neur | Onc | Ophthalm
+              | Pulmon | Radi | Rheumat | Ur )ology | Orthopedics | Pediatrics | Psychiatry
           | (?-i:Health) )\b
     | \b(?: D\.?O\.?B | MRN | SSN )(?![a-z])
     | \b(?: born | b(?:irth)?[-\s]?da(?:te|y) | date\ of\ birth | Medicaid | Medicare )\b
     | \b(?P<care> (?:\w+ed\s+)?by | c/o | doctor | (?-i:[Dd]r|DR\.?(?=\s[A-Z])) | per | since
+          | (?<=\s)rx
           | (?:patient|pt)(?=:|\ of)
           | (?: diagnosed | followed | given | managed | moved | ordered | prescribed
               | referred | seen | started | taken | told | treated )\s+(?:at|by|to) )\b
@@ -65,7 +70,7 @@ _REMARK = re.compile(r"""
 
 # What follows one of these is often a remark too, and is kept only when it is medical:
 # "Arthritis, rheumatoid" and "Pain in left eye", not "Arthritis, Cox Neurology"
-_SIGN = r"(?<!\d),|,(?!\d)|:(?!\d)|(?<=[^\W\d_]{3})\.(?=\s?[^\W\d_]{2})|\s[-–]|[-–]\s"
+_SIGN = r"(?<!\d),|,(?!\d)|(?<!:):(?![\d:])|(?<=[^\W\d_]{3})\.(?=\s?[^\W\d_]{2})|\s[-–]|[-–]\s"
 _ASIDE = re.compile(
     rf"({_SIGN}|\s(?:after|at|because|for|from|in|via|w/|when)\s)", re.IGNORECASE
 )
@@ -92,37 +97,61 @@ _DOUBT = re.compile(r"""
 
 # What only a medicine's name is followed by: "Montelukast sodium", "Advair Diskus"
 _FORMS = set("""
-    acetate besylate capsule capsules diskus dm ellipta er flexhaler flexpen flextouch fumarate
-    handihaler hcl hct hfa hydrochloride kwikpen oral respiclick respimat sodium succinate sulfate
-    sureclick tablet tablets tartrate twisthaler xl xr xt
+    acetate besylate bromide capsule capsules delayed diskus dm ellipta er extended flexhaler
+    flexpen flextouch fumarate handihaler hcl hct hfa hour hydrochloride immediate kwikpen oral
+    release respiclick respimat sodium succinate sulfate sureclick tablet tablets tartrate
+    twisthaler xl xr xt
 """.split())
 
-# Medical words that the app's own lists of conditions and medicines lack. A missing one
-# only makes a search broader. A person's or a place's name in here would be sent out.
+# Medical words that the app's own lists of conditions and medicines lack. Without one, a
+# search is broader than it could be, or the entry is left out. A person's or a place's name in
+# here would be sent out.
 _MORE_MEDICAL_WORDS = set("""
-    abdominal angle anterior aortic arm arms autoimmune basal benign bilateral breath burkitt cell
-    cerebral cervical chest children class cluster cohosh compression congenital cough cream
-    curcumin cystic dementia dizziness drop drops dry ear ears extremity eye eyes falling fanconi
-    fatigue feet femoral femur fever fingers flu focal foot frozen gammopathy gestational grade gum
-    hallux hands hernia hiatal hypotension inguinal inhaler itching jaw left leg legs limb lower
-    lumbar lymphocytic malignant meniscus mild mixed moderate mouth multiple myeloid nasal nausea
-    neck neoplasm nephropathy nodule numbness nystatin ointment open orthostatic ovarian
-    palpitations pancreatic paroxysmal patch pelvic plaque pneumovax polycythemia polymyalgia
-    positional postmenopausal powder prevnar psoriatic rash recurrent rheumatica right screening
-    seasonal senile severe shortness shot shoulder sick sickle side situ skin sore spinal spray
-    squamous stage stool swelling systemic tear tension thirsty throat tingling toe toes trait
-    tremor umbilical urine valgus vascular vertigo viral vomiting vulgaris weakness wrist
+    abdominal adenocarcinoma afrin alphagan angle anterior aortic aplastic apoe arm arms
+    autoimmune basal benign bilateral biliary bismol braf breath breo bumetanide burkitt
+    candesartan cell cerebral cervical cftr chest chewable children class clear climara cluster
+    cohosh compression congenital cosentyx cosopt cough cream curcumin cystic daily dementia
+    diastolic dilated dizziness donepezil doxazosin dpyd drop drops dry ductal ear ears egfr
+    embolic eosinophilic epipen etexilate extremity eye eyes factor falling fanconi fatigue feet
+    femoral femur fever fingers flu focal follicular foot frontotemporal frozen gammopathy
+    gestational grade gum hallux hands hemolytic hemorrhagic hereditary hernia hfe hiatal hycela
+    hypertrophic hypotension idiopathic ii iii inguinal inhaler injection intravenous invasive
+    itching iv jaw kras left leg legs leukemia limb lobular lower lumbar lupus lymphocytic
+    maintena malignant medullary meniscus metastatic metered microscopic mild mix mixed moderate
+    mouth mthfr multiple myeloid narcan nasal nausea nebulizer neck neoplasm nephropathy nightly
+    nodule nonalcoholic numbness nyquil nystatin ofloxacin ointment once open ophthalmic
+    orthostatic otic ovarian palpitations pancreatic papillary paroxysmal patch pelvic pepto
+    pernicious persistent pf phosphate plaque pneumovax polycythemia polymyalgia positional
+    postmenopausal powder prefilled preserved prevnar primary pro progressive propionate
+    psoriatic qvar rash recurrent redihaler reduced refractory relapsing remitting resistant
+    rheumatica right rituxan screening seasonal secondary senile sensoready seronegative
+    seropositive severe shortness shot shoulder sick sickle side simponi situ skin solostar
+    solution sore spinal spray squamous sr stage stool sublingual sucrose sulfasalazine
+    suspension swelling syringe systemic systolic tear telmisartan temporal tension thirsty
+    throat tingling toe toes tolterodine topical tpmt trait transdermal tremor triple twice
+    umbilical unilateral urine valgus vancomycin vaporub vascular verapamil vertigo viral
+    vomiting vulgaris weakness weekly wrist
     and bedtime both my night of or rest the with work
 """.split())
 
 # These are on the app's own lists, but are people's names too: "Asthma, Ida"
 _ALSO_NAMES = set("allegra bayer cal fe gad graves ida mag tia".split())
 
-# An amount of a medicine: "100 mg", "0.5 mg/mL"
+# An amount of a medicine: "100 mg", "0.5 mg/mL", and "70/30" or "100-25", which can't be a date
 _AMOUNT = re.compile(r"""
     \s? \d[\d.,/]*\s? (?: g | iu | mcg | mg | ml | units? | % )
     (?: / (?: actuat | day | dose | hr | ml ) )? (?!\w)
+    | \s (?: [4-9]\d | \d{3} ) [/-] \d{1,3} (?: \.\d+ )? (?![\w/.-])
     """, re.IGNORECASE | re.VERBOSE)
+
+# A gene, "CYP2C19" or "HLA-B*57:01". No name of a person or a place has a number in it
+_GENE = re.compile(r"[^\W\d_]\S*\d\S*")
+
+# A word or an address with something glued on in front: "Gout-Margaret", "Gout-14 Maple Street"
+_GLUED = re.compile(r"(?<!\S)(\S*?)-(?=[^\W\d_]{3}|\d+\s)")
+
+# A letter that is neither Latin nor Greek. The redactor reads only English
+_OTHER_ALPHABET = re.compile(r"(?=[^\W\d_])[\u0400-\u1cff\u2c00-\ufaff\ufb07-\U0010ffff]")
 
 # Two or more words in capitals, as scanned pages print a name: "FOX, KEISHA"
 _IN_CAPITALS = re.compile(r"(?:\b[^\W\da-z_](?:[^\W\da-z_]|')+\W*){2,}")
@@ -158,19 +187,33 @@ class SearchTerms:
             # It often misses "FOX, KEISHA", and a name beside a condition: "Gout & Keisha Fox"
             in_title_case = _IN_CAPITALS.sub(lambda words: words[0].title(), text)
             spellings.add(in_title_case)
-            for side in re.split("[/&+]", _AMOUNT.sub(" ", in_title_case)):
-                for medical, words in groupby(side.split(), self._is_medical):
-                    others = " ".join(words)
-                    # Of a single word it can't tell a rare medicine from a surname
-                    if not medical and " " in others:
-                        spellings.add(others)
-                        # It misses "asthma keisha fox", and takes "Rib Fracture" for a person
-                        if others.islower() and others != text:
-                            spellings.add(others.title())
+            for others in self._other_words(in_title_case):
+                spellings.add(others)
+                # It misses "asthma keisha fox", and takes "Rib Fracture" for a person
+                if others.islower() and others != text:
+                    spellings.add(others.title())
         return self.finds_names and all(
             redactor.redact_for_cloud(spelling, "search_term") == spelling
             for spelling in spellings
         )
+
+    def _other_words(self, text: str) -> Iterator[str]:
+        """The words side by side that are neither medical nor a gene, and may be somebody."""
+        def known(word: str) -> bool:
+            return self._is_medical(word) or bool(_GENE.fullmatch(word))
+
+        for side in re.split("[/&+]", _AMOUNT.sub(" ", text)):
+            side = _GLUED.sub(lambda word: word[1] + " " if known(word[1]) else word[0], side)
+            for position, (is_known, words) in enumerate(groupby(side.split(), known)):
+                words = [*words]
+                # Of a single word the redactor can't tell a rare medicine from a surname
+                if is_known or len(words) == 1:
+                    continue
+                yield " ".join(words)
+                # It finds "Priya Raghunathan" but not "Attn Priya Raghunathan". Words in front of
+                # a medical one are more often a part of the name: "Von Hippel Lindau syndrome"
+                if position:
+                    yield from map(" ".join, zip(words, words[1:]))
 
     @cached_property
     def _known_names(self) -> set[str]:
@@ -198,7 +241,12 @@ class SearchTerms:
         """
         # No name is longer than this, and judging a pasted page would take too long
         entry = " ".join(normalize("NFC", str(entry or "")).split())[:300]
-        name = self._name_in(entry)
+        try:
+            name = self._name_in(entry)
+        except Exception as e:
+            # The entries after it still need their lookups
+            logger.warning("An entry could not be judged (error_type=%s)", type(e).__name__)
+            name = ""
         if entry and not name and entry not in self.not_searched:
             self.not_searched.append(entry)
         return name
@@ -209,7 +257,17 @@ class SearchTerms:
         text = " ".join(_NOT_THE_NAME.sub(" ", plain).split())
 
         remark = _REMARK.search(text)
-        before = text[:remark.start()].strip() if remark else text
+        end = remark.start() if remark else len(text)
+        if remark and remark["place"]:
+            # The words in front of "Clinic" may be the condition's: "Chronic Kidney Disease Cox
+            # Clinic", but not in "Migraine Heart Clinic"
+            for word in re.finditer(r"\S+", remark["place"]):
+                if not self._is_medical(word[0]):
+                    break
+                end = remark.start() + word.end()
+            else:
+                end = remark.start()
+        before = text[:end].strip()
         judged = [before]
         # With a space at the end, "Tremor at" and "Migraine -" have a side note too, an empty one
         name, *asides = _ASIDE.split(before + " ")
@@ -224,8 +282,12 @@ class SearchTerms:
                     judged += [f"{last}, {first}", f"{first} {last}"]
                 break
             name += sign + aside
-        name = name.strip(" .")
+        name = name.strip(" ./")
+        if " " in name:
+            judged.append(name)
 
+        if _OTHER_ALPHABET.search(name):
+            return ""
         if _RELATIVE.search(plain) or (_DOUBT.search(plain) and not _DOUBT.search(name)):
             return ""
 
@@ -240,7 +302,7 @@ class SearchTerms:
         if _SENTENCE.search(name):
             return ""
         # "Dunmore Regional Hospital - gout" was cut after "Dunmore"
-        if remark and remark["place"] and name == before and " " not in name:
+        if remark and remark["place"] and name == before.strip(" ./") and " " not in name:
             return ""
         # The condition only comes after it in "Scott, CKD", "Opal's asthma" and "Kline 3/15/62
         # gout", unlike in "Meclizine, prescribed by Dr. Cox for vertigo"

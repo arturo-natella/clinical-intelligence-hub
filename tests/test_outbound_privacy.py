@@ -34,7 +34,7 @@ import src.privacy.redactor as redactor_module
 import src.ui.app as app_module
 from src.analysis.environmental_sync import EnvironmentalDataSync
 from src.encryption import EncryptedVault
-from src.models import PatientProfile
+from src.models import Diagnosis, GeneticVariant, Medication, PatientProfile
 from src.monitoring.api_monitors.clinical_trials_monitor import ClinicalTrialsMonitor
 from src.monitoring.api_monitors.clinvar_monitor import ClinVarMonitor
 from src.monitoring.api_monitors.openfda_monitor import OpenFDAMonitor
@@ -414,6 +414,20 @@ def searched(network, with_presidio):
     "Low vit. D", "Augmentin 875-125", "Pain that may come and go", "polycythemia vera",
     "Graves' disease", "Burkitt's lymphoma", "Fanconi's anemia", "Poor mental health",
     "Children's Tylenol", "rib fracture", "shin splints", "preservision areds 2",
+    # A medicine's form in full, and the kind of a condition behind a comma
+    "Glipizide extended release", "Glipizide XR 24 hour", "Omeprazole delayed release",
+    "Ipratropium bromide nebulizer solution", "Rx Lisinopril 10 mg", "Mallory-Weiss tear",
+    "Verapamil SR 240 mg", "Morphine SR", "Narcan Nasal Spray", "Novolog Mix 70/30",
+    "Breo Ellipta 100-25", "Qvar RediHaler", "Pepto Bismol", "Telmisartan injection",
+    "Leukemia, acute myeloid", "Vancomycin, oral", "Spiriva HandiHaler daily",
+    "Morphine, extended release", "Oxycodone, immediate release", "Dexamethasone, ophthalmic",
+    "Nitroglycerin, sublingual", "Cardiomyopathy, hypertrophic", "Melanoma, metastatic",
+    "Stroke, hemorrhagic", "Cirrhosis, primary biliary", "Colon cancer, stage III",
+    "Multiple sclerosis, relapsing-remitting",
+    # Two genes that grew together. "BCR" alone is another search
+    "BCR::ABL1",
+    # Two words of each look like a person to the redactor
+    "St. John's Wort", "Von Hippel Lindau syndrome", "Moderna COVID-19 vaccine",
     # The doubt is part of these names, so it is searched with them
     "Family history of breast cancer", "Suspected sleep apnea",
     "Encounter for screening for malignant neoplasm of colon",
@@ -516,8 +530,22 @@ def test_a_pasted_page_does_not_hold_up_the_sweep(with_presidio, pasted):
     *((f"Migraine Cox {place}", "Migraine") for place in (
         "Clinic", "Hospital", "School", "Pharmacy", "Family Practice", "Associates", "Institute",
         "University", "Cardiology", "Dermatology", "Neurology", "Oncology", "Radiology", "Urology",
-        "County", "Township", "Health",
+        "County", "Township", "Health", "Medical Group", "Family Medicine", "Internal Medicine",
+        "Primary Care", "Urgent Care", "Nursing Home", "Drug Store", "Physicians", "Orthopedics",
+        "Pediatrics", "Psychiatry", "Endocrinology", "Gastroenterology", "Hematology",
+        "Nephrology", "Ophthalmology", "Pulmonology", "Rheumatology",
     )),
+    ("migraine cox urgent care", "migraine"),
+    # The condition's own words in front of a clinic stay
+    ("Chronic Kidney Disease Cox Clinic", "Chronic Kidney Disease"),
+    ("type 2 diabetes cox clinic", "type 2 diabetes"),
+    ("Folic Acid Cox Medical Center", "Folic Acid"),
+    ("Vitamin D3 Dunmore Regional Hospital", "Vitamin D3"),
+    ("Migraine Heart Clinic", "Migraine"),
+    ("Migraine / Dr. Alan Whitcombe", "Migraine"),
+    ("Lisinopril rx Whitcombe", "Lisinopril"),
+    ("Gout (王秀英)", "Gout"),
+    ("Factor V Leiden Rx Margaret Whitcombe, warfarin", "Factor V Leiden"),
     ("Migraine Mary Cox Family Practice", "Migraine"),
     ("Migraine/Thomas Clinic", "Migraine"),
     ("Migraine--Thomas Cardiology", "Migraine"),
@@ -663,8 +691,11 @@ def test_what_was_done_and_where_is_not_searched(searched, verb):
     "Margaret's asthma",
     "VIKRAM'S ASTHMA",
     "Margaret inhaler",
+    "Margaret injection",
+    "Margaret nebulizer solution",
     "Dunmore Hospital",
     "Dunmore Regional Hospital - tremor",
+    "Whitcombe / Cox Clinic",
     # What comes first may be anything, and it misses these names
     "Scott - Hypertension",
     "Scott: metoprolol 25 mg",
@@ -689,6 +720,23 @@ def test_what_was_done_and_where_is_not_searched(searched, verb):
     "Tomasz 62",
     "Asthma Margaret Whitcombe",
     "Meclizine for Margaret Whitcombe",
+    # Beside a gene or an abbreviation it misses a name that it knows by itself
+    "Factor V Leiden Margaret Whitcombe",
+    "HLA-B*57:01 PCP Margaret Whitcombe",
+    "type 2 diabetes mellitus cc priya raghunathan",
+    "apoe keisha fox",
+    "Priya Raghunathan: CYP2C19",
+    # And one that is glued on
+    "Lisinopril-Margaret Whitcombe",
+    "Lisinopril 10 mg-Keisha Fox",
+    "BRCA1-Margaret Whitcombe",
+    "HLA-B*57:01-Margaret Whitcombe",
+    "Gout-14 Maple Street",
+    # It reads no other alphabet
+    "Gout Ольга Петрова",
+    "Gout 王秀英",
+    "王秀英",
+    "Gout محمد علي",
     # What stands between or inside the words hides these from it
     "Meclizine for <b>Margaret</b> Whitcombe",
     "Asthma & Margaret Whitcombe",
@@ -1249,6 +1297,26 @@ def test_the_daily_check_looks_up_an_ordinary_name_as_typed(
     assert looked_up(network) == every_service_asked(medicine, condition, gene)
 
 
+def test_the_daily_check_tells_no_service_what_else_is_stored(
+    run_daily_check, services, network, with_presidio
+):
+    """Who prescribed the medicine, for example, or which lab tested the gene."""
+    def filled_in(kind, **entry):
+        fields = kind.model_fields.items()
+        others = [name for name, field in fields if field.annotation == str | None]
+        assert len(others) > 3
+        return {**dict.fromkeys(others, "Margaret Whitcombe"), **entry}
+
+    run_daily_check(
+        medications=[filled_in(Medication, name="Meclizine", status="active")],
+        diagnoses=[filled_in(Diagnosis, name="Gout", status="Active")],
+        genetics=[filled_in(GeneticVariant, gene="CYP2C19", clinical_significance="Actionable")],
+    )
+
+    assert looked_up(network) == every_service_asked("Meclizine", "Gout", "CYP2C19")
+    assert [r.url for r in network.requests if any(who in r.text for who in WHO_AND_WHERE)] == []
+
+
 def test_the_daily_check_asks_no_service_about_an_entry_that_is_left_out(
     run_daily_check, services, network, with_presidio
 ):
@@ -1276,11 +1344,11 @@ def test_without_presidio_the_daily_check_looks_up_only_single_words_and_known_n
 
 def test_a_monitor_used_by_itself_tells_its_service_no_more(network, services, with_presidio):
     profile = as_stored(
-        medications=[{"name": "Meclizine per Dr. Alan Whitcombe", "status": "active"},
-                     *LEFT_OUT["medications"]],
-        diagnoses=[{"name": "Gout per Dr. Alan Whitcombe", "status": "Active"},
-                   *LEFT_OUT["diagnoses"]],
-        genetics=[{"gene": "CYP2C19 per Dr. Alan Whitcombe"}, *LEFT_OUT["genetics"]],
+        medications=[*LEFT_OUT["medications"],
+                     {"name": "Meclizine per Dr. Alan Whitcombe", "status": "active"}],
+        diagnoses=[*LEFT_OUT["diagnoses"],
+                   {"name": "Gout per Dr. Alan Whitcombe", "status": "Active"}],
+        genetics=[*LEFT_OUT["genetics"], {"gene": "CYP2C19 per Dr. Alan Whitcombe"}],
     )
 
     for monitor in (OpenFDAMonitor(), RxNormMonitor(), PharmGKBMonitor(), ClinVarMonitor(),
@@ -1341,8 +1409,9 @@ def test_the_daily_check_tries_once_to_start_the_redactor(run_daily_check, servi
     monkeypatch.setattr(redactor_module, "_shared_redactor", None)
     monkeypatch.setattr("presidio_analyzer.AnalyzerEngine", engine)
 
+    # None of these is on the app's lists, so that every monitor has to ask the redactor
     run_daily_check(
-        medications=[{"name": "Pepto Bismol", "status": "active"}],
+        medications=[{"name": "Inventol Quickmelt", "status": "active"}],
         diagnoses=[{"name": "Hashimoto thyroiditis", "status": "Active"}],
         genetics=[{"gene": "Factor V Leiden"}],
     )
@@ -1362,6 +1431,32 @@ def test_the_daily_check_logs_how_many_entries_it_left_out_but_not_which(
 
     assert "2 entries not looked up" in caplog.text
     assert "Margaret" not in caplog.text
+
+
+def test_an_entry_that_the_redactor_fails_on_costs_the_daily_check_no_other(
+    run_daily_check, services, network, with_presidio, monkeypatch, caplog
+):
+    caplog.set_level(logging.DEBUG)
+    redact = redactor_module.redact_for_cloud
+
+    def fail(text, source):
+        if "Whitcombe" in text:
+            raise ValueError(text)
+        return redact(text, source)
+
+    monkeypatch.setattr(redactor_module, "redact_for_cloud", fail)
+
+    run_daily_check(
+        medications=[{"name": "Meclizine Whitcombe", "status": "active"},
+                     {"name": "Meclizine", "status": "active"}],
+        diagnoses=[{"name": "Gout Whitcombe", "status": "Active"},
+                   {"name": "Gout", "status": "Active"}],
+        genetics=[{"gene": "CYP2C19 Whitcombe"}, {"gene": "CYP2C19"}],
+    )
+
+    assert looked_up(network) == every_service_asked("Meclizine", "Gout", "CYP2C19")
+    assert "3 entries not looked up" in caplog.text
+    assert "Whitcombe" not in caplog.text
 
 
 # ── The analysis ────────────────────────────────────────────
