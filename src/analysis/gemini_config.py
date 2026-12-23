@@ -12,6 +12,10 @@ from typing import Optional
 # an expensive Pro/agent model from being reintroduced in only one pass.
 GEMINI_MODEL_ID = "gemini-3-flash-preview"
 
+# Google offers some preview models only on v1beta, and google-genai 3 asks for
+# v1 unless told otherwise.
+GEMINI_API_VERSION = "v1beta"
+
 _REQUEST_LOCK = threading.Lock()
 _LAST_REQUEST_AT = 0.0
 
@@ -41,7 +45,7 @@ def create_client(api_key: str):
     """Create the supported Google Gen AI SDK client."""
     from google import genai
 
-    return genai.Client(api_key=api_key)
+    return genai.Client(api_key=api_key, http_options={"api_version": GEMINI_API_VERSION})
 
 
 @contextmanager
