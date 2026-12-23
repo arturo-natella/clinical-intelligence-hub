@@ -77,6 +77,8 @@ class MonitoringScheduler:
                 )
                 logger.debug(traceback.format_exc())
 
+        self._store_left_out()
+
         # Assess relevance and store
         relevant_alerts = self._process_alerts(all_alerts)
 
@@ -215,6 +217,38 @@ class MonitoringScheduler:
         return monitor.check(self._profile)
 
     # ── Alert Processing ───────────────────────────────
+
+    def _store_left_out(self):
+        """Name the entries that were not looked up, in one alert.
+
+        A recall for one of them goes unnoticed, so the person has to know.
+        """
+        # Sorted, so that the same entries always make the same text
+        entries = "; ".join(sorted(self._search_terms.not_searched))
+        description = entries and (
+            "The daily check looks up your medicines, conditions and genes online. It left these "
+            f"out, in case they include a name or address, or don't apply to you: {entries}."
+        )
+        try:
+            from src.database import Database
+            db = Database(self.data_dir / "cih.db")
+            db.replace_alert(
+                alert_id="entries-not-checked",
+                source="Daily check",
+                title="Some entries were not checked",
+                description=description.encode(errors="ignore").decode(),
+                relevance=(
+                    "The daily check can't tell you about a recall or other news for these. "
+                    "Your pharmacist or doctor can look them up."
+                ),
+                severity=AlertSeverity.INFO.value,
+            )
+            db.close()
+        except Exception as e:
+            logger.error(
+                "Failed to store which entries were not looked up (error_type=%s)",
+                type(e).__name__,
+            )
 
     def _process_alerts(self, alerts: list[MonitoringAlert]) -> list[MonitoringAlert]:
         """Assess relevance, store in DB, generate addendums."""
