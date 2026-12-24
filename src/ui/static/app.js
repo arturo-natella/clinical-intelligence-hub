@@ -2459,6 +2459,9 @@ var App = {
     // has, a press was meant for what stood there before: think of a slow double-click
     _alertsReadyAt: 0,
 
+    // The end of Sweep Now moves the list too, as the box above it is not as high then
+    _sweepEndedAt: 0,
+
     loadAlerts: async function() {
         App._alertsReadyAt = Infinity;
         var profile = App._demoMode ? "sample" : App._activeProfileId || "";
@@ -2542,7 +2545,7 @@ var App = {
                 App._alertsNeedReload();
                 return;
             }
-            App._alertsReadyAt = 0;
+            App._alertsReadyAt = App._sweepEndedAt + 1000;
             button.disabled = false;
             button.textContent = "Couldn't save \u2014 try again";
             return;
@@ -3073,9 +3076,16 @@ var App = {
 
             safeSetHtml(statusDiv,
                 '<div style="padding:12px 16px; background:var(--bg-secondary); '
-                + 'border-radius:8px; margin-bottom:16px; border-left:3px solid var(--accent-teal);">'
+                + 'border-radius:8px; margin-bottom:16px; border-left:3px solid var(--accent-'
+                + (summary.failed ? "amber" : "teal") + ');">'
                 + '<div style="font-size:13px; color:var(--text-secondary);">'
-                + escapeHtml(summaryText) + '</div></div>'
+                + escapeHtml(summaryText) + '</div>'
+                + (summary.failed
+                    ? '<div style="font-size:14px; color:var(--accent-amber); margin-top:8px;">'
+                      + summary.failed + " of " + summary.total_queries + " searches failed, so "
+                      + "there may be news that isn't shown here. Please try again later.</div>"
+                    : "")
+                + '</div>'
             );
 
             // Render results into alerts-list
@@ -3106,7 +3116,7 @@ var App = {
                         + "</div>";
                 }
                 safeSetHtml(container, html);
-            } else {
+            } else if (!summary.failed) {
                 safeSetHtml($("alerts-list"),
                     '<div style="color:var(--text-muted); text-align:center; padding:40px;">'
                     + (summary.total_queries
@@ -3128,6 +3138,8 @@ var App = {
         } finally {
             btn.disabled = false;
             btn.textContent = "Sweep Now";
+            App._sweepEndedAt = performance.now();
+            App._alertsReadyAt = Math.max(App._alertsReadyAt, App._sweepEndedAt + 1000);
         }
     },
 

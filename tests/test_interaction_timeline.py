@@ -500,6 +500,29 @@ def test_precomputed_interactions_used():
     assert zone["interaction"]["severity"] == "moderate"
 
 
+# ── Interaction Sources ───────────────────────────────────────
+
+def test_pair_without_known_interaction_gets_no_remote_lookup():
+    """A pair that neither the pipeline nor the static table covers gets no zone.
+
+    The analyzer used to ask DDinter and then NLM's interaction API at this
+    point. Neither can answer: DDinter has no public API, and NLM retired its
+    interaction API in January 2024. The network guard in conftest.py fails
+    this test if the analyzer asks anyway.
+    """
+    result = InteractionTimelineAnalyzer().analyze(
+        medications=[
+            _med("Metformin", "2024-01-01"),
+            _med("Atorvastatin", "2024-03-01", "2024-06-30"),
+        ],
+        interactions=[],
+        symptoms=[],
+        genetics=[],
+    )
+
+    assert result["overlap_zones"] == []
+
+
 # ── Summary Tests ─────────────────────────────────────────────
 
 def test_summary_with_interactions():

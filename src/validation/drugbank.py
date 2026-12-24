@@ -1,13 +1,12 @@
 """
 Clinical Intelligence Hub — Pass 5: DrugBank Drug Interaction Checking
 
-Uses the NLM Drug Interaction API (same backend as DailyMed/DrugBank)
-and OpenFDA drug labels to identify drug-drug interactions.
+Uses OpenFDA drug labels to identify drug-drug interactions, and a curated
+pharmacogenomic map for drug-gene interactions. NLM's free Drug Interaction
+API, which this module used to ask first, was retired in January 2024.
 
-The NLM interaction API is free and public.
-For deeper interaction data, DrugBank offers a paid API — this module
-is structured to support both the free NLM API and a future DrugBank
-API key if the user obtains one.
+For deeper interaction data, DrugBank offers a paid API that this module
+could add if the user obtains a key.
 """
 
 import logging
@@ -20,12 +19,10 @@ logger = logging.getLogger("CIH-DrugBank")
 
 class DrugInteractionChecker:
     """
-    Checks drug-drug interactions using RxNorm interaction API
-    and OpenFDA drug label cross-referencing.
+    Checks drug-drug interactions by cross-referencing OpenFDA drug labels.
     """
 
     def __init__(self):
-        self._rxnorm = None
         self._openfda = None
         self._setup_clients()
 
@@ -56,24 +53,11 @@ class DrugInteractionChecker:
 
         logger.info(f"Checking interactions among {len(med_names)} medications")
 
-        # Method 1: RxNorm interaction API
-        if self._rxnorm:
-            rxnorm_interactions = self._check_via_rxnorm(med_names)
-            interactions.extend(rxnorm_interactions)
-
-        # Method 2: OpenFDA label cross-reference
+        # OpenFDA label cross-reference
         if self._openfda:
-            openfda_interactions = self._openfda.validate_drug_interactions(med_names)
-            # Deduplicate against RxNorm results
-            existing_pairs = {
-                (i.drug_a.lower(), (i.drug_b or "").lower())
-                for i in interactions
-            }
-            for interaction in openfda_interactions:
-                pair = (interaction.drug_a.lower(), (interaction.drug_b or "").lower())
-                reverse_pair = (pair[1], pair[0])
-                if pair not in existing_pairs and reverse_pair not in existing_pairs:
-                    interactions.append(interaction)
+            interactions.extend(
+                self._openfda.validate_drug_interactions(med_names)
+            )
 
         logger.info(f"Found {len(interactions)} drug interactions")
         return interactions
@@ -171,58 +155,7 @@ class DrugInteractionChecker:
     def _setup_clients(self):
         """Initialize API clients."""
         try:
-            from src.validation.rxnorm import RxNormClient
-            self._rxnorm = RxNormClient()
-        except Exception:
-            logger.debug("RxNorm client not available")
-
-        try:
             from src.validation.openfda import OpenFDAClient
             self._openfda = OpenFDAClient()
         except Exception:
             logger.debug("OpenFDA client not available")
-
-    def _check_via_rxnorm(self, med_names: list[str]) -> list[DrugInteraction]:
-        """Check interactions via RxNorm interaction API."""
-        interactions = []
-
-        # Resolve RxCUIs
-        rxcuis = []
-        name_to_rxcui = {}
-        for name in med_names:
-            resolved = self._rxnorm.resolve_medication(name)
-            if resolved and resolved.get("rxcui"):
-                rxcuis.append(resolved["rxcui"])
-                name_to_rxcui[resolved["rxcui"]] = name
-
-        if len(rxcuis) < 2:
-            return []
-
-        # Check pairwise interactions
-        raw_interactions = self._rxnorm.check_pairwise_interactions(rxcuis)
-
-        for raw in raw_interactions:
-            drug_names = raw.get("drugs", [])
-            description = raw.get("description", "")
-            severity_str = raw.get("severity", "").lower()
-
-            # Map severity
-            if "high" in severity_str or "severe" in severity_str:
-                severity = AlertSeverity.CRITICAL
-            elif "moderate" in severity_str:
-                severity = AlertSeverity.HIGH
-            else:
-                severity = AlertSeverity.MODERATE
-
-            drug_a = drug_names[0] if len(drug_names) > 0 else "Unknown"
-            drug_b = drug_names[1] if len(drug_names) > 1 else None
-
-            interactions.append(DrugInteraction(
-                drug_a=drug_a,
-                drug_b=drug_b,
-                severity=severity,
-                description=description,
-                source=f"NLM Drug Interaction API ({raw.get('source', '')})",
-            ))
-
-        return interactions

@@ -1175,8 +1175,12 @@ LOOKUPS = {
         r'api\.fda\.gov/drug/event\.json\?search=patient\.drug\.medicinalproduct:"(.*?)"&'
     ),
     "RxNorm": r"rxnav\.nlm\.nih\.gov/REST/approximateTerm\.json\?\w+=(.*?)&maxEntries",
-    "PharmGKB medicines": r"api\.pharmgkb\.org/v1/data/guideline\?chemical=(.*)",
-    "PharmGKB genes": r"api\.pharmgkb\.org/v1/data/clinicalAnnotation\?gene=(.*)",
+    "PharmGKB medicines": (
+        r"api\.clinpgx\.org/v1/data/guidelineAnnotation\?relatedChemicals\.name=(.*)"
+    ),
+    "PharmGKB genes": (
+        r"api\.clinpgx\.org/v1/data/summaryAnnotation\?view=min&location\.genes\.symbol=(.*)"
+    ),
     "ClinVar": r"eutils\.ncbi\.nlm\.nih\.gov/.*/esearch\.fcgi\?db=clinvar&term=(.*?)\[gene\]",
     "ClinicalTrials.gov": r"clinicaltrials\.gov/api/v2/studies\?query\.cond=(.*?)&filter",
 }
@@ -1204,7 +1208,8 @@ def looked_up(network) -> dict:
 def every_service_asked(medicine: str, condition: str, gene: str) -> dict:
     return {
         "openFDA recalls": [medicine], "openFDA reactions": [medicine],
-        "RxNorm": [medicine], "PharmGKB medicines": [medicine],
+        "RxNorm": [medicine],
+        "PharmGKB medicines": [medicine.lower()],  # it knows them in small letters only
         "PharmGKB genes": [gene], "ClinVar": [gene],
         "ClinicalTrials.gov": [condition],
     }
@@ -1213,7 +1218,7 @@ def every_service_asked(medicine: str, condition: str, gene: str) -> dict:
 @pytest.fixture
 def services(network, articles):
     """The daily check's other services. Each knows a name only without a remark."""
-    known = ("Meclizine", "Gout", "CYP2C19")
+    known = ("Meclizine", "meclizine", "Gout", "CYP2C19")
     answers = {
         "openFDA recalls": {"results": [{
             "reason_for_recall": "Invented reason", "classification": "Class II",
@@ -1224,7 +1229,7 @@ def services(network, articles):
         "RxNorm": {"approximateGroup": {"candidate": [{"rxcui": "6676", "score": "100"}]}},
         "PharmGKB medicines": {"data": [{"id": "PA1", "name": "Invented", "source": "CPIC"}]},
         "PharmGKB genes": {"data": [{
-            "id": 1, "summary": "Invented", "relatedChemicals": [{"name": "clopidogrel"}],
+            "id": 1, "name": "Invented", "relatedChemicals": [{"name": "clopidogrel"}],
         }]},
         "ClinVar": {"esearchresult": {"idlist": ["7"]}},
         "ClinicalTrials.gov": {"studies": [{"protocolSection": {
@@ -1249,9 +1254,14 @@ def services(network, articles):
         return pubmed(url) if "db=pubmed" in url else (404, {})
 
     for host in (
-        NCBI, "api.fda.gov", "rxnav.nlm.nih.gov", "clinicaltrials.gov", "api.pharmgkb.org"
+        NCBI, "api.fda.gov", "rxnav.nlm.nih.gov", "clinicaltrials.gov", "api.clinpgx.org"
     ):
         network.replies[host] = reply
+
+
+def names_anyone(request) -> bool:
+    """Also in small letters, as PharmGKB wants its names."""
+    return any(who.casefold() in request.text.casefold() for who in WHO_AND_WHERE)
 
 
 @pytest.mark.parametrize("remark", [
@@ -1271,7 +1281,7 @@ def test_the_daily_check_tells_no_service_who_or_where(
     )
 
     assert looked_up(network) == every_service_asked("Meclizine", "Gout", "CYP2C19")
-    assert [r.url for r in network.requests if any(who in r.text for who in WHO_AND_WHERE)] == []
+    assert [r.url for r in network.requests if names_anyone(r)] == []
 
 
 @pytest.mark.parametrize("medicine, condition, gene", [
@@ -1315,7 +1325,7 @@ def test_the_daily_check_tells_no_service_what_else_is_stored(
     )
 
     assert looked_up(network) == every_service_asked("Meclizine", "Gout", "CYP2C19")
-    assert [r.url for r in network.requests if any(who in r.text for who in WHO_AND_WHERE)] == []
+    assert [r.url for r in network.requests if names_anyone(r)] == []
 
 
 def test_the_daily_check_asks_no_service_about_an_entry_that_is_left_out(
@@ -1377,6 +1387,7 @@ def test_the_daily_check_keeps_every_alert_about_an_entry_with_a_remark(
         "Drug recall: Meclizine per Dr. Cox",
         "PGx guideline: Meclizine per Dr. Cox",
         "PGx update: CYP2C19 (blood test) + clopidogrel",
+        "Some sources could not be checked",  # about Clopidogrel
         "Variant update: CYP2C19 (blood test)",
     ]
     for alert in others:

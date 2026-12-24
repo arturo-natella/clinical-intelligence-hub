@@ -23,6 +23,7 @@ from typing import NamedTuple
 
 from src.analysis.gemini_config import create_client, generate_content
 from src.models import AlertSeverity, MonitoringAlert, PatientProfile
+from src.monitoring.api_monitors import as_recorded
 from src.monitoring.search_terms import SearchTerms
 from src.privacy import redactor
 
@@ -73,6 +74,7 @@ class PubMedMonitor:
         self._search_terms = search_terms or SearchTerms()
         self._search_term = self._search_terms.clean
         self.not_searched = self._search_terms.not_searched
+        self.failed = self._search_terms.failed
         self._contexts: dict[str, str] = {}  # what Gemini is told about each alert, by its id
 
     # ── Public API ──────────────────────────────────────────
@@ -120,6 +122,7 @@ class PubMedMonitor:
             from src.validation.pubmed import PubMedClient
             client = PubMedClient(api_key=self._api_key)
         except Exception as e:
+            self._search_terms.failed["PubMed"] += len(queries)
             logger.error("PubMed client init failed (error_type=%s)", type(e).__name__)
             return []
 
@@ -171,8 +174,10 @@ class PubMedMonitor:
                     alerts.append(alert)
 
             except Exception as e:
+                self._search_terms.failed["PubMed"] += 1
                 logger.debug("PubMed query failed (error_type=%s)", type(e).__name__)
 
+        self._search_terms.failed["PubMed"] += client.failed
         logger.info("PubMed monitor found %d alerts from %d queries",
                      len(alerts), len(queries))
         return alerts
@@ -233,15 +238,15 @@ class PubMedMonitor:
                 gene = self._search_term(variant.gene)
                 if not gene:
                     continue
+                stored = as_recorded(
+                    variant.gene, variant.variant, "variant", details=[variant.phenotype]
+                )
                 queries.append({
                     "query": (
                         f'"{gene}"[Title] AND '
                         f'"pharmacogenomics"[MeSH Terms]'
                     ),
-                    "relevance": (
-                        f"Patient has {variant.gene} {variant.variant} variant "
-                        f"({variant.phenotype})."
-                    ),
+                    "relevance": f"Patient has {stored}.",
                     "severity": AlertSeverity.MODERATE,
                     "category": CATEGORY_GENETICS,
                 })
