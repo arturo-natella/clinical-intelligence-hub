@@ -111,6 +111,7 @@ class OpenFDAClient:
 
             return [
                 {
+                    "event_id": r.get("event_id", ""),
                     "reason": r.get("reason_for_recall", ""),
                     "classification": r.get("classification", ""),
                     "status": r.get("status", ""),

@@ -33,6 +33,7 @@ import src.monitoring.api_monitors.pubmed_monitor as pubmed_monitor
 import src.privacy.redactor as redactor_module
 import src.ui.app as app_module
 from src.analysis.environmental_sync import EnvironmentalDataSync
+from src.database import Database
 from src.encryption import EncryptedVault
 from src.models import Diagnosis, GeneticVariant, Medication, PatientProfile
 from src.monitoring import scheduler
@@ -151,7 +152,7 @@ def run_page(action: str, replies: dict) -> dict:
         }});
         const page = {{}};
         const context = vm.createContext({{
-            console, setTimeout, clearTimeout, window: {{ addEventListener() {{}} }},
+            console, setTimeout, clearTimeout, performance, window: {{ addEventListener() {{}} }},
             document: {{
                 addEventListener() {{}}, createElement: element,
                 getElementById: (id) => page[id] = page[id] || element(),
@@ -893,7 +894,6 @@ def test_the_page_shows_every_entry_as_typed(press_sweep_now, articles, with_pre
 @pytest.fixture
 def run_daily_check(articles, tmp_path):
     """Run the daily check. Returns the alerts it saved."""
-    from src.database import Database
     from src.monitoring.scheduler import MonitoringScheduler
 
     def run_daily_check(**timeline) -> list[dict]:
@@ -1431,6 +1431,103 @@ def test_the_daily_check_logs_how_many_entries_it_left_out_but_not_which(
     )
 
     assert "2 entries not looked up" in caplog.text
+    assert "Margaret" not in caplog.text
+
+
+def test_the_alerts_page_names_the_entries_that_the_daily_check_left_out(
+    run_daily_check, services, with_presidio, tmp_path, monkeypatch
+):
+    """A recall for one of these goes unnoticed, so the person has to know."""
+    run_daily_check(
+        medications=[*LEFT_OUT["medications"], {"name": "Meclizine", "status": "active"}],
+        diagnoses=[*LEFT_OUT["diagnoses"], {"name": "Gout", "status": "Active"}],
+        genetics=[*LEFT_OUT["genetics"], {"gene": "CYP2C19"}],
+    )
+    monkeypatch.setattr(app_module, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(app_module, "_passphrase", "invented")
+    alerts = app_module.app.test_client().get("/api/alerts").get_json()
+
+    shown = run_page("App.loadAlerts()", {"/api/alerts?profile=": alerts})["alerts-list"]["innerHTML"]
+
+    assert shown.count("INFO</span><strong>Some entries were not checked</strong>") == 1
+    assert (
+        "The daily check looks up your medicines, conditions and genes online. It left these out, "
+        "in case they include a name or address, or don't apply to you: Alan Whitcombe CYP2C19; "
+        "Margaret's asthma; Meclizine for Margaret Whitcombe.</div>"
+    ) in shown
+    assert (
+        "Why this matters: The daily check can't tell you about a recall or other news for these. "
+        "Your pharmacist or doctor can look them up.</div>"
+    ) in shown
+
+
+@pytest.fixture
+def named_as_left_out(run_daily_check, services, with_presidio):
+    """Run the daily check on these medicines. Returns the lists of left-out ones it shows."""
+    def named_as_left_out(*medicines) -> list[str]:
+        saved = run_daily_check(
+            medications=[{"name": name, "status": "active"} for name in medicines]
+        )
+        return [
+            alert["description"].partition("don't apply to you: ")[2]
+            for alert in saved if alert["source"] == "Daily check"
+        ]
+
+    return named_as_left_out
+
+
+def test_the_list_of_entries_left_out_is_not_repeated_every_day(named_as_left_out):
+    first = named_as_left_out("Margaret's pills", "Alan's drops")
+    # In another order, as after a new analysis
+    second = named_as_left_out("Alan's drops", "Margaret's pills")
+
+    assert first == second == ["Alan's drops; Margaret's pills."]
+
+
+def test_only_the_last_list_of_entries_left_out_is_shown(named_as_left_out):
+    named_as_left_out("Margaret's pills", "Alan's drops")
+
+    assert named_as_left_out("Margaret's pills", "Meclizine") == ["Margaret's pills."]
+    assert named_as_left_out("Meclizine") == []
+    assert named_as_left_out("Margaret's pills") == ["Margaret's pills."]
+
+
+def test_a_dismissed_list_of_entries_left_out_comes_back_when_it_changes(
+    named_as_left_out, tmp_path
+):
+    named_as_left_out("Margaret's pills")
+    db = Database(tmp_path / "cih.db")
+    for alert in db.get_unaddressed_alerts():
+        db.mark_alert_addressed(alert["alert_id"])
+    db.close()
+
+    assert named_as_left_out("Margaret's pills") == []
+    assert named_as_left_out("Margaret's pills", "Alan's drops") == [
+        "Alan's drops; Margaret's pills."
+    ]
+
+
+def test_an_entry_that_was_cut_short_is_still_named_as_left_out(named_as_left_out):
+    """Half an emoji can't be saved."""
+    assert named_as_left_out("Margaret's pills\ud83d", "Alan's drops") == [
+        "Alan's drops; Margaret's pills."
+    ]
+
+
+def test_a_list_of_entries_left_out_that_cannot_be_saved_costs_no_alert(
+    run_daily_check, services, with_presidio, monkeypatch, caplog
+):
+    def fail(self, **alert):
+        raise ValueError(alert["description"])
+
+    monkeypatch.setattr(Database, "replace_alert", fail)
+
+    saved = run_daily_check(
+        medications=[*LEFT_OUT["medications"], {"name": "Meclizine", "status": "active"}],
+    )
+
+    assert "Drug recall: Meclizine" in [alert["title"] for alert in saved]
+    assert "Failed to store which entries were not looked up" in caplog.text
     assert "Margaret" not in caplog.text
 
 

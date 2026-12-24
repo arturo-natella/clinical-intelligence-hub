@@ -15,6 +15,8 @@ import logging
 from copy import deepcopy
 from datetime import datetime
 
+from src.database import Database
+
 logger = logging.getLogger("CIH-ProfileRecovery")
 
 # The name EncryptedVault.migrate_legacy_profile gives a migrated copy.
@@ -75,6 +77,12 @@ def fold_stray_copies(vault, sample: dict) -> int:
 
     if not folded:
         return 0
+    # The copy's alerts first: once it is gone, nobody would see them. If this fails, nothing
+    # has changed yet, and the next unlock tries again
+    db = Database(vault.data_dir / "cih.db")
+    for _, copy_id, _ in folded:
+        db.move_alerts(copy_id, owner["id"])
+    db.close()
     vault.save_profile(profile, owner["id"])
     for path, copy_id, added in folded:
         vault.retire_copy(path, copy_id)

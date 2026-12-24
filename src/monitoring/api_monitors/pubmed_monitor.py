@@ -164,6 +164,8 @@ class PubMedMonitor:
                             f"https://pubmed.ncbi.nlm.nih.gov/{cit.pubmed_id}/"
                             if cit.pubmed_id else None
                         ),
+                        finding_id=cit.pubmed_id,
+                        state="",  # The journal is added, or the title corrected, days later
                     )
                     self._contexts[alert.alert_id] = query_info.get("relevance_context", "")
                     alerts.append(alert)
