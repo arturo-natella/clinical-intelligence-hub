@@ -485,14 +485,14 @@ def static_files(filename):
 # ── Vault / Session ───────────────────────────────────────────
 
 def _matches_builtin_demo_profile(profile: dict | None) -> bool:
-    """Identify only the exact legacy sample fixture previously saved by mistake."""
+    """Identify only the exact sample patient: as an older release saved it, or as it opens today."""
     if not isinstance(profile, dict):
         return False
 
-    sample = _build_demo_profile()
-    return (
+    return any(
         profile.get("demographics") == sample.get("demographics")
         and profile.get("clinical_timeline") == sample.get("clinical_timeline")
+        for sample in (_build_demo_profile(), _sample_to_open())
     )
 
 def _merge_pipeline_snapshot(snapshot):
@@ -984,7 +984,7 @@ def load_demo_data():
 
         _profile_data_before_demo = deepcopy(_profile_data)
 
-    _profile_data = _build_demo_profile()
+    _profile_data = _sample_to_open()
     _demo_mode = True
     _demo_was_persisted = False
     return jsonify({
@@ -1052,6 +1052,34 @@ def exit_demo_data():
         "has_profile": _profile_data is not None,
         "demo_mode": False,
     })
+
+
+# The names the pages and the Word report read, for fields the sample below calls something else.
+_SAMPLE_FIELD_NAMES = {
+    "medications": {"dose": "dosage"},
+    "genetics": {"significance": "clinical_significance", "detail": "implications"},
+}
+# Two of the sample's gene texts say more than the gene test does.
+_SAMPLE_GENE_TEXTS = {
+    "ACE": "One copy of each form (I/D). ACE activity is usually in the middle range. Whether that changes the right dose of an ACE inhibitor isn't settled.",
+    "MTHFR": "One copy of C677T. Folate is processed slightly more slowly. By itself this usually needs no treatment.",
+}
+
+
+def _sample_to_open() -> dict:
+    """The sample patient with every column filled that the pages and the report show.
+
+    _build_demo_profile keeps its old names and texts: a sample an older release
+    saved by mistake is recognized by comparing it with that word for word.
+    """
+    sample = _build_demo_profile()
+    for field, names in _SAMPLE_FIELD_NAMES.items():
+        for item in sample["clinical_timeline"][field]:
+            for old, new in names.items():
+                item[new] = item[old]
+    for gene in sample["clinical_timeline"]["genetics"]:
+        gene["implications"] = _SAMPLE_GENE_TEXTS.get(gene["gene"], gene["implications"])
+    return sample
 
 
 def _build_demo_profile():
