@@ -142,7 +142,9 @@ def run_page(action: str, replies: dict) -> dict:
     """Run one of the page's own functions. Returns what it changed, by element id."""
     if not shutil.which("node"):
         pytest.skip("Node unavailable")
-    app_js = Path(__file__).parents[1] / "src" / "ui" / "static" / "app.js"
+    static = Path(__file__).parents[1] / "src" / "ui" / "static"
+    # In the order index.html loads them: app.js reads dates with the helpers of dates.js.
+    scripts = [str(static / "js" / "dates.js"), str(static / "app.js")]
     script = f"""
         const vm = require('vm'), fs = require('fs');
         const element = () => ({{
@@ -158,7 +160,7 @@ def run_page(action: str, replies: dict) -> dict:
                 getElementById: (id) => page[id] = page[id] || element(),
             }},
         }});
-        vm.runInContext(fs.readFileSync({json.dumps(str(app_js))}, 'utf8'), context);
+        {json.dumps(scripts)}.forEach((file) => vm.runInContext(fs.readFileSync(file, 'utf8'), context));
         const replies = {json.dumps(replies)};
         context.api = async (path) => replies[path];
         vm.runInContext({json.dumps(action)}, context).then(

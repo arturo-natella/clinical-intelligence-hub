@@ -254,6 +254,7 @@ class TestFormatDate:
         assert match, "formatDate not found in app.js"
         script = (
             "function escapeHtml(s) { return s; }\n"
+            + (APP_JS.parent / "js" / "dates.js").read_text()
             + match.group(0)
             + f"\nprocess.stdout.write(formatDate({value!r}));"
         )

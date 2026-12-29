@@ -698,22 +698,18 @@ class ReportBuilder:
             )
             return
 
-        table = self._doc.add_table(rows=1, cols=5)
+        columns = [("Gene", "gene"), ("Variant", "variant"), ("Phenotype", "phenotype"),
+                   ("Clinical Significance", "clinical_significance"), ("Implications", "implications")]
+        # A column no result fills says nothing.
+        columns = [(title, field) for title, field in columns
+                   if any(getattr(variant, field) for variant in timeline.genetics)]
+        table = self._doc.add_table(rows=1, cols=len(columns))
         table.style = "Light Grid Accent 1"
-        headers = table.rows[0].cells
-        headers[0].text = "Gene"
-        headers[1].text = "Variant"
-        headers[2].text = "Phenotype"
-        headers[3].text = "Clinical Significance"
-        headers[4].text = "Implications"
-
+        for cell, (title, _) in zip(table.rows[0].cells, columns):
+            cell.text = title
         for variant in timeline.genetics:
-            row = table.add_row()
-            row.cells[0].text = variant.gene
-            row.cells[1].text = variant.variant or "—"
-            row.cells[2].text = variant.phenotype or "—"
-            row.cells[3].text = variant.clinical_significance or "—"
-            row.cells[4].text = variant.implications or "—"
+            for cell, (_, field) in zip(table.add_row().cells, columns):
+                cell.text = getattr(variant, field) or "—"
 
         self._doc.add_paragraph()
         self._doc.add_paragraph(
@@ -761,7 +757,8 @@ class ReportBuilder:
                 severity_icon = self._severity_icon(flag.severity)
                 p = self._doc.add_paragraph()
                 p.add_run(f"{severity_icon} {flag.title}").bold = True
-                self._doc.add_paragraph(f"    {flag.description}")
+                if flag.description != flag.title:
+                    self._doc.add_paragraph(f"    {flag.description}")
 
                 if flag.evidence:
                     self._doc.add_paragraph(
@@ -920,7 +917,8 @@ class ReportBuilder:
                 body_sys = BODY_SYSTEM_LABELS.get(ua["body_system"], "Other")
                 p = self._doc.add_paragraph(style="List Bullet")
                 p.add_run(f"{ua['symptom_name']}").bold = True
-                p.add_run(f" ({body_sys}) — {ua['episode_count']} episodes recorded")
+                count = ua["episode_count"]
+                p.add_run(f" ({body_sys}) — {count} {'episode' if count == 1 else 'episodes'} recorded")
 
             p_discuss = self._doc.add_paragraph()
             p_discuss.add_run("Discuss with your doctor because ").bold = True
@@ -1005,10 +1003,10 @@ class ReportBuilder:
             if symptoms_during:
                 self._doc.add_paragraph(f"    Symptoms during overlap: {len(symptoms_during)}")
                 for symp in symptoms_during[:5]:
+                    strength = {"high": "strong", "mid": "moderate", "low": "mild"}.get(symp.get("intensity"))
+                    said = [symp.get("symptom_name"), strength, symp.get("episode_date")]
                     self._doc.add_paragraph(
-                        f"      • {symp.get('symptom_name', '?')} — "
-                        f"{symp.get('severity', '?')} — {symp.get('episode_date', '?')}",
-                        style="List Bullet"
+                        "      • " + " — ".join(str(part) for part in said if part), style="List Bullet"
                     )
 
             pgx = zone.get("pgx_flags", [])
@@ -1054,8 +1052,8 @@ class ReportBuilder:
     def _section_8_cross_disciplinary(self, analysis: AnalysisResults):
         """Cross-specialty connections that individual doctors might miss."""
         origin_labels = {
-            "pattern_database": "Validated pattern database",
-            "local_ai": "Local AI discovery (PubMed-checked)",
+            "pattern_database": "Pattern database",
+            "local_ai": "Local AI suggestion (not verified)",
             "cloud_analysis": "Cloud cross-disciplinary analysis",
         }
         severity_icons = {
@@ -1067,8 +1065,8 @@ class ReportBuilder:
 
         self._doc.add_paragraph(
             "These connections come from up to three layers of analysis: a "
-            "validated multi-specialty disease pattern database, local AI "
-            "pattern discovery checked against PubMed, and — when cloud "
+            "multi-specialty disease pattern database, suggestions "
+            "from a local AI model (not verified), and — when cloud "
             "analysis is enabled — a cross-disciplinary review spanning 29 "
             "medical specialties and 7 adjacent health domains. Individual "
             "specialists may not see these patterns because they only review "
@@ -1119,6 +1117,13 @@ class ReportBuilder:
                     if isinstance(item, dict)
                 ]
                 if lit:
+                    # The local AI's articles come from a search for the
+                    # condition's name: nobody checked that they support this.
+                    layers = [connection.get("connection_type"), *connection.get("also_matched_by", [])]
+                    lit_label = (
+                        "Related articles, not checked against your records"
+                        if "local_ai" in layers else "Supporting literature"
+                    )
                     lit_refs = []
                     for item in lit[:3]:
                         ref = str(item.get("title", ""))
@@ -1128,7 +1133,7 @@ class ReportBuilder:
                             ref += f" DOI: {item['doi']}"
                         lit_refs.append(ref)
                     self._doc.add_paragraph(
-                        "    Supporting literature: " + "; ".join(lit_refs)
+                        f"    {lit_label}: " + "; ".join(lit_refs)
                     )
                 elif connection.get("diagnostic_source"):
                     self._doc.add_paragraph(
@@ -1240,10 +1245,12 @@ class ReportBuilder:
                     self._doc.add_paragraph(
                         "    Findings not documented: " + ", ".join(map(str, missing[:5]))
                     )
-                ruled_out = condition.get("ruled_out", [])
-                if ruled_out:
+                # The engine emits ruled_out as a bool and does not record which
+                # finding ruled the condition out, so there is nothing to list.
+                if condition.get("ruled_out"):
                     self._doc.add_paragraph(
-                        "    Contrary evidence: " + ", ".join(map(str, ruled_out[:5]))
+                        "    Contrary evidence: a finding in your records may work "
+                        "against this possibility."
                     )
         self._add_deep_insight_sources(snapshot)
 
@@ -1443,8 +1450,8 @@ class ReportBuilder:
             "Pass 1c: MONAI clinical detection models (local, on-device)",
             "Pass 1.5: PII redaction (Microsoft Presidio)",
             "Pass 2: Gemini 3 Flash gap-filling (cloud, PII-redacted)",
-            "Pass 3: Deep Research cross-disciplinary analysis (cloud, PII-redacted)",
-            "Pass 4: Deep Research literature search (cloud, PII-redacted)",
+            "Pass 3: Gemini 3 Flash pattern detection and cross-disciplinary analysis (cloud, PII-redacted)",
+            "Pass 4: Gemini 3 Flash literature synthesis (cloud, PII-redacted)",
             "Pass 5: Clinical validation (OpenFDA, RxNorm, PubMed, DrugBank)",
             "Pass 6: Report generation",
         ]

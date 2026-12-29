@@ -2,7 +2,8 @@
 Shared local LLM helpers for Ollama-backed patient-record reasoning.
 
 These utilities keep non-research assistant flows on-device and release
-memory after each call so they fit the sequential model-loading rule.
+memory after each call that reached a model, so they fit the sequential
+model-loading rule.
 """
 
 import gc
@@ -33,6 +34,17 @@ def release_local_model_memory():
         pass
 
 
+def _call_never_reached_model(error: Exception) -> bool:
+    """True when Ollama refused a call before any model could load.
+
+    That is a missing ollama library, a daemon that isn't running, or a
+    model that isn't installed (HTTP 404).
+    """
+    if isinstance(error, (ImportError, ConnectionError)):
+        return True
+    return getattr(error, "status_code", None) == 404
+
+
 def call_local_text_model(
     user_prompt: str,
     *,
@@ -43,6 +55,7 @@ def call_local_text_model(
     json_mode: bool = False,
 ) -> Optional[str]:
     """Call a local Ollama model and unload it immediately after the response."""
+    reached_model = True
     try:
         import ollama
 
@@ -73,13 +86,17 @@ def call_local_text_model(
             return text
 
     except Exception as e:
+        reached_model = not _call_never_reached_model(e)
         logger.warning(
             "Local model unavailable (model=%s, error_type=%s)",
             model or LOCAL_ASSISTANT_MODEL,
             type(e).__name__,
         )
     finally:
-        release_local_model_memory()
+        # A refused call loaded nothing, so there is nothing to release.
+        # Releasing anyway cost two full gc.collect() passes per refusal.
+        if reached_model:
+            release_local_model_memory()
 
     return None
 

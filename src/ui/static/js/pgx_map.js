@@ -1,20 +1,14 @@
 /**
- * Pharmacogenomic Collision Map — D3 Bipartite Graph
+ * Pharmacogenomic Collision Map
  *
- * Shows gene-drug collisions: gene nodes on the left, drug nodes on
- * the right, edges colored by severity (critical/high/moderate).
+ * Genes on the left, medicines on the right, joined by a line where they
+ * collide (drawLinkMap). The line's color is the severity:
+ * red = critical (avoid the drug or change its dose a lot),
+ * orange = high, yellow = moderate.
+ * A gray dot without a line = tested or taken, but no collision.
  *
- * Red edges = critical collision (avoid drug or major dose change).
- * Orange edges = high severity.
- * Yellow edges = moderate.
- * Grey nodes with no edges = tested/active but no collision (safe).
- *
- * Click an edge or node for: collision details, recommended action.
- *
- * Overlay pattern matches Snowball / Cascades.
+ * Pressing a gene or a medicine shows its collisions and what to do.
  */
-
-/* global d3 */
 
 var PgxMap = {
     _overlay: null,
@@ -72,6 +66,7 @@ var PgxMap = {
         var closeBtn = document.createElement("button");
         closeBtn.className = "pgx-close";
         closeBtn.textContent = "\u00d7";
+        closeBtn.setAttribute("aria-label", "Close");
         closeBtn.addEventListener("click", function() { self.close(); });
 
         header.appendChild(titleWrap);
@@ -87,7 +82,7 @@ var PgxMap = {
             var genesStat = document.createElement("span");
             genesStat.className = "pgx-summary-stat";
             var geneCount = summary.total_genes_tested || 0;
-            genesStat.textContent = geneCount + " gene" + (geneCount === 1 ? "" : "s") + " tested";
+            genesStat.textContent = geneCount + " gene" + (geneCount === 1 ? "" : "s") + " on this map";
             summaryBar.appendChild(genesStat);
 
             if (summary.total_collisions > 0) {
@@ -148,7 +143,7 @@ var PgxMap = {
 
         var detailEmpty = document.createElement("div");
         detailEmpty.className = "pgx-detail-empty";
-        detailEmpty.textContent = "Click a connection line or node to see collision details";
+        detailEmpty.textContent = "Press a gene or a medicine to see what they do to each other.";
         detailPanel.appendChild(detailEmpty);
 
         content.appendChild(detailPanel);
@@ -171,218 +166,42 @@ var PgxMap = {
         overlay.appendChild(partnerNote);
         document.body.appendChild(overlay);
 
-        // Render D3
         this._renderGraph(data);
     },
 
     _renderGraph: function(data) {
         var self = this;
-        var container = document.getElementById("pgx-graph");
-        if (!container) return;
-
-        var width = container.clientWidth || 800;
-        var height = container.clientHeight || 500;
-
-        while (container.firstChild) container.removeChild(container.firstChild);
-
-        var svg = d3.select(container)
-            .append("svg")
-            .attr("width", width)
-            .attr("height", height);
-
-        // Layout: genes on left (x=20%), drugs on right (x=80%)
-        var geneX = width * 0.2;
-        var drugX = width * 0.8;
-
-        var geneNodes = (data.gene_nodes || []).slice();
-        var drugNodes = (data.drug_nodes || []).slice();
-        var edges = (data.edges || []).slice();
-
-        // Assign y positions evenly
-        var geneSpacing = height / (geneNodes.length + 1);
-        for (var i = 0; i < geneNodes.length; i++) {
-            geneNodes[i].x = geneX;
-            geneNodes[i].y = geneSpacing * (i + 1);
-        }
-
-        var drugSpacing = height / (drugNodes.length + 1);
-        for (var j = 0; j < drugNodes.length; j++) {
-            drugNodes[j].x = drugX;
-            drugNodes[j].y = drugSpacing * (j + 1);
-        }
-
-        // Build lookup
+        var edges = data.edges || [];
         var nodeLookup = {};
-        for (var gi = 0; gi < geneNodes.length; gi++) {
-            nodeLookup[geneNodes[gi].id] = geneNodes[gi];
+        (data.gene_nodes || []).concat(data.drug_nodes || []).forEach(function(node) {
+            nodeLookup[node.id] = node;
+        });
+        function item(node, note, color, show) {
+            return {
+                id: node.id,
+                name: node.label,
+                note: note,
+                color: node.no_collisions ? "#6b6b6b" : color,
+                size: 18,
+                press: function() { show.call(self, node, edges, nodeLookup); },
+            };
         }
-        for (var di = 0; di < drugNodes.length; di++) {
-            nodeLookup[drugNodes[di].id] = drugNodes[di];
-        }
 
-        // Severity colors
-        var sevColor = {
-            "critical": "#ef4444",
-            "high": "#f97316",
-            "moderate": "#eab308",
-        };
-
-        // Draw edges (curved paths)
-        var edgeGroup = svg.append("g");
-        var edgePaths = edgeGroup.selectAll("path")
-            .data(edges)
-            .enter()
-            .append("path")
-            .attr("class", "pgx-edge")
-            .attr("d", function(d) {
-                var src = nodeLookup[d.source];
-                var tgt = nodeLookup[d.target];
-                if (!src || !tgt) return "";
-                var mx = (src.x + tgt.x) / 2;
-                return "M" + src.x + "," + src.y +
-                       " C" + mx + "," + src.y +
-                       " " + mx + "," + tgt.y +
-                       " " + tgt.x + "," + tgt.y;
-            })
-            .attr("fill", "none")
-            .attr("stroke", function(d) { return sevColor[d.severity] || "#666"; })
-            .attr("stroke-width", function(d) {
-                return d.severity === "critical" ? 3 : d.severity === "high" ? 2.5 : 2;
-            })
-            .attr("stroke-opacity", 0.7)
-            .style("cursor", "pointer");
-
-        // Click on edge for detail
-        edgePaths.on("click", function(event, d) {
-            self._showEdgeDetail(d, nodeLookup);
+        drawLinkMap(document.getElementById("pgx-graph"), {
+            leftTitle: "Your genes",
+            rightTitle: "Your medicines",
+            left: (data.gene_nodes || []).map(function(gene) {
+                return item(gene, gene.phenotype, "#a07aff", self._showGeneDetail);
+            }),
+            right: (data.drug_nodes || []).map(function(drug) {
+                return item(drug, drug.is_active ? "active" : "", "#5a8ffc", self._showDrugDetail);
+            }),
+            links: edges.filter(function(e) { return nodeLookup[e.source] && nodeLookup[e.target]; })
+                .map(function(e) {
+                    return { from: e.source, to: e.target, className: "pgx-line--" + e.severity };
+                }),
+            settle: "right",
         });
-
-        // Draw gene nodes (left side)
-        var geneGroup = svg.append("g").selectAll("g")
-            .data(geneNodes)
-            .enter()
-            .append("g")
-            .attr("transform", function(d) { return "translate(" + d.x + "," + d.y + ")"; })
-            .style("cursor", "pointer");
-
-        geneGroup.append("circle")
-            .attr("r", 16)
-            .attr("fill", function(d) {
-                return d.no_collisions ? "#374151" : "#7c3aed";
-            })
-            .attr("stroke", function(d) {
-                return d.no_collisions ? "#4b5563" : "#a78bfa";
-            })
-            .attr("stroke-width", 2)
-            .attr("class", "pgx-node");
-
-        // Gene icon (DNA helix symbol: ⧬)
-        geneGroup.append("text")
-            .text("\u29EC")
-            .attr("text-anchor", "middle")
-            .attr("dy", 5)
-            .attr("font-size", "14px")
-            .attr("fill", "#fff");
-
-        // Gene label (to the left)
-        geneGroup.append("text")
-            .text(function(d) { return d.label; })
-            .attr("dx", -24)
-            .attr("dy", -4)
-            .attr("text-anchor", "end")
-            .attr("font-size", "12px")
-            .attr("font-weight", "600")
-            .attr("fill", function(d) { return d.no_collisions ? "#6b7280" : "#a78bfa"; });
-
-        // Phenotype label under gene name
-        geneGroup.append("text")
-            .text(function(d) { return d.phenotype || ""; })
-            .attr("dx", -24)
-            .attr("dy", 10)
-            .attr("text-anchor", "end")
-            .attr("font-size", "10px")
-            .attr("fill", "#6b7280");
-
-        geneGroup.on("click", function(event, d) {
-            self._showGeneDetail(d, edges, nodeLookup);
-        });
-
-        // Draw drug nodes (right side)
-        var drugGroup = svg.append("g").selectAll("g")
-            .data(drugNodes)
-            .enter()
-            .append("g")
-            .attr("transform", function(d) { return "translate(" + d.x + "," + d.y + ")"; })
-            .style("cursor", "pointer");
-
-        drugGroup.append("rect")
-            .attr("x", -14)
-            .attr("y", -14)
-            .attr("width", 28)
-            .attr("height", 28)
-            .attr("rx", 6)
-            .attr("fill", function(d) {
-                return d.no_collisions ? "#374151" : "#1e40af";
-            })
-            .attr("stroke", function(d) {
-                return d.no_collisions ? "#4b5563" : "#60a5fa";
-            })
-            .attr("stroke-width", 2)
-            .attr("class", "pgx-node");
-
-        // Drug icon (pill: 💊 as text)
-        drugGroup.append("text")
-            .text("\u2695")
-            .attr("text-anchor", "middle")
-            .attr("dy", 5)
-            .attr("font-size", "13px")
-            .attr("fill", "#fff");
-
-        // Drug label (to the right)
-        drugGroup.append("text")
-            .text(function(d) { return d.label; })
-            .attr("dx", 22)
-            .attr("dy", -2)
-            .attr("text-anchor", "start")
-            .attr("font-size", "12px")
-            .attr("font-weight", "500")
-            .attr("fill", function(d) { return d.no_collisions ? "#6b7280" : "#93c5fd"; });
-
-        // "Active" label
-        drugGroup.append("text")
-            .text(function(d) { return d.is_active ? "active" : ""; })
-            .attr("dx", 22)
-            .attr("dy", 12)
-            .attr("text-anchor", "start")
-            .attr("font-size", "9px")
-            .attr("fill", "#4b5563");
-
-        drugGroup.on("click", function(event, d) {
-            self._showDrugDetail(d, edges, nodeLookup);
-        });
-
-        // Column headers
-        svg.append("text")
-            .text("Your Genes")
-            .attr("x", geneX)
-            .attr("y", 20)
-            .attr("text-anchor", "middle")
-            .attr("font-size", "11px")
-            .attr("font-weight", "600")
-            .attr("fill", "#6b7280")
-            .attr("text-transform", "uppercase")
-            .attr("letter-spacing", "1px");
-
-        svg.append("text")
-            .text("Your Medications")
-            .attr("x", drugX)
-            .attr("y", 20)
-            .attr("text-anchor", "middle")
-            .attr("font-size", "11px")
-            .attr("font-weight", "600")
-            .attr("fill", "#6b7280")
-            .attr("text-transform", "uppercase")
-            .attr("letter-spacing", "1px");
 
         // Start with the finding the map is highlighting instead of leaving
         // an unrelated medication detail visible by default.

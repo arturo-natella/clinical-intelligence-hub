@@ -1,372 +1,187 @@
 /* ══════════════════════════════════════════════════════════
-   DashboardCharts — Full-size D3 visualization components
-   for the diagnostic command center.
+   DashboardCharts — the charts on the dashboard
 
-   Professional gradient-based palette with cohesive cool-tone
-   color scheme. All themed for GNOME dark.
+   Names, bars and range markers are plain HTML with positions in
+   percent, so they follow every width by themselves and a name is
+   written out in full. Only the line of a single test is an SVG
+   drawn for a width (js/chart_width.js draws it again).
+   Text is in text colors; a color beside it says what it means.
    ══════════════════════════════════════════════════════════ */
 
 var DashboardCharts = {
 
-    // Gradient pairs: [top/light, bottom/dark] — cohesive blue-teal family
-    gradients: [
-        ["#6B9BF7", "#3565C7"],   // Azure
-        ["#7EC4E8", "#3A8BB8"],   // Cyan
-        ["#5ED4C8", "#2A9D90"],   // Teal
-        ["#8BA8E8", "#4A68B8"],   // Steel
-        ["#9B8BE0", "#6050B0"],   // Indigo
-        ["#6BD4A8", "#38A078"],   // Sage
-        ["#7AB0F0", "#4070C0"],   // Cornflower
-        ["#68C8D8", "#3090A8"],   // Aqua
-    ],
+    // One hue from strong to pale, for parts of a whole
+    parts: ["#5a8ffc", "#7eb6e8", "#48c4b0", "#9b8be0", "#8ba8e8", "#6bd4a8", "#68c8d8", "#b8c4d8"],
 
-    // Flat midpoint color for legends and dots
-    palette: [
-        "#5090E8", "#5AACCC", "#48C4B0", "#6888D0",
-        "#7E6EC8", "#52B890", "#5C98D8", "#50B4C0",
-    ],
-
-    // Wider-spread palette for multi-series line charts where distinction matters
-    linePalette: [
-        "#5090E8",  // Blue
-        "#48C4B0",  // Teal
-        "#C8A848",  // Amber (warm accent)
-        "#7E6EC8",  // Indigo
-        "#58B888",  // Sage green
-        "#C87860",  // Terracotta
-        "#5AACCC",  // Cyan
-        "#B08088",  // Mauve
-    ],
-
-    // Severity uses warm tones but muted, not candy
-    severityGrad: {
-        critical: ["#C84040", "#8B1A1A"],
-        high:     ["#C87850", "#984828"],
-        moderate: ["#C8A848", "#987820"],
-        low:      ["#58B888", "#308860"],
-    },
-    severityFlat: {
-        critical: "#A82828", high: "#B06038",
-        moderate: "#B09030", low: "#48A878",
+    // Meaning, not decoration: how serious
+    severity: {
+        critical: "#e5484d", high: "#e0814f", moderate: "#d6b04a", low: "#58b888",
     },
 
     colors: {
-        bg: "#171717", grid: "#2a2a2a", axis: "#555",
-        text: "#888", textBright: "#ccc",
-        inRange: "#48A878", outRange: "#C84040",
+        line: "#5a8ffc", grid: "#2a2a2a", surface: "#171717",
+        text: "#a3a3a3", textBright: "#f5f5f5",
+        inRange: "#48A878", outRange: "#f05545",
     },
+
+    // More tests than this are behind a button
+    MAX_TRENDS: 12,
 
     _clear: function(el) {
         while (el.firstChild) el.removeChild(el.firstChild);
     },
 
-    // Create an SVG linearGradient and return its url() reference
-    _grad: function(defs, id, top, bot, vertical) {
-        var g = defs.append("linearGradient").attr("id", id)
-            .attr("x1", "0%").attr("y1", "0%")
-            .attr("x2", vertical ? "0%" : "100%")
-            .attr("y2", vertical ? "100%" : "0%");
-        g.append("stop").attr("offset", "0%").attr("stop-color", top);
-        g.append("stop").attr("offset", "100%").attr("stop-color", bot);
-        return "url(#" + id + ")";
-    },
-
     // ══════════════════════════════════════════════════════
-    //  LINE CHART — area fill, axes, gridlines, legend
+    //  LAB TRENDS — a small line per test, a large one on request
     // ══════════════════════════════════════════════════════
 
-    renderLineChart: function(containerId, series, opts) {
-        if (typeof d3 === "undefined") return;
+    /**
+     * tests = { "HbA1c": [{ date, value, unit, ref_low, ref_high }, ...], ... }
+     *
+     * Each test has its own scale: percent, mg/dL and mmHg on one axis would
+     * press the small numbers flat against the bottom.
+     */
+    renderTrends: function(containerId, tests, showAll) {
         var el = document.getElementById(containerId);
-        if (!el) return;
+        if (!el || typeof d3 === "undefined") return;
         this._clear(el);
-
-        opts = opts || {};
-        var margin = { top: 16, right: 12, bottom: 36, left: 42 };
         var self = this;
-        series = series || [];
+        var names = Object.keys(tests);
+        var shown = showAll ? names : names.slice(0, this.MAX_TRENDS);
+        var list = d3.select(el).append("div").attr("class", "dash-trends");
 
-        if (!series.length) return;
-
-        if (series.length && series[0].date !== undefined) {
-            series = [{ name: opts.label || "", color: self.palette[0], points: series }];
-        }
-
-        series.forEach(function(s, i) {
-            s._seriesIndex = i;
-            s.points.forEach(function(p) {
-                if (!(p.date instanceof Date)) p.date = new Date(p.date);
-            });
-            s.points.sort(function(a, b) { return a.date - b.date; });
+        shown.forEach(function(name, i) {
+            var points = tests[name];
+            var last = points[points.length - 1], first = points[0];
+            var card = list.append("button").attr("type", "button").attr("class", "dash-trend")
+                .on("click", function() { self._renderTrend(containerId, tests, name, showAll); });
+            card.append("span").attr("class", "dash-trend-name").text(name);
+            card.append("span").attr("class", "dash-trend-value").text(self._withUnit(last));
+            card.append("span").attr("class", "dash-trend-since")
+                .text("was " + first.value + " in " + formatDate(first.date.slice(0, 7)));
+            card.append("span").attr("class", "dash-trend-line").attr("id", containerId + "-line-" + i);
+            Sparkline.render(containerId + "-line-" + i, points, { height: 44, strokeWidth: 2 });
         });
 
-        var allPoints = [];
-        series.forEach(function(s) { allPoints = allPoints.concat(s.points); });
-        if (!allPoints.length) return;
-        var selectedSeriesIndex = -1;
-        var chartHost = document.createElement("div");
-        chartHost.className = "dash-line-chart";
-        el.appendChild(chartHost);
-
-        var controlsEl = null;
-        if (series.length > 1) {
-            controlsEl = document.createElement("div");
-            controlsEl.className = "dash-line-controls";
-            chartHost.appendChild(controlsEl);
+        if (shown.length < names.length) {
+            d3.select(el).append("button").attr("type", "button").attr("class", "btn btn-outline btn-sm dash-more")
+                .on("click", function() { self.renderTrends(containerId, tests, true); })
+                .text("Show all " + names.length + " tests");
         }
-
-        var chartEl = document.createElement("div");
-        chartEl.className = "dash-line-plot";
-        chartHost.appendChild(chartEl);
-
-        function getVisibleSeries() {
-            if (selectedSeriesIndex < 0 || selectedSeriesIndex >= series.length) {
-                return series;
-            }
-            return [series[selectedSeriesIndex]];
-        }
-
-        function updateControls() {
-            if (!controlsEl) return;
-            while (controlsEl.firstChild) controlsEl.removeChild(controlsEl.firstChild);
-
-            function addControl(label, color, index) {
-                var isActive = index === -1 ? selectedSeriesIndex === -1 : selectedSeriesIndex === index;
-                var btn = document.createElement("button");
-                btn.type = "button";
-                btn.className = "dash-line-control" + (isActive ? " active" : "");
-                btn.setAttribute("aria-pressed", isActive ? "true" : "false");
-
-                if (color) {
-                    var dot = document.createElement("span");
-                    dot.className = "dash-line-control-dot";
-                    dot.style.background = color;
-                    btn.appendChild(dot);
-                }
-
-                var text = document.createElement("span");
-                text.textContent = label;
-                btn.appendChild(text);
-
-                btn.addEventListener("click", function () {
-                    if (index === -1 || selectedSeriesIndex === index) {
-                        selectedSeriesIndex = -1;
-                    } else {
-                        selectedSeriesIndex = index;
-                    }
-                    updateControls();
-                    renderPlot();
-                });
-
-                controlsEl.appendChild(btn);
-            }
-
-            addControl("All", null, -1);
-            series.forEach(function(s, si) {
-                addControl(s.name || ("Series " + (si + 1)), s.color || self.linePalette[si % self.linePalette.length], si);
-            });
-        }
-
-        function renderPlot() {
-            var visibleSeries = getVisibleSeries();
-            var visiblePoints = [];
-            visibleSeries.forEach(function(s) { visiblePoints = visiblePoints.concat(s.points); });
-            while (chartEl.firstChild) chartEl.removeChild(chartEl.firstChild);
-
-            var plotW = opts.width || chartEl.clientWidth || el.clientWidth || 320;
-            var plotH = opts.height || 180;
-            var plotInnerW = plotW - margin.left - margin.right;
-            var plotInnerH = plotH - margin.top - margin.bottom;
-
-            var plotSvg = d3.select(chartEl).append("svg")
-                .attr("width", plotW).attr("height", plotH)
-                .attr("viewBox", "0 0 " + plotW + " " + plotH);
-            var plotDefs = plotSvg.append("defs");
-            var plotG = plotSvg.append("g")
-                .attr("transform", "translate(" + margin.left + "," + margin.top + ")");
-
-            var x = d3.scaleTime()
-                .domain(d3.extent(allPoints, function(p) { return p.date; }))
-                .range([0, plotInnerW]);
-            var yMax = d3.max(visiblePoints, function(p) { return p.value; }) || 1;
-            var y = d3.scaleLinear()
-                .domain([0, yMax * 1.1])
-                .nice()
-                .range([plotInnerH, 0]);
-
-            plotG.selectAll(".grid-line").data(y.ticks(4)).enter().append("line")
-                .attr("x1", 0).attr("x2", plotInnerW)
-                .attr("y1", function(d) { return y(d); })
-                .attr("y2", function(d) { return y(d); })
-                .attr("stroke", self.colors.grid).attr("stroke-dasharray", "3,3");
-
-            plotG.append("g").attr("transform", "translate(0," + plotInnerH + ")")
-                .call(d3.axisBottom(x).ticks(Math.min(allPoints.length, 6)).tickFormat(d3.timeFormat("%b %d")))
-                .selectAll("text").attr("fill", self.colors.text).attr("font-size", "10px");
-            plotG.selectAll(".domain, .tick line").attr("stroke", self.colors.grid);
-
-            plotG.append("g").call(d3.axisLeft(y).ticks(4).tickFormat(function(d) {
-                return d >= 1000 ? (d / 1000).toFixed(1) + "K" : d;
-            })).selectAll("text").attr("fill", self.colors.text).attr("font-size", "10px");
-            plotG.selectAll(".domain, .tick line").attr("stroke", self.colors.grid);
-
-            visibleSeries.forEach(function(s, si) {
-                var seriesIndex = s._seriesIndex != null ? s._seriesIndex : si;
-                var gp = self.gradients[seriesIndex % self.gradients.length];
-                var color = s.color || self.palette[seriesIndex % self.palette.length];
-                var fillRef = self._grad(plotDefs, "line-area-" + containerId + "-" + seriesIndex, gp[0], gp[1], true);
-
-                var area = d3.area()
-                    .x(function(p) { return x(p.date); }).y0(plotInnerH)
-                    .y1(function(p) { return y(p.value); }).curve(d3.curveMonotoneX);
-                plotG.append("path").datum(s.points)
-                    .attr("fill", fillRef).attr("fill-opacity", 0.15).attr("d", area);
-
-                var line = d3.line()
-                    .x(function(p) { return x(p.date); })
-                    .y(function(p) { return y(p.value); }).curve(d3.curveMonotoneX);
-                plotG.append("path").datum(s.points)
-                    .attr("fill", "none").attr("stroke", color).attr("stroke-width", 2.25).attr("d", line);
-
-                plotG.selectAll(".dot-" + seriesIndex).data(s.points).enter().append("circle")
-                    .attr("cx", function(p) { return x(p.date); })
-                    .attr("cy", function(p) { return y(p.value); })
-                    .attr("r", s.points.length > 20 ? 2 : 4)
-                    .attr("fill", color).attr("stroke", self.colors.bg).attr("stroke-width", 1.25);
-            });
-        }
-
-        updateControls();
-        renderPlot();
     },
 
-    // ══════════════════════════════════════════════════════
-    //  VERTICAL BAR CHART — gradient bars, axes, labels
-    // ══════════════════════════════════════════════════════
+    _withUnit: function(point) {
+        return point.value + (point.unit ? " " + point.unit : "");
+    },
 
-    renderBarChart: function(containerId, items, opts) {
-        if (typeof d3 === "undefined") return;
+    /** One test, large: every value written at its point, the normal range behind the line. */
+    _renderTrend: function(containerId, tests, name, showAll) {
         var el = document.getElementById(containerId);
-        if (!el || !items || !items.length) return;
         this._clear(el);
-
-        opts = opts || {};
-        var margin = { top: 8, right: 8, bottom: 40, left: 40 };
-        var W = opts.width || el.clientWidth || 320;
-        var H = opts.height || 160;
-        var w = W - margin.left - margin.right;
-        var h = H - margin.top - margin.bottom;
         var self = this;
+        var head = d3.select(el).append("div").attr("class", "dash-trend-head");
+        var points = tests[name];
+        var last = points[points.length - 1];
+        var title = head.append("div");
+        title.append("div").attr("class", "dash-trend-name").text(name);
+        title.append("div").attr("class", "dash-trend-since").text(
+            self._withUnit(last) + " on " + formatDate(last.date)
+            + (last.ref_low != null && last.ref_high != null
+                ? ". Reference range " + last.ref_low + " to " + last.ref_high : ""));
+        head.append("button").attr("type", "button").attr("class", "btn btn-outline btn-sm")
+            .on("click", function() { self.renderTrends(containerId, tests, showAll); })
+            .text("Back to all tests");
+        var plot = document.createElement("div");
+        el.appendChild(plot);
+        drawToWidth(plot, function(width) { self._drawTrend(plot, width, points); });
+    },
 
-        var svg = d3.select(el).append("svg")
-            .attr("width", W).attr("height", H)
-            .attr("viewBox", "0 0 " + W + " " + H);
-        var defs = svg.append("defs");
-        var g = svg.append("g")
-            .attr("transform", "translate(" + margin.left + "," + margin.top + ")");
+    _drawTrend: function(plot, W, points) {
+        this._clear(plot);
+        var c = this.colors, H = 240;
+        var margin = { top: 28, right: 28, bottom: 30, left: 46 };
+        var w = W - margin.left - margin.right, h = H - margin.top - margin.bottom;
+        var data = points.map(function(p) { return { date: parseLocalDate(p.date), value: +p.value, from: p }; });
+        var last = points[points.length - 1];
+        var low = last.ref_low != null ? +last.ref_low : null, high = last.ref_high != null ? +last.ref_high : null;
 
-        // Create gradients for each bar
-        items.forEach(function(d, i) {
-            var gp = self.gradients[i % self.gradients.length];
-            self._grad(defs, "bar-" + i, gp[0], gp[1], true);
+        var values = data.map(function(d) { return d.value; }).concat([low, high].filter(function(v) { return v != null; }));
+        var room = (d3.max(values) - d3.min(values)) * 0.12 || 1;
+        var x = d3.scaleTime().domain(d3.extent(data, function(d) { return d.date; })).range([0, w]);
+        var y = d3.scaleLinear().domain([d3.min(values) - room, d3.max(values) + room]).range([h, 0]);
+
+        var g = d3.select(plot).append("svg").attr("width", W).attr("height", H)
+            .append("g").attr("transform", "translate(" + margin.left + "," + margin.top + ")");
+
+        if (low != null && high != null) {
+            g.append("rect").attr("width", w).attr("y", y(high)).attr("height", y(low) - y(high))
+                .attr("fill", "rgba(72,168,120,0.14)");
+        }
+        g.append("g").selectAll("line").data(y.ticks(4)).enter().append("line")
+            .attr("x2", w).attr("y1", y).attr("y2", y).attr("stroke", c.grid);
+
+        var axes = [
+            g.append("g").attr("transform", "translate(0," + h + ")").call(this._monthAxis(x, w)),
+            g.append("g").call(d3.axisLeft(y).ticks(4).tickSize(0).tickPadding(8)),
+        ];
+        axes.forEach(function(axis) {
+            axis.attr("font-family", "inherit").attr("font-size", "13px");
+            axis.selectAll("text").attr("fill", c.text);
+            axis.selectAll(".domain, line").attr("stroke", c.grid);
         });
 
-        var x = d3.scaleBand().domain(items.map(function(d) { return d.label; }))
-            .range([0, w]).padding(0.25);
-        var y = d3.scaleLinear()
-            .domain([0, d3.max(items, function(d) { return d.value; }) * 1.15 || 1])
-            .range([h, 0]);
+        g.append("path").datum(data).attr("fill", "none").attr("stroke", c.line).attr("stroke-width", 2)
+            .attr("d", d3.line().x(function(d) { return x(d.date); }).y(function(d) { return y(d.value); })
+                .curve(d3.curveMonotoneX));
+        g.append("g").selectAll("circle").data(data).enter().append("circle")
+            .attr("cx", function(d) { return x(d.date); }).attr("cy", function(d) { return y(d.value); })
+            .attr("r", 5).attr("fill", c.line).attr("stroke", c.surface).attr("stroke-width", 2)
+            .append("title").text(function(d) { return formatDate(d.from.date) + ": " + d.from.value; });
 
-        // Gridlines
-        g.selectAll(".grid").data(y.ticks(4)).enter().append("line")
-            .attr("x1", 0).attr("x2", w)
-            .attr("y1", function(d) { return y(d); })
-            .attr("y2", function(d) { return y(d); })
-            .attr("stroke", self.colors.grid).attr("stroke-dasharray", "3,3");
+        // The newest value first; an older one is written where it has room
+        var free = Infinity;
+        for (var i = data.length - 1; i >= 0; i--) {
+            var at = x(data[i].date);
+            if (free - at < 44) continue;
+            free = at;
+            g.append("text").attr("x", at).attr("y", y(data[i].value) - 11).attr("text-anchor", "middle")
+                .attr("font-size", "13px").attr("font-weight", 600).attr("fill", c.textBright)
+                .text(data[i].from.value);
+        }
+    },
 
-        // Bars with gradients
-        g.selectAll("rect").data(items).enter().append("rect")
-            .attr("x", function(d) { return x(d.label); })
-            .attr("y", function(d) { return y(d.value); })
-            .attr("width", x.bandwidth())
-            .attr("height", function(d) { return h - y(d.value); })
-            .attr("fill", function(d, i) { return "url(#bar-" + i + ")"; });
-
-        // Value labels
-        g.selectAll(".val-label").data(items).enter().append("text")
-            .attr("x", function(d) { return x(d.label) + x.bandwidth() / 2; })
-            .attr("y", function(d) { return y(d.value) - 4; })
-            .attr("text-anchor", "middle").attr("fill", self.colors.textBright)
-            .attr("font-size", "10px").attr("font-weight", "600")
-            .text(function(d) { return d.value; });
-
-        // X axis
-        g.append("g").attr("transform", "translate(0," + h + ")")
-            .call(d3.axisBottom(x).tickSize(0))
-            .selectAll("text").attr("fill", self.colors.text).attr("font-size", "9px")
-            .attr("transform", "rotate(-25)").attr("text-anchor", "end");
-        g.selectAll(".domain").attr("stroke", self.colors.grid);
-
-        // Y axis
-        g.append("g").call(d3.axisLeft(y).ticks(4))
-            .selectAll("text").attr("fill", self.colors.text).attr("font-size", "10px");
-        g.selectAll(".domain, .tick line").attr("stroke", self.colors.grid);
+    /** Months with their year, as many as fit side by side. */
+    _monthAxis: function(x, width) {
+        var from = x.domain()[0], to = x.domain()[1];
+        var fit = Math.max(1, Math.floor(width / 90));
+        var months = d3.timeMonth.count(from, to);
+        if (months < 3) return d3.axisBottom(x).ticks(Math.min(fit, 4)).tickSize(0).tickPadding(10).tickFormat(d3.timeFormat("%b %-d"));
+        var step = [1, 2, 3, 6, 12, 24, 60, 120].filter(function(n) { return months / n <= fit; })[0] || 240;
+        var every = step < 12 ? d3.timeMonth.every(step) : d3.timeYear.every(step / 12);
+        return d3.axisBottom(x).ticks(every).tickSize(0).tickPadding(10).tickFormat(d3.timeFormat("%b %Y"));
     },
 
     // ══════════════════════════════════════════════════════
-    //  HORIZONTAL BAR CHART — gradient bars with labels
+    //  BARS — one row per name
     // ══════════════════════════════════════════════════════
 
-    renderHBars: function(containerId, items, opts) {
-        if (typeof d3 === "undefined") return;
+    renderBars: function(containerId, items) {
         var el = document.getElementById(containerId);
-        if (!el || !items || !items.length) return;
+        if (!el || typeof d3 === "undefined" || !items || !items.length) return;
         this._clear(el);
-
-        opts = opts || {};
-        var barH = opts.barHeight || 22;
-        var gap = 8;
-        var labelW = opts.labelWidth || 100;
-        var W = opts.width || el.clientWidth || 300;
-        var data = items.slice(0, opts.maxItems || 8);
-        var H = data.length * (barH + gap) + 4;
-        var barArea = W - labelW - 50;
-        var maxVal = d3.max(data, function(d) { return d.value; }) || 1;
-        var self = this;
-
-        var svg = d3.select(el).append("svg")
-            .attr("width", W).attr("height", H)
-            .attr("viewBox", "0 0 " + W + " " + H);
-        var defs = svg.append("defs");
-
-        data.forEach(function(d, i) {
-            var yPos = i * (barH + gap) + 2;
-            var bw = (d.value / maxVal) * barArea;
-            var gp = self.gradients[i % self.gradients.length];
-            var gradRef = self._grad(defs, "hbar-" + i, gp[0], gp[1], false);
-
-            // Label
-            svg.append("text").attr("x", labelW - 6).attr("y", yPos + barH / 2 + 4)
-                .attr("text-anchor", "end").attr("fill", self.colors.text).attr("font-size", "11px")
-                .text(d.label.length > 16 ? d.label.substring(0, 16) + "…" : d.label);
-
-            // Background
-            svg.append("rect").attr("x", labelW).attr("y", yPos)
-                .attr("width", barArea).attr("height", barH).attr("fill", "#1f1f1f");
-
-            // Value bar with gradient
-            svg.append("rect").attr("x", labelW).attr("y", yPos)
-                .attr("width", Math.max(bw, 3)).attr("height", barH).attr("fill", gradRef);
-
-            // Value text
-            svg.append("text").attr("x", labelW + barArea + 8).attr("y", yPos + barH / 2 + 4)
-                .attr("fill", self.colors.textBright).attr("font-size", "11px").attr("font-weight", "600")
-                .text(d.value);
+        var most = d3.max(items, function(d) { return d.value; }) || 1;
+        var list = d3.select(el).append("div").attr("class", "dash-rows dash-rows--bars");
+        items.forEach(function(d) {
+            var row = list.append("div").attr("class", "dash-row");
+            row.append("div").attr("class", "dash-row-name").text(d.label);
+            row.append("div").attr("class", "dash-row-track")
+                .append("div").attr("class", "dash-row-bar").attr("style", "width:" + (d.value / most * 100) + "%");
+            row.append("div").attr("class", "dash-row-value").text(d.value);
         });
     },
 
     // ══════════════════════════════════════════════════════
-    //  DONUT CHART — gradient ring with center and legend
+    //  DONUT CHART — ring with center and legend
     // ══════════════════════════════════════════════════════
 
     renderDonut: function(containerId, segments, opts) {
@@ -375,82 +190,34 @@ var DashboardCharts = {
         if (!el || !segments || !segments.length) return;
         this._clear(el);
 
-        opts = opts || {};
-        var size = opts.size || 140;
-        var thick = opts.thickness || 14;
-        var self = this;
+        var self = this, size = opts.size, radius = size / 2 - 2;
+        function color(seg, i) { return seg.color || self.parts[i % self.parts.length]; }
 
-        var wrapper = document.createElement("div");
-        wrapper.style.cssText = "display:flex; align-items:center; gap:16px;";
-        var chartDiv = document.createElement("div");
-        chartDiv.style.cssText = "flex-shrink:0;";
-        wrapper.appendChild(chartDiv);
-        var legendDiv = document.createElement("div");
-        legendDiv.style.cssText = "flex:1; min-width:0;";
-        wrapper.appendChild(legendDiv);
-        el.appendChild(wrapper);
+        var wrapper = d3.select(el).append("div").attr("class", "dash-donut");
+        var g = wrapper.append("svg").attr("width", size).attr("height", size)
+            .append("g").attr("transform", "translate(" + size / 2 + "," + size / 2 + ")");
+        var arcs = d3.pie().value(function(d) { return d.value; }).sort(null)(segments);
+        g.selectAll("path").data(arcs).enter().append("path")
+            .attr("d", d3.arc().innerRadius(radius - opts.thickness).outerRadius(radius))
+            .attr("fill", function(d, i) { return color(d.data, i); })
+            .attr("stroke", this.colors.surface).attr("stroke-width", segments.length > 1 ? 2 : 0);
+        g.append("text").attr("text-anchor", "middle").attr("dy", "0.1em")
+            .attr("fill", this.colors.textBright).attr("font-size", "26px").attr("font-weight", 700)
+            .text(opts.centerText);
+        g.append("text").attr("text-anchor", "middle").attr("dy", "1.7em")
+            .attr("fill", this.colors.text).attr("font-size", "13px").text(opts.centerLabel);
 
-        var svg = d3.select(chartDiv).append("svg")
-            .attr("width", size).attr("height", size)
-            .attr("viewBox", "0 0 " + size + " " + size);
-        var defs = svg.append("defs");
-        var gNode = svg.append("g")
-            .attr("transform", "translate(" + size / 2 + "," + size / 2 + ")");
-
-        // Create gradient for each segment — use explicit color if provided
+        var legend = wrapper.append("div").attr("class", "dash-legend");
         segments.forEach(function(seg, i) {
-            if (seg.color) {
-                // Derive gradient from explicit color (lighten for top)
-                self._grad(defs, "donut-" + containerId + "-" + i, seg.color, seg.colorDark || seg.color, true);
-            } else {
-                var gp = self.gradients[i % self.gradients.length];
-                self._grad(defs, "donut-" + containerId + "-" + i, gp[0], gp[1], true);
-            }
-        });
-
-        var radius = size / 2 - 4;
-        var pie = d3.pie().value(function(d) { return d.value; }).sort(null).padAngle(0.005);
-        var arc = d3.arc().innerRadius(radius - thick).outerRadius(radius);
-
-        gNode.selectAll("path").data(pie(segments)).enter().append("path")
-            .attr("d", arc)
-            .attr("fill", function(d, i) { return "url(#donut-" + containerId + "-" + i + ")"; });
-
-        // Center text
-        if (opts.centerText !== undefined) {
-            gNode.append("text").attr("text-anchor", "middle").attr("dy", "-0.1em")
-                .attr("fill", opts.centerColor || "#fff")
-                .attr("font-size", opts.centerSize || "24px").attr("font-weight", "700")
-                .text(opts.centerText);
-            if (opts.centerLabel) {
-                gNode.append("text").attr("text-anchor", "middle").attr("dy", "1.3em")
-                    .attr("fill", self.colors.text).attr("font-size", "10px")
-                    .text(opts.centerLabel);
-            }
-        }
-
-        // Legend — use explicit color when provided (e.g. severity)
-        segments.forEach(function(seg, i) {
-            var color = seg.color || self.palette[i % self.palette.length];
-            var row = document.createElement("div");
-            row.style.cssText = "display:flex; align-items:center; gap:8px; margin-bottom:6px;";
-            var dot = document.createElement("div");
-            dot.style.cssText = "width:10px; height:10px; border-radius:2px; flex-shrink:0; background:" + color;
-            row.appendChild(dot);
-            var label = document.createElement("span");
-            label.style.cssText = "font-size:12px; color:#888; flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;";
-            label.textContent = seg.label;
-            row.appendChild(label);
-            var val = document.createElement("span");
-            val.style.cssText = "font-size:12px; color:#ccc; font-weight:600;";
-            val.textContent = seg.value;
-            row.appendChild(val);
-            legendDiv.appendChild(row);
+            var row = legend.append("div").attr("class", "dash-legend-row");
+            row.append("span").attr("class", "dash-legend-key").attr("style", "background:" + color(seg, i));
+            row.append("span").attr("class", "dash-legend-name").text(seg.label);
+            row.append("span").attr("class", "dash-row-value").text(seg.value);
         });
     },
 
     // ══════════════════════════════════════════════════════
-    //  RISK GAUGE — half-circle arc with gradient fill
+    //  RISK GAUGE — half-circle arc
     // ══════════════════════════════════════════════════════
 
     renderRiskGauge: function(containerId, score, maxScore) {
@@ -459,54 +226,20 @@ var DashboardCharts = {
         if (!el) return;
         this._clear(el);
 
-        maxScore = maxScore || 100;
         score = Math.min(Math.max(score || 0, 0), maxScore);
-        var pct = score / maxScore;
-        var self = this;
-
-        var w = 100, h = 65;
-        var svg = d3.select(el).append("svg")
-            .attr("width", w).attr("height", h)
-            .attr("viewBox", "0 0 " + w + " " + h);
-        var defs = svg.append("defs");
-
-        var cx = w / 2, cy = h - 4;
-        var r = 38;
+        var part = score / maxScore;
+        var level = part <= 0.3 ? "low" : part <= 0.6 ? "moderate" : part <= 0.8 ? "high" : "critical";
+        var w = 112, h = 62, r = 52;
         // D3 angles: 0 = 12 o'clock, clockwise. Semicircle gauge = 9 → 3 o'clock.
-        var start = -Math.PI / 2, end = Math.PI / 2;
-        var scoreAngle = start + pct * (end - start);
-
-        var gp;
-        if (pct <= 0.3) gp = self.severityGrad.low;
-        else if (pct <= 0.6) gp = self.severityGrad.moderate;
-        else if (pct <= 0.8) gp = self.severityGrad.high;
-        else gp = self.severityGrad.critical;
-        var gradRef = self._grad(defs, "gauge-fill", gp[0], gp[1], false);
-
-        var color;
-        if (pct <= 0.3) color = self.severityFlat.low;
-        else if (pct <= 0.6) color = self.severityFlat.moderate;
-        else if (pct <= 0.8) color = self.severityFlat.high;
-        else color = self.severityFlat.critical;
-
-        var arc = d3.arc().innerRadius(r - 10).outerRadius(r)
-            .startAngle(function(d) { return d[0]; })
-            .endAngle(function(d) { return d[1]; });
-
-        svg.append("path").datum([start, end]).attr("d", arc)
-            .attr("fill", "#3d3d3d")
-            .attr("transform", "translate(" + cx + "," + cy + ")");
-
-        if (score > 0) {
-            svg.append("path").datum([start, scoreAngle]).attr("d", arc)
-                .attr("fill", gradRef)
-                .attr("transform", "translate(" + cx + "," + cy + ")");
-        }
-
-        svg.append("text").attr("x", cx).attr("y", cy - 6)
-            .attr("text-anchor", "middle").attr("fill", color)
-            .attr("font-size", "22px").attr("font-weight", "700").text(score);
-        // Card eyebrow supplies the label — no text inside the gauge.
+        var start = -Math.PI / 2;
+        var arc = d3.arc().innerRadius(r - 11).outerRadius(r).startAngle(start);
+        var g = d3.select(el).append("svg").attr("width", w).attr("height", h)
+            .append("g").attr("transform", "translate(" + w / 2 + "," + (h - 6) + ")");
+        g.append("path").attr("d", arc({ endAngle: -start })).attr("fill", "#3d3d3d");
+        g.append("path").attr("d", arc({ endAngle: start + part * Math.PI })).attr("fill", this.severity[level]);
+        // Card eyebrow supplies the label — the gauge holds only the number.
+        g.append("text").attr("y", -4).attr("text-anchor", "middle").attr("fill", this.colors.textBright)
+            .attr("font-size", "24px").attr("font-weight", 700).text(score);
     },
 
     // ══════════════════════════════════════════════════════
@@ -514,124 +247,52 @@ var DashboardCharts = {
     // ══════════════════════════════════════════════════════
 
     renderLabRangeBars: function(containerId, labs, opts) {
-        if (typeof d3 === "undefined") return;
         var el = document.getElementById(containerId);
-        if (!el || !labs || !labs.length) return;
+        if (!el || typeof d3 === "undefined" || !labs || !labs.length) return;
         this._clear(el);
-
-        opts = opts || {};
-        var max = opts.maxItems || 8;
-        var rH = 32;
-        var lW = 90;
-        var vW = 64;                                   // reserved width for the value readout
-        var data = labs.slice(0, max);
-        // Floor the width so a too-small clientWidth measurement (which happens
-        // when the panel is measured before its column is laid out) can't drive
-        // bW to ~0 and collapse the name, bar, and value into one overlapping column.
-        var W = Math.max(el.clientWidth || 0, 320);
-        var H = data.length * rH + 4;
-        var bW = W - lW - vW;
         var self = this;
+        var list = d3.select(el).append("div").attr("class", "dash-rows");
 
-        // width:100% lets the fixed viewBox scale up to fill the real column
-        // width even when the initial measurement came in low.
-        var svg = d3.select(el).append("svg")
-            .attr("width", "100%").attr("height", H)
-            .attr("viewBox", "0 0 " + W + " " + H)
-            .attr("preserveAspectRatio", "xMidYMid meet");
-
-        data.forEach(function(lab, i) {
-            var yPos = i * rH + 2;
-            var name = lab.test_name || lab.name || "?";
+        labs.slice(0, (opts && opts.maxItems) || 8).forEach(function(lab) {
             // A value printed with "<" or beside other text is never a point on the bar.
             var val = LabResults.trendNumber(lab);
             var lo = lab.reference_low != null ? parseFloat(lab.reference_low) : null;
             var hi = lab.reference_high != null ? parseFloat(lab.reference_high) : null;
+            var shown = LabResults.resultText(lab, true);
+            var row = list.append("div").attr("class", "dash-row");
+            row.append("div").attr("class", "dash-row-name").text(lab.test_name || lab.name || "?");
 
-            svg.append("text").attr("x", lW - 6).attr("y", yPos + 18)
-                .attr("text-anchor", "end").attr("fill", self.colors.text).attr("font-size", "11px")
-                .text(name.length > 12 ? name.substring(0, 12) + "…" : name);
-
-            if (lo !== null && hi !== null && val !== null && !isNaN(lo) && !isNaN(hi)) {
-                var margin = (hi - lo) * 0.4;
-                var scale = d3.scaleLinear()
-                    .domain([lo - margin, hi + margin]).range([0, bW]).clamp(true);
-
-                svg.append("rect").attr("x", lW).attr("y", yPos + 10)
-                    .attr("width", bW).attr("height", 10).attr("fill", "#1f1f1f");
-                svg.append("rect")
-                    .attr("x", lW + scale(lo)).attr("y", yPos + 10)
-                    .attr("width", Math.max(scale(hi) - scale(lo), 4)).attr("height", 10)
-                    .attr("fill", "rgba(72,168,120,0.18)");
-
-                var inRange = val >= lo && val <= hi;
-                svg.append("circle")
-                    .attr("cx", lW + scale(val)).attr("cy", yPos + 15).attr("r", 6)
-                    .attr("fill", inRange ? self.colors.inRange : self.colors.outRange)
-                    .attr("stroke", self.colors.bg).attr("stroke-width", 2);
-                svg.append("text").attr("x", lW + bW + 6).attr("y", yPos + 18)
-                    .attr("fill", inRange ? self.colors.inRange : self.colors.outRange)
-                    .attr("font-size", "11px").attr("font-weight", "600")
-                    .text(LabResults.resultText(lab, true));
+            if (lo !== null && hi !== null && val !== null && !isNaN(lo) && !isNaN(hi) && hi > lo) {
+                // The range is the middle of the track; far outside stays on its end
+                var at = Math.min(Math.max(((val - lo) / (hi - lo) + 0.4) / 1.8, 0), 1) * 100;
+                var color = val >= lo && val <= hi ? self.colors.inRange : self.colors.outRange;
+                var track = row.append("div").attr("class", "dash-row-track dash-row-range");
+                track.append("div").attr("class", "dash-range-band");
+                track.append("div").attr("class", "dash-range-dot").attr("style", "left:" + at + "%; background:" + color);
+                row.append("div").attr("class", "dash-row-value").text(shown);
             } else {
-                var shown = LabResults.resultText(lab, true);
                 var flagShown = LabResults.flagText(lab.flag, true);
                 // A flag the result already says ("Non-reactive") is not repeated.
                 if (LabResults.labFlag(lab) && shown.toLowerCase().indexOf(flagShown.toLowerCase()) === -1) {
                     shown += " (" + flagShown + ")";
                 }
-                svg.append("text").attr("x", lW).attr("y", yPos + 18)
-                    .attr("fill", self.colors.text).attr("font-size", "11px")
-                    .text(shown);
+                row.append("div").attr("class", "dash-row-value dash-row-words").text(shown);
             }
         });
     },
 
     // ══════════════════════════════════════════════════════
-    //  SEVERITY BAR — gradient stacked horizontal + legend
+    //  SEVERITY BAR — shares of the whole; the donut's legend names them
     // ══════════════════════════════════════════════════════
 
     renderSeverityBar: function(containerId, counts) {
-        if (typeof d3 === "undefined") return;
         var el = document.getElementById(containerId);
-        if (!el) return;
+        if (!el || typeof d3 === "undefined") return;
         this._clear(el);
-
-        var total = (counts.critical || 0) + (counts.high || 0) + (counts.moderate || 0) + (counts.low || 0);
-        if (total === 0) return;
         var self = this;
-
-        var W = el.clientWidth || 280;
-        var svg = d3.select(el).append("svg")
-            .attr("width", W).attr("height", 32)
-            .attr("viewBox", "0 0 " + W + " 32");
-        var defs = svg.append("defs");
-
-        var segs = [
-            { key: "Critical", n: counts.critical || 0, g: self.severityGrad.critical, c: self.severityFlat.critical },
-            { key: "High", n: counts.high || 0, g: self.severityGrad.high, c: self.severityFlat.high },
-            { key: "Moderate", n: counts.moderate || 0, g: self.severityGrad.moderate, c: self.severityFlat.moderate },
-            { key: "Low", n: counts.low || 0, g: self.severityGrad.low, c: self.severityFlat.low },
-        ];
-
-        var x = 0;
-        segs.forEach(function(s, i) {
-            if (!s.n) return;
-            var sw = (s.n / total) * W;
-            var gradRef = self._grad(defs, "sev-" + i, s.g[0], s.g[1], false);
-            svg.append("rect").attr("x", x).attr("y", 0)
-                .attr("width", Math.max(sw, 3)).attr("height", 14).attr("fill", gradRef);
-            x += sw;
-        });
-
-        var lx = 0;
-        segs.forEach(function(s) {
-            if (!s.n) return;
-            svg.append("rect").attr("x", lx).attr("y", 22).attr("width", 8).attr("height", 8).attr("fill", s.c);
-            svg.append("text").attr("x", lx + 12).attr("y", 29)
-                .attr("fill", self.colors.text).attr("font-size", "10px")
-                .text(s.n + " " + s.key);
-            lx += 12 + (s.n + " " + s.key).length * 6 + 14;
+        var bar = d3.select(el).append("div").attr("class", "dash-severity-bar").attr("aria-hidden", "true");
+        ["critical", "high", "moderate", "low"].forEach(function(key) {
+            if (counts[key]) bar.append("div").attr("style", "flex:" + counts[key] + "; background:" + self.severity[key]);
         });
     },
 };
