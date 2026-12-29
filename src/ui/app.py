@@ -37,6 +37,7 @@ BASE_DIR = Path(__file__).resolve().parent.parent.parent
 if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
 
+from src.analysis.flag_questions import gaps_by_test, lab_flags, question_for_flag, question_for_gap
 from src.models import is_negated_status
 from src.standardization.record_categories import (
     is_flagged,
@@ -2364,14 +2365,24 @@ def _normalize_flag(flag):
     return normalized
 
 
+def _with_question(flag, timeline, asked):
+    """The flag with its question for the doctor, and whether the visit prep holds it."""
+    question = question_for_flag(flag, timeline)
+    return {**flag, "question_for_doctor": question, "in_visit_prep": question in asked}
+
+
 @app.route("/api/flags")
 def get_flags():
     """Get clinical flags and patterns, including missing negative gaps."""
     if not _profile_data:
         return jsonify([])
 
+    from src.analysis.visit_prep import VisitPrepGenerator
+
     analysis = _profile_data.get("analysis", {})
+    timeline = _profile_data.get("clinical_timeline") or {}
     flags = list(analysis.get("flags", []))
+    flags.extend(lab_flags(timeline, flags))
 
     # Append missing-negative monitoring gaps as moderate flags
     try:
@@ -2380,20 +2391,21 @@ def get_flags():
         detector = MissingNegativeDetector()
         gaps = detector.analyze(_profile_data)
 
-        for gap in gaps:
+        for gap in gaps_by_test(gaps):
             status_label = (
-                "Never tested" if gap["status"] == "never_tested"
+                "Not found in your records" if gap["status"] == "never_tested"
                 else f"Overdue by ~{gap.get('months_overdue', '?')} months"
             )
             flags.append({
                 "severity": gap["severity"],
                 "category": "Monitoring Gap",
-                "title": f"{gap['missing_test']} — {gap['condition']}",
+                "title": f"{gap['missing_test']} — {', '.join(gap['conditions'])}",
                 "description": gap["recommendation"],
                 "evidence": [
                     f"Status: {status_label}",
                     f"Expected: {gap['expected_frequency']}",
                 ],
+                "question_for_doctor": question_for_gap(gap),
             })
     except Exception as e:
         logger.debug(
@@ -2431,7 +2443,6 @@ def get_flags():
     try:
         from src.analysis.imaging_findings import normalize_findings
 
-        timeline = _profile_data.get("clinical_timeline", {})
         for study in timeline.get("imaging", []):
             for finding in normalize_findings(study.get("findings")):
                 radiomic = finding.get("radiomic_features") or {}
@@ -2454,8 +2465,9 @@ def get_flags():
         )
 
     source_index = _record_source_index(_profile_data)
+    asked = VisitPrepGenerator().asked(_profile_data)
     return jsonify([
-        _enrich_finding_metadata(_normalize_flag(flag), source_index)
+        _enrich_finding_metadata(_with_question(_normalize_flag(flag), timeline, asked), source_index)
         for flag in flags
     ])
 
@@ -4121,7 +4133,11 @@ def visit_prep():
     try:
         from src.analysis.visit_prep import VisitPrepGenerator
 
-        return jsonify(_visit_prep_sections(VisitPrepGenerator()))
+        from src.report.lab_charts import MAX_CHARTS, series
+
+        sections = _visit_prep_sections(VisitPrepGenerator())
+        labs = ((_profile_data or {}).get("clinical_timeline") or {}).get("labs")
+        return jsonify({**sections, "chart_count": min(len(series(labs)), MAX_CHARTS)})
 
     except Exception as e:
         logger.error("Visit prep failed (error_type=%s)", type(e).__name__)
@@ -4141,6 +4157,7 @@ def visit_prep_download():
         sections = _visit_prep_sections(generator)
 
         REPORTS_DIR.mkdir(parents=True, exist_ok=True)
+        sections["lab_history"] = ((_profile_data or {}).get("clinical_timeline") or {}).get("labs") or []
         output_path = REPORTS_DIR / f"visit_prep_{int(time.time())}.docx"
         generator.generate_docx(sections, output_path)
 

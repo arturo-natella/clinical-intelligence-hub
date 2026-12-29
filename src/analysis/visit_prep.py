@@ -19,6 +19,7 @@ from datetime import datetime, date, timedelta
 from pathlib import Path
 from typing import Optional
 
+from src.analysis.flag_questions import gaps_by_test, question_for_flag, question_for_gap
 from src.analysis.symptom_analytics import part_of_day, standout
 from src.local_llm import call_local_text_model
 from src.standardization.record_categories import (
@@ -195,8 +196,8 @@ class VisitPrepGenerator:
                 })
 
         # From clinical flags — prefer the tailored per-flag question when the
-        # analysis wrote one; fall back to the generic template only for
-        # high/critical flags without one.
+        # analysis wrote one; high and critical flags without one get a question
+        # made from the record. The others are added from the Flags page.
         for flag in analysis.get("flags", []):
             tailored = str(flag.get("question_for_doctor") or "").strip()
             if tailored:
@@ -204,13 +205,7 @@ class VisitPrepGenerator:
                 continue
             sev = flag.get("severity", "").lower()
             if sev in ("high", "critical"):
-                questions.append({
-                    "source": "flag",
-                    "question": (
-                        f"Regarding the flagged finding: {flag.get('title', '')}"
-                        f" — what should I know?"
-                    ),
-                })
+                questions.append({"source": "flag", "question": question_for_flag(flag, timeline)})
 
         # From counter-evidence
         symptoms = timeline.get("symptoms", [])
@@ -238,27 +233,8 @@ class VisitPrepGenerator:
                 detector = MissingNegativeDetector()
                 gaps = detector.analyze(profile_data)
 
-                for gap in gaps:
-                    if gap["status"] == "never_tested":
-                        questions.append({
-                            "source": "monitoring_gap",
-                            "question": (
-                                f"I have {gap['condition'].lower()} but I don't "
-                                f"see a {gap['missing_test']} in my records. "
-                                f"Should we schedule one? It's typically done "
-                                f"{gap['expected_frequency']}."
-                            ),
-                        })
-                    else:
-                        questions.append({
-                            "source": "monitoring_gap",
-                            "question": (
-                                f"My last {gap['missing_test']} for "
-                                f"{gap['condition'].lower()} monitoring was "
-                                f"~{gap.get('months_overdue', '?')} months "
-                                f"overdue. Should we recheck?"
-                            ),
-                        })
+                for gap in gaps_by_test(gaps):
+                    questions.append({"source": "monitoring_gap", "question": question_for_gap(gap)})
             except Exception as e:
                 logger.debug(
                     "Missing-negative analysis failed in visit prep "
@@ -267,6 +243,13 @@ class VisitPrepGenerator:
                 )
 
         return questions
+
+    def asked(self, profile_data: dict) -> set:
+        """The text of every question the visit prep holds."""
+        questions = self._questions_to_ask(
+            profile_data.get("analysis") or {}, profile_data.get("clinical_timeline") or {}, profile_data)
+        return {str(q["question"].get("question") or "") if isinstance(q["question"], dict) else q["question"]
+                for q in questions}
 
     # ── Section 5: Medication Review ─────────────────────
 
@@ -283,6 +266,7 @@ class VisitPrepGenerator:
                 if drug_lower not in ix_map:
                     ix_map[drug_lower] = []
                 ix_map[drug_lower].append({
+                    "drugs": " + ".join(d for d in (ix.get("drug_a"), ix.get("drug_b") or ix.get("gene")) if d),
                     "severity": ix.get("severity"),
                     "description": ix.get("description"),
                 })
@@ -516,6 +500,7 @@ class VisitPrepGenerator:
         except ImportError:
             logger.error("python-docx not installed")
             raise
+        from src.report.lab_charts import CONVERSATION_STARTER, add_lab_charts
 
         doc = Document()
 
@@ -534,6 +519,7 @@ class VisitPrepGenerator:
         run = p.add_run(f"Generated: {generated[:10]}")
         run.font.size = Pt(10)
         run.font.color.rgb = RGBColor(128, 128, 128)
+        doc.add_paragraph(CONVERSATION_STARTER).alignment = WD_ALIGN_PARAGRAPH.CENTER
 
         # Narrative (if available)
         narrative = sections.get("narrative")
@@ -596,9 +582,12 @@ class VisitPrepGenerator:
                 row = table.add_row().cells
                 row[0].text = lab.get("name", "")
                 row[1].text = lab.get("result") or lab_result_text(lab)
-                row[2].text = lab.get("flag", "")
+                row[2].text = {"h": "High", "l": "Low"}.get(lab.get("flag", ""), lab.get("flag", ""))
                 row[3].text = lab.get("trend") or "—"
                 row[4].text = lab.get("test_date", "") or "—"
+
+        # Section 3b: every test's course, one page of charts
+        add_lab_charts(doc, sections.get("lab_history"))
 
         # Section 4: Medication Review
         meds = sections.get("medications", [])
@@ -611,6 +600,7 @@ class VisitPrepGenerator:
             hdr[1].text = "Dosage"
             hdr[2].text = "Frequency"
             hdr[3].text = "For"
+            warnings = {}  # each once, though both medicines carry it
             for med in meds:
                 row = table.add_row().cells
                 row[0].text = med.get("name", "")
@@ -618,13 +608,14 @@ class VisitPrepGenerator:
                 row[2].text = med.get("frequency", "")
                 row[3].text = med.get("reason", "")
 
-                # Flag interactions
                 for ix in med.get("interactions", []):
-                    p = doc.add_paragraph(style="List Bullet")
-                    run = p.add_run(
-                        f"⚠ Interaction: {ix.get('description', '')}"
-                    )
-                    run.font.color.rgb = RGBColor(200, 80, 60)
+                    warnings[ix.get("drugs", ""), ix.get("description") or ""] = True
+            for drugs, description in warnings:
+                p = doc.add_paragraph(style="List Bullet")
+                run = p.add_run(f"⚠ {drugs}: ")
+                run.bold = True
+                run.font.color.rgb = RGBColor(200, 80, 60)
+                p.add_run(description)
 
         # Section 5: Counter-Evidence Summary (THE KILLER SECTION)
         evidence = sections.get("counter_evidence", [])

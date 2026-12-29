@@ -17,7 +17,7 @@ psutil>=5.9                    # Memory monitoring for model manager
 PyMuPDF>=1.24                  # PDF text extraction
 python-docx>=1.1               # Word document report generation
 pydicom>=2.4                   # DICOM medical image files
-Pillow>=10.0                   # Image processing for OCR preprocessing
+Pillow>=10.1                   # Image processing for OCR preprocessing
 fhir.resources>=7.0            # FHIR JSON bundle parsing
 
 # ── OCR ─────────────────────────────────────────

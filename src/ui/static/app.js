@@ -1550,7 +1550,7 @@ var App = {
                         nameCell.textContent = test.title || test.missing_test || "—";
                         nameCell.style.color = "var(--text-primary)";
                         var statusCell = document.createElement("span");
-                        statusCell.textContent = "OVERDUE";
+                        statusCell.textContent = /overdue/i.test(nameCell.textContent) ? "OVERDUE" : "NOT IN RECORDS";
                         statusCell.style.cssText = "font-size:12px; font-weight:600; padding:2px 8px; border-radius:4px; background:rgba(240,197,80,0.15); color:#f0c550;";
                         testRow.appendChild(nameCell); testRow.appendChild(statusCell);
                         overdueEl.appendChild(testRow);
@@ -2316,6 +2316,26 @@ var App = {
 
     // ── Flags & Patterns ──────────────────────────────
 
+    _IN_VISIT_PREP: ' <span class="badge badge-info" style="margin-left:6px; font-size:12px; vertical-align:middle;">in Visit Prep</span>',
+
+    addFlagQuestion: async function(index, button) {
+        var flag = App._flagsShown[index];
+        button.disabled = true;
+        button.textContent = "Adding\u2026";
+        try {
+            await api("/api/questions", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ question: flag.question_for_doctor, context: flag.title || "",
+                                       priority: (flag.severity || "moderate").toLowerCase(), source: "flag" }),
+            });
+            button.outerHTML = App._IN_VISIT_PREP;
+        } catch (e) {
+            button.disabled = false;
+            button.textContent = "Couldn't add it. Try again";
+        }
+    },
+
     loadFlags: async function() {
         try {
             var flags = await api("/api/flags");
@@ -2328,11 +2348,13 @@ var App = {
 
             // Sort by severity
             var order = { critical: 0, high: 1, moderate: 2, low: 3, info: 4 };
-            var sorted = flags.slice().sort(function(a, b) {
-                return (order[(a.severity || "info").toLowerCase()] || 4) -
-                       (order[(b.severity || "info").toLowerCase()] || 4);
-            });
+            var rank = function(flag) {
+                var at = order[(flag.severity || "info").toLowerCase()];
+                return at === undefined ? 4 : at;  // critical is 0, so no "|| 4" here
+            };
+            var sorted = flags.slice().sort(function(a, b) { return rank(a) - rank(b); });
 
+            App._flagsShown = sorted;
             var html = "";
             for (var i = 0; i < sorted.length; i++) {
                 var f = sorted[i];
@@ -2350,13 +2372,17 @@ var App = {
                     questionHtml = '<div style="margin-top:10px; padding:10px 14px; background:rgba(94,140,255,0.07); border-left:3px solid var(--accent-blue, #5b8cff); border-radius:4px; font-size:14px; line-height:1.5;">'
                         + '<span style="font-weight:600;">Ask your doctor: </span>'
                         + escapeHtml(f.question_for_doctor)
-                        + ' <span class="badge badge-info" style="margin-left:6px; font-size:12px; vertical-align:middle;">in Visit Prep</span>'
+                        + (f.in_visit_prep ? App._IN_VISIT_PREP
+                            : ' <button class="btn btn-sm btn-outline" style="margin-left:6px;" '
+                              + 'onclick="App.addFlagQuestion(' + i + ', this)">Add to Visit Prep</button>')
                         + "</div>";
                 }
 
                 html += '<div style="padding:16px 0; border-bottom:1px solid var(--border-faint);">'
                     + '<div style="display:flex; flex-wrap:wrap; align-items:center; gap:6px 12px; margin-bottom:8px;">'
-                    + severityBadge(f.severity)
+                    + (f.severity_label
+                        ? '<span class="badge badge-moderate">' + escapeHtml(f.severity_label.toUpperCase()) + "</span>"
+                        : severityBadge(f.severity))
                     + '<span class="badge badge-info">' + escapeHtml(f.category || "") + "</span>"
                     + '<strong style="font-size:15px;">' + escapeHtml(f.title || "") + "</strong>"
                     + "</div>"
@@ -3405,6 +3431,14 @@ var App = {
 
     _renderVisitPrep: function(container, data) {
         var self = this;
+
+        if (data.chart_count) {
+            var charts = document.createElement("p");
+            charts.style.cssText = "margin:0 0 16px; color:var(--text-secondary); font-size:14px;";
+            charts.textContent = "The Word file also has a page of charts for your doctor: "
+                + data.chart_count + (data.chart_count === 1 ? " lab test" : " lab tests") + " over time.";
+            container.appendChild(charts);
+        }
 
         // Narrative summary (if Gemini generated one)
         if (data.narrative) {
