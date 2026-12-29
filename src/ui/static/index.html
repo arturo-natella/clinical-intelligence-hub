@@ -1,8 +1,10 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
+    <link rel="icon" href="data:,">
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="color-scheme" content="dark">
     <title>Clinical Intelligence Hub</title>
     <link rel="stylesheet" href="/styles.css">
 
@@ -36,7 +38,7 @@
         <p style="text-align:center; color:var(--text-secondary); margin-bottom:20px; font-size:14px;">
             Enter your passphrase to unlock the vault
         </p>
-        <input type="password" id="passphrase-input" placeholder="Passphrase" autofocus>
+        <input type="password" id="passphrase-input" aria-label="Passphrase" placeholder="Passphrase" autofocus>
         <div id="passphrase-error" class="modal-error"></div>
         <button class="btn btn-primary" style="width:100%;" onclick="App.unlock()">
             Unlock
@@ -45,7 +47,7 @@
             First time? Enter any passphrase to create your vault.
         </p>
         <p style="text-align:center; margin-top:8px;">
-            <a href="#" id="reset-vault-link" style="color:var(--text-muted); font-size:11px; text-decoration:underline;"
+            <a href="#" id="reset-vault-link" style="color:var(--text-muted); font-size:12px; text-decoration:underline;"
                onclick="App.resetVault(); return false;">Forgot passphrase? Reset vault</a>
         </p>
     </div>
@@ -63,7 +65,7 @@
         <div id="profile-list" style="max-height:280px; overflow-y:auto; margin-bottom:16px;"></div>
         <div style="border-top:1px solid var(--border-muted); padding-top:16px;">
             <div style="display:flex; gap:8px;">
-                <input type="text" id="new-profile-name" placeholder="New profile name" style="flex:1; padding:10px 14px; border-radius:var(--radius-sm); border:1px solid var(--border-muted); background:var(--bg-card); color:var(--text-primary); font-size:14px;">
+                <input type="text" id="new-profile-name" aria-label="New profile name" placeholder="New profile name" style="flex:1;">
                 <button class="btn btn-primary" onclick="App.createProfile()" style="white-space:nowrap;">Create</button>
             </div>
         </div>
@@ -75,9 +77,13 @@
      Sidebar Navigation
      ═══════════════════════════════════════════════════════ -->
 <nav id="sidebar" aria-label="Main navigation" class="fixed left-0 top-0 h-screen w-56 bg-surface-secondary border-r border-border-faint flex flex-col z-50 transition-all duration-200" style="display:none;">
-    <!-- Brand -->
+    <!-- Brand; folded to its icons, the list opens with this button -->
     <div class="px-4 py-5 border-b border-border-faint">
         <div class="text-lg font-semibold text-white tracking-tight">Clinical Intelligence Hub</div>
+        <button type="button" id="sidebar-menu-btn" onclick="App.toggleSidebar();" aria-expanded="true" aria-controls="sidebar">
+            <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-width="1.8" d="M4 7h16M4 12h16M4 17h16"/></svg>
+            Menu
+        </button>
     </div>
 
     <!-- Active Profile Indicator -->
@@ -89,13 +95,13 @@
             <svg class="w-4 h-4" style="color:var(--accent-primary); flex-shrink:0;" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M15.75 6a3.75 3.75 0 11-7.5 0 3.75 3.75 0 017.5 0zM4.501 20.118a7.5 7.5 0 0114.998 0A17.933 17.933 0 0112 21.75c-2.676 0-5.216-.584-7.499-1.632z"/></svg>
             <div style="min-width:0;">
                 <div id="profile-name-display" style="font-size:13px; font-weight:500; color:var(--text-primary); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">No profile</div>
-                <div id="profile-action-display" style="font-size:11px; color:var(--text-muted);">Create or switch</div>
+                <div id="profile-action-display" style="font-size:12px; color:var(--text-muted);">Create or switch</div>
             </div>
         </div>
     </button>
 
     <!-- Nav items -->
-    <div class="flex-1 overflow-y-auto py-3 space-y-1 px-2">
+    <div id="sidebar-list" class="flex-1 overflow-y-auto pt-3 space-y-1 px-2">
         <button class="sidebar-item active" data-view="dashboard" aria-label="Dashboard" aria-current="page">
             <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-4 0a1 1 0 01-1-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 01-1 1"/></svg>
             <span class="sidebar-label">Dashboard</span>
@@ -167,7 +173,7 @@
     </div>
 
     <!-- Collapse toggle -->
-    <div class="px-2 py-3 border-t border-border-faint">
+    <div class="px-2 py-1 border-t border-border-faint">
         <button id="sidebar-collapse-btn" class="sidebar-item w-full" onclick="App.toggleSidebar();" aria-label="Collapse sidebar">
             <svg class="w-5 h-5 transition-transform" id="sidebar-collapse-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M18.75 19.5l-7.5-7.5 7.5-7.5m-6 15L5.25 12l7.5-7.5"/></svg>
             <span class="sidebar-label">Collapse</span>
@@ -175,7 +181,7 @@
     </div>
 
     <!-- Text size -->
-    <div class="px-2 py-3 border-t border-border-faint">
+    <div class="px-2 py-1 border-t border-border-faint">
         <button id="text-size-btn" class="sidebar-item w-full" onclick="App.cycleTextSize();" aria-label="Text size: Standard — press to change">
             <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M3 18L8 6l5 12M4.6 14h6.8M14 18l3.5-8 3.5 8M15.4 15.5h4.2"/></svg>
             <span class="sidebar-label" id="text-size-label">Text Size: Standard</span>
@@ -183,7 +189,7 @@
     </div>
 
     <!-- Settings at bottom -->
-    <div class="px-2 py-3 border-t border-border-faint">
+    <div class="px-2 py-1 border-t border-border-faint">
         <button class="sidebar-item w-full" onclick="App.showSettings();" aria-label="Settings">
             <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M9.594 3.94c.09-.542.56-.94 1.11-.94h2.593c.55 0 1.02.398 1.11.94l.213 1.281c.063.374.313.686.645.87.074.04.147.083.22.127.324.196.72.257 1.075.124l1.217-.456a1.125 1.125 0 011.37.49l1.296 2.247a1.125 1.125 0 01-.26 1.431l-1.003.827c-.293.24-.438.613-.431.992a6.759 6.759 0 010 .255c-.007.378.138.75.43.99l1.005.828c.424.35.534.954.26 1.43l-1.298 2.247a1.125 1.125 0 01-1.369.491l-1.217-.456c-.355-.133-.75-.072-1.076.124a6.57 6.57 0 01-.22.128c-.331.183-.581.495-.644.869l-.213 1.28c-.09.543-.56.941-1.11.941h-2.594c-.55 0-1.02-.398-1.11-.94l-.213-1.281c-.062-.374-.312-.686-.644-.87a6.52 6.52 0 01-.22-.127c-.325-.196-.72-.257-1.076-.124l-1.217.456a1.125 1.125 0 01-1.369-.49l-1.297-2.247a1.125 1.125 0 01.26-1.431l1.004-.827c.292-.24.437-.613.43-.992a6.932 6.932 0 010-.255c.007-.378-.138-.75-.43-.99l-1.004-.828a1.125 1.125 0 01-.26-1.43l1.297-2.247a1.125 1.125 0 011.37-.491l1.216.456c.356.133.751.072 1.076-.124.072-.044.146-.087.22-.128.332-.183.582-.495.644-.869l.214-1.281z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
             <span class="sidebar-label">Settings</span>
@@ -197,8 +203,8 @@
 <main id="main-content" class="ml-56 transition-all duration-200 min-h-screen p-6" style="display:none;">
 
     <div id="demo-mode-banner" role="status" aria-live="polite"
-         style="display:none; position:sticky; top:12px; z-index:45; margin-bottom:18px; padding:16px 18px; border:2px solid var(--accent-amethyst); border-radius:var(--radius-sm); background:rgba(24,20,34,0.97); box-shadow:0 8px 28px rgba(0,0,0,0.35); align-items:center; gap:16px; flex-wrap:wrap;">
-        <div style="flex:1; min-width:260px;">
+         style="display:none; position:sticky; top:12px; z-index:45; margin-bottom:18px; padding:12px 18px; border:2px solid var(--accent-amethyst); border-radius:var(--radius-sm); background:rgba(24,20,34,0.97); box-shadow:0 8px 28px rgba(0,0,0,0.35); align-items:center; gap:16px; flex-wrap:wrap;">
+        <div style="flex:1 1 200px; min-width:0;">
             <div id="demo-mode-title" style="font-size:16px; font-weight:700; color:var(--accent-amethyst); letter-spacing:0.02em;">
                 SAMPLE PATIENT — NOT YOUR MEDICAL RECORD
             </div>
@@ -207,7 +213,7 @@
             </div>
         </div>
         <button id="demo-mode-exit" class="btn btn-outline" onclick="App.exitDemoData();"
-                style="border-color:var(--accent-amethyst); color:var(--accent-amethyst); white-space:nowrap;">
+                style="border-color:var(--accent-amethyst); color:var(--accent-amethyst);">
             Exit Sample and Restore My Profile
         </button>
     </div>
@@ -220,8 +226,8 @@
              ╚═══════════════════════════════════════════════════╝ -->
         <!-- Clinical Summary — the plain-language anchor, first thing read -->
         <div class="dash-summary">
-            <div style="display:flex; gap:16px; align-items:flex-start;">
-                <div style="flex:1; min-width:0;">
+            <div style="display:flex; flex-wrap:wrap; gap:16px; align-items:flex-start;">
+                <div style="flex:1 1 380px; min-width:0;">
                     <div class="dash-eyebrow">Clinical Summary</div>
                     <div id="dash-ai-narrative" class="dash-summary-text">
                         Upload and analyze your records to see a personalized health summary here.
@@ -269,7 +275,7 @@
                     <div class="dash-kpi-value" id="kpi-dx-count">—</div>
                     <div class="dash-kpi-unit">diagnoses</div>
                 </div>
-                <button type="button" class="conditions-link" onclick="Conditions.showAll();">View all conditions →</button>
+                <button type="button" class="conditions-link" onclick="Conditions.showAll();">View all conditions&nbsp;→</button>
             </div>
 
             <div class="dash-kpi">
@@ -334,7 +340,7 @@
                 <div class="dash-eyebrow">Conditions</div>
                 <div id="dash-dx-chart">Loading conditions…</div>
                 <p id="dash-dx-preview-count" class="conditions-muted"></p>
-                <button type="button" class="btn btn-outline conditions-view-all" onclick="Conditions.showAll();">View all conditions →</button>
+                <button type="button" class="btn btn-outline conditions-view-all" onclick="Conditions.showAll();">View all conditions&nbsp;→</button>
             </div>
 
             <!-- Symptoms — bar chart -->
@@ -427,7 +433,7 @@
                             onclick="App.downloadEncryptedBackup();" disabled>
                         Download Encrypted Parsed-Data Backup
                     </button>
-                    <span style="font-size:11px; color:var(--text-muted); max-width:300px; text-align:right;">
+                    <span style="font-size:13px; color:var(--text-muted); max-width:300px; text-align:right;">
                         Encrypted with your vault passphrase; no plaintext medical JSON is written to disk.
                     </span>
                 </div>
@@ -567,7 +573,7 @@
                 </div>
             </div>
             <div id="timeline-detail-panel" class="tl-detail-panel">
-                <div class="tl-detail-empty">Click a dot to see the details for that event.</div>
+                <div class="tl-detail-empty">Press a dot to see its details, or List above to read everything.</div>
             </div>
             <!-- Legacy list view (hidden by default) -->
             <div id="timeline-list" style="display:none;">
@@ -585,9 +591,10 @@
             <button class="symptom-subtab active" data-subtab="tracker" onclick="Symptoms.switchTab('tracker')">Tracker</button>
             <button class="symptom-subtab" data-subtab="patterns" onclick="Symptoms.switchTab('patterns')">Patterns</button>
             <button class="symptom-subtab" data-subtab="analytics" onclick="Symptoms.switchTab('analytics')">Analytics</button>
-            <div style="flex:1;"></div>
-            <button class="btn btn-secondary btn-sm" onclick="App.prepareForVisit();">📋 Visit Prep</button>
-            <button class="btn btn-primary btn-sm" onclick="Symptoms.openAddSymptom();">+ Track New Symptom</button>
+            <div style="display:flex; gap:8px; margin-left:auto;">
+                <button class="btn btn-secondary btn-sm" onclick="App.prepareForVisit();">📋 Visit Prep</button>
+                <button class="btn btn-primary btn-sm" onclick="Symptoms.openAddSymptom();">+ Track New Symptom</button>
+            </div>
         </div>
 
         <!-- Tracker sub-tab -->
@@ -678,10 +685,10 @@
     <div id="view-medications" class="view">
         <div class="card">
             <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:12px;">
-                <div class="card-title" style="margin-bottom:0;">Active Medications</div>
+                <div class="card-title" style="margin-bottom:0;">Medications</div>
                 <button class="btn btn-sm btn-outline" id="pgx-btn" title="See how your genes interact with your medications" onclick="PgxMap.open();" style="color:var(--accent-amethyst); border-color:var(--accent-amethyst);">PGx Collision Map</button>
             </div>
-            <table class="data-table" id="meds-active-table">
+            <div class="table-fit"><table class="data-table" id="meds-active-table">
                 <thead>
                     <tr>
                         <th>Medication</th>
@@ -695,7 +702,7 @@
                 <tbody id="meds-active-body">
                     <tr><td colspan="6" style="text-align:center; color:var(--text-muted);">No data yet</td></tr>
                 </tbody>
-            </table>
+            </table></div>
         </div>
         <div class="card" id="interactions-card" style="display:none;">
             <div class="card-title">Drug Interactions</div>
@@ -710,10 +717,10 @@
                 <div class="card-title" style="margin-bottom:0;">Lab Results</div>
                 <div style="display:flex; gap:8px;">
                     <button class="btn btn-sm btn-outline" id="trajectory-btn" title="See how your lab values are trending over time" onclick="Trajectories.open();" style="color:var(--accent-bluetron); border-color:var(--accent-bluetron);">Trajectories</button>
-                    <button class="btn btn-sm btn-outline" id="cascade-btn" title="See how your abnormal lab values cascade into downstream effects" onclick="BiomarkerCascades.open();" style="color:var(--accent-crimson); border-color:var(--accent-crimson);">Biomarker Cascades</button>
+                    <button class="btn btn-sm btn-outline" id="cascade-btn" title="See how your abnormal lab values cascade into downstream effects" onclick="BiomarkerCascades.open();">Biomarker Cascades</button>
                 </div>
             </div>
-            <table class="data-table">
+            <div class="table-fit"><table class="data-table">
                 <thead>
                     <tr>
                         <th>Test</th>
@@ -727,7 +734,7 @@
                 <tbody id="labs-body">
                     <tr><td colspan="6" style="text-align:center; color:var(--text-muted);">No data yet</td></tr>
                 </tbody>
-            </table>
+            </table></div>
         </div>
     </div>
 
@@ -747,7 +754,7 @@
     <div id="view-genetics" class="view">
         <div class="card">
             <div class="card-title">Genetic Profile</div>
-            <table class="data-table">
+            <div class="table-fit"><table class="data-table">
                 <thead>
                     <tr>
                         <th>Gene</th>
@@ -760,7 +767,7 @@
                 <tbody id="genetics-body">
                     <tr><td colspan="5" style="text-align:center; color:var(--text-muted);">No genetic data yet</td></tr>
                 </tbody>
-            </table>
+            </table></div>
         </div>
     </div>
 
@@ -816,14 +823,14 @@
             </div>
             <div id="env-sync-status" style="display:none; margin-bottom:14px; font-size:13px; color:var(--text-secondary);"></div>
             <div id="env-analysis-focus" style="display:none; margin-bottom:18px; padding:14px 16px; border-radius:12px; border:1px solid var(--border-faint); background:rgba(255,255,255,0.02);">
-                <div style="font-size:11px; letter-spacing:0.08em; text-transform:uppercase; color:var(--text-muted); margin-bottom:8px;">
+                <div style="font-size:12px; letter-spacing:0.08em; text-transform:uppercase; color:var(--text-muted); margin-bottom:8px;">
                     Exposure Lens
                 </div>
                 <div id="env-analysis-focus-text" style="font-size:14px; color:var(--text-secondary); line-height:1.6;"></div>
                 <div id="env-analysis-domains" style="display:flex; flex-wrap:wrap; gap:8px; margin-top:10px;"></div>
             </div>
             <div id="env-personalized" class="mb-6">
-                <div class="text-sm font-medium mb-2" style="color:var(--heat);">Personalized to Your Health Profile</div>
+                <div class="text-sm font-medium mb-2" style="color:var(--text-primary);">Personalized to Your Health Profile</div>
                 <div id="env-personalized-list"></div>
             </div>
             <div id="env-regional">
@@ -850,10 +857,10 @@
                 <button class="btn btn-primary btn-sm" onclick="Tracker.toggleForm();" id="tracker-form-toggle">+ New Entry</button>
             </div>
             <div id="tracker-form" style="display:none;">
-                <div style="display:grid; grid-template-columns:1fr 1fr 1fr auto; gap:12px; align-items:end;">
+                <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:14px; align-items:end;">
                     <div>
-                        <label style="font-size:11px; color:var(--text-muted); display:block; margin-bottom:4px;">Vital Type</label>
-                        <select id="tracker-type" class="bg-surface-raised border border-border-muted rounded-gnome-sm px-3 py-2 text-white text-sm w-full" style="background:var(--bg-raised); color:var(--text-primary); border:1px solid var(--border-muted); border-radius:8px; padding:8px 12px; font-size:13px;">
+                        <label class="form-label" for="tracker-type">Vital Type</label>
+                        <select id="tracker-type" class="form-input">
                             <option value="blood_pressure_sys">BP Systolic (mmHg)</option>
                             <option value="blood_pressure_dia">BP Diastolic (mmHg)</option>
                             <option value="heart_rate">Heart Rate (bpm)</option>
@@ -865,14 +872,14 @@
                         </select>
                     </div>
                     <div>
-                        <label style="font-size:11px; color:var(--text-muted); display:block; margin-bottom:4px;">Value</label>
-                        <input id="tracker-value" type="number" step="0.1" placeholder="120" class="bg-surface-raised border border-border-muted rounded-gnome-sm px-3 py-2 text-white text-sm w-full" style="background:var(--bg-raised); color:var(--text-primary); border:1px solid var(--border-muted); border-radius:8px; padding:8px 12px; font-size:13px;">
+                        <label class="form-label" for="tracker-value">Value</label>
+                        <input id="tracker-value" type="number" step="0.1" placeholder="120" class="form-input">
                     </div>
                     <div>
-                        <label style="font-size:11px; color:var(--text-muted); display:block; margin-bottom:4px;">Notes (optional)</label>
-                        <input id="tracker-notes" type="text" placeholder="Before breakfast" class="bg-surface-raised border border-border-muted rounded-gnome-sm px-3 py-2 text-white text-sm w-full" style="background:var(--bg-raised); color:var(--text-primary); border:1px solid var(--border-muted); border-radius:8px; padding:8px 12px; font-size:13px;">
+                        <label class="form-label" for="tracker-notes">Notes (optional)</label>
+                        <input id="tracker-notes" type="text" placeholder="Before breakfast" class="form-input">
                     </div>
-                    <button class="btn btn-primary" onclick="Tracker.logEntry();" style="height:38px;">Log</button>
+                    <button class="btn btn-primary" onclick="Tracker.logEntry();" style="min-height:46px;">Log</button>
                 </div>
                 <div id="tracker-form-error" style="color:var(--accent-crimson); font-size:12px; margin-top:8px; display:none;"></div>
             </div>
@@ -897,10 +904,10 @@
 
     <!-- ── Chat ───────────────────────────────────────── -->
     <!-- Dashboard Chat Panel (docked right) -->
-    <div id="dashboard-chat" class="fixed right-0 top-0 h-screen w-80 bg-surface-card border-l border-border-faint flex flex-col z-40 transition-transform duration-200" style="transform:translateX(100%);">
+    <div id="dashboard-chat" inert class="fixed right-0 top-0 h-screen w-80 bg-surface-card border-l border-border-faint flex flex-col z-50 transition-transform duration-200" style="transform:translateX(100%);">
         <div class="p-4 border-b border-border-faint flex justify-between items-center">
             <span class="font-medium text-white">Clinical Assistant</span>
-            <button onclick="App.toggleDashboardChat();" class="text-gray-400 hover:text-white text-lg" style="background:none; border:none; cursor:pointer;">&times;</button>
+            <button onclick="App.toggleDashboardChat();" aria-label="Close" class="text-gray-400 hover:text-white text-2xl" style="background:none; border:none; cursor:pointer; width:40px; height:40px;">&times;</button>
         </div>
         <div class="flex-1 overflow-y-auto p-4" id="chat-messages">
             <div class="chat-message assistant">
@@ -911,8 +918,8 @@
         </div>
         <div class="p-4 border-t border-border-faint">
             <div style="display:flex; gap:8px;">
-                <input id="chat-input" type="text" class="flex-1 bg-surface-raised border border-border-muted rounded-gnome-sm px-3 py-2 text-white text-sm" placeholder="Ask about your records..." onkeydown="if(event.key==='Enter')App.sendChat();">
-                <button class="bg-heat text-white px-4 py-2 rounded-gnome-sm text-sm font-medium" style="border:none; cursor:pointer;" onclick="App.sendChat();">Send</button>
+                <input id="chat-input" type="text" aria-label="Ask about your records" class="flex-1 min-w-0 bg-surface-raised border border-border-muted rounded-gnome-sm px-3 py-2 text-white text-base" placeholder="Ask about your records..." onkeydown="if(event.key==='Enter')App.sendChat();">
+                <button class="btn btn-primary btn-sm" onclick="App.sendChat();">Send</button>
             </div>
         </div>
     </div>
@@ -977,11 +984,11 @@
             <div class="modal-title">Settings</div>
 
             <div style="margin-bottom:20px;">
-                <label style="font-size:14px; color:var(--text-secondary); display:block; margin-bottom:8px;">
+                <label for="setting-gemini-key" style="font-size:14px; color:var(--text-secondary); display:block; margin-bottom:8px;">
                     Google Gemini API Key
                 </label>
                 <input type="password" id="setting-gemini-key" placeholder="AIza..."
-                       style="width:100%; padding:10px; border-radius:8px; border:1px solid var(--border-muted); background:var(--bg-raised); color:var(--text-primary); font-size:14px;">
+                       class="form-input">
                 <div id="gemini-key-status" style="font-size:12px; margin-top:4px;"></div>
                 <div style="font-size:12px; color:var(--text-muted); margin-top:4px;">
                     Saved in your encrypted vault. Leave blank to keep the current key.
@@ -989,20 +996,20 @@
             </div>
 
             <div style="margin-bottom:20px;">
-                <label style="font-size:14px; color:var(--text-secondary); display:block; margin-bottom:8px;">
+                <label for="setting-ncbi-key" style="font-size:14px; color:var(--text-secondary); display:block; margin-bottom:8px;">
                     NCBI API Key (optional, increases PubMed rate limit)
                 </label>
                 <input type="password" id="setting-ncbi-key" placeholder="Your NCBI API key..."
-                       style="width:100%; padding:10px; border-radius:8px; border:1px solid var(--border-muted); background:var(--bg-raised); color:var(--text-primary); font-size:14px;">
+                       class="form-input">
                 <div id="ncbi-key-status" style="font-size:12px; margin-top:4px;"></div>
             </div>
 
             <div style="margin-bottom:20px;">
-                <label style="font-size:14px; color:var(--text-secondary); display:block; margin-bottom:8px;">
+                <label for="setting-openfda-key" style="font-size:14px; color:var(--text-secondary); display:block; margin-bottom:8px;">
                     OpenFDA API Key (optional, increases rate limit)
                 </label>
                 <input type="password" id="setting-openfda-key" placeholder="Your OpenFDA API key..."
-                       style="width:100%; padding:10px; border-radius:8px; border:1px solid var(--border-muted); background:var(--bg-raised); color:var(--text-primary); font-size:14px;">
+                       class="form-input">
                 <div id="openfda-key-status" style="font-size:12px; margin-top:4px;"></div>
             </div>
 
@@ -1016,11 +1023,11 @@
                 </div>
 
                 <div style="margin-bottom:16px;">
-                    <label style="font-size:14px; color:var(--text-secondary); display:block; margin-bottom:8px;">
+                    <label for="setting-airnow-key" style="font-size:14px; color:var(--text-secondary); display:block; margin-bottom:8px;">
                         EPA AirNow API Key
                     </label>
                     <input type="password" id="setting-airnow-key" placeholder="Your AirNow API key..."
-                           style="width:100%; padding:10px; border-radius:8px; border:1px solid var(--border-muted); background:var(--bg-raised); color:var(--text-primary); font-size:14px;">
+                           class="form-input">
                     <div id="airnow-key-status" style="font-size:12px; margin-top:4px;"></div>
                     <div style="font-size:12px; color:var(--text-muted); margin-top:4px;">
                         Used for live AQI, PM2.5, ozone, and wildfire smoke overlays.
@@ -1028,11 +1035,11 @@
                 </div>
 
                 <div style="margin-bottom:16px;">
-                    <label style="font-size:14px; color:var(--text-secondary); display:block; margin-bottom:8px;">
+                    <label for="setting-nws-contact" style="font-size:14px; color:var(--text-secondary); display:block; margin-bottom:8px;">
                         NOAA / NWS Contact Email (optional)
                     </label>
                     <input type="email" id="setting-nws-contact" placeholder="you@example.com"
-                           style="width:100%; padding:10px; border-radius:8px; border:1px solid var(--border-muted); background:var(--bg-raised); color:var(--text-primary); font-size:14px;">
+                           class="form-input">
                     <div id="nws-contact-status" style="font-size:12px; margin-top:4px;"></div>
                     <div style="font-size:12px; color:var(--text-muted); margin-top:4px;">
                         Optional contact used when calling NOAA weather and alert feeds.
@@ -1048,11 +1055,11 @@
 
                     <div style="display:grid; grid-template-columns:minmax(160px, 220px) 1fr; gap:14px; align-items:start; margin-bottom:12px;">
                         <div>
-                            <label style="font-size:12px; color:var(--text-muted); display:block; margin-bottom:8px;">
+                            <label for="setting-environmental-auto-interval" style="font-size:12px; color:var(--text-muted); display:block; margin-bottom:8px;">
                                 Refresh cadence
                             </label>
                             <select id="setting-environmental-auto-interval"
-                                    style="width:100%; padding:10px; border-radius:8px; border:1px solid var(--border-muted); background:var(--bg-raised); color:var(--text-primary); font-size:14px;">
+                                    class="form-input">
                                 <option value="6">Every 6 hours</option>
                                 <option value="12">Every 12 hours</option>
                                 <option value="24">Every day</option>
@@ -1086,11 +1093,11 @@
             </div>
 
             <div style="border-top:1px solid var(--border-faint); padding-top:16px; margin-bottom:20px;">
-                <label style="font-size:14px; color:var(--text-secondary); display:block; margin-bottom:8px;">
+                <label for="setting-location" style="font-size:14px; color:var(--text-secondary); display:block; margin-bottom:8px;">
                     Your Location (county + state for environmental risk analysis)
                 </label>
                 <input type="text" id="setting-location" placeholder="e.g., Maricopa County, AZ"
-                       style="width:100%; padding:10px; border-radius:8px; border:1px solid var(--border-muted); background:var(--bg-raised); color:var(--text-primary); font-size:14px;">
+                       class="form-input">
                 <div style="font-size:12px; color:var(--text-muted); margin-top:4px;">
                     Used to identify regional health risks like Valley Fever, Lyme disease, lead exposure, etc.
                 </div>
@@ -1123,12 +1130,16 @@
 <!-- ═══════════════════════════════════════════════════════
      JavaScript
      ═══════════════════════════════════════════════════════ -->
+<script src="/js/dates.js"></script>
 <script src="/js/snowball.js"></script>
 <script src="/js/cascades.js"></script>
 <script src="/js/pgx_map.js"></script>
 <script src="/js/trajectories.js"></script>
 <script src="/js/symptoms.js"></script>
 <script src="/js/symptom_analytics.js"></script>
+<script src="/js/tables.js"></script>
+<script src="/js/chart_width.js"></script>
+<script src="/js/link_map.js"></script>
 <script src="/js/sparklines.js"></script>
 <script src="/js/dashboard_charts.js"></script>
 <script src="/js/crossdisc_graph.js"></script>

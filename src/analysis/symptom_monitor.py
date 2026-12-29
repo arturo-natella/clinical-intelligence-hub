@@ -14,6 +14,8 @@ import logging
 from datetime import date, datetime, timedelta
 from typing import Optional
 
+from src.analysis.symptom_analytics import part_of_day, standout
+
 logger = logging.getLogger("CIH-SymptomMonitor")
 
 
@@ -149,16 +151,16 @@ class SymptomPatternMonitor:
         total = 0
 
         for ep in episodes:
-            tod = ep.get("time_of_day")
-            if tod and tod in counts:
+            tod = part_of_day(ep.get("time_of_day"))
+            if tod:
                 counts[tod] += 1
                 total += 1
 
         if total == 0:
             return {"peak": None, "distribution": counts, "peak_pct": 0}
 
-        peak = max(counts, key=counts.get)
-        peak_pct = round(counts[peak] / total * 100)
+        peak = standout(counts)
+        peak_pct = round(counts[peak] / total * 100) if peak else 0
 
         return {
             "peak": peak,

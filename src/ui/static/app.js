@@ -37,24 +37,14 @@ function severityBadge(severity) {
 
 function formatDate(dateStr) {
     if (!dateStr) return "\u2014";
-    try {
-        // Bare YYYY-MM-DD parses as UTC midnight and renders one day early
-        // in western timezones \u2014 pin date-only values to the local calendar day.
-        const dateOnly = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr);
-        let d;
-        if (dateOnly) {
-            const y = +dateOnly[1], m = +dateOnly[2] - 1, day = +dateOnly[3];
-            d = new Date(y, m, day);
-            // The Date constructor rolls impossible dates over (Feb 30 \u2192 Mar 2);
-            // show a malformed extracted date raw rather than fabricating one.
-            if (d.getFullYear() !== y || d.getMonth() !== m || d.getDate() !== day) {
-                return escapeHtml(dateStr);
-            }
-        } else {
-            d = new Date(dateStr);
-        }
-        return d.toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" });
-    } catch (e) { return escapeHtml(dateStr); }
+    const d = parseLocalDate(dateStr);
+    // What is no date is shown as it was read rather than made into one.
+    if (isNaN(d.getTime())) return escapeHtml(dateStr);
+    // A record that names only a year or a month gets no invented day.
+    const parts = /^\d{4}(-\d{2})?$/.exec(String(dateStr).trim());
+    const form = !parts ? { year: "numeric", month: "short", day: "numeric" }
+        : parts[1] ? { year: "numeric", month: "short" } : { year: "numeric" };
+    return d.toLocaleDateString("en-US", form);
 }
 
 function provenanceText(prov) {
@@ -221,20 +211,32 @@ function getLabGlossaryEntry(name) {
     return null;
 }
 
+// Whole words only: "ast" must not match inside "asthma" or "last", nor
+// "bun" inside "bundle". A last word of 4+ letters may be plural
+// ("pharmacogenomics"); short lab abbreviations must match exactly.
+function glossaryKeyInText(paddedText, key) {
+    if (paddedText.indexOf(" " + key + " ") !== -1) return true;
+    var lastWord = key.slice(key.lastIndexOf(" ") + 1);
+    if (lastWord.length < 4) return false;
+    return paddedText.indexOf(" " + key + "s ") !== -1
+        || paddedText.indexOf(" " + key + "es ") !== -1;
+}
+
 function getClinicalGlossaryEntry(text) {
     var normalized = normalizeLabGlossaryKey(text);
     if (!normalized) return null;
+    var padded = " " + normalized + " ";
 
     var labKeys = Object.keys(LAB_GLOSSARY);
     for (var i = 0; i < labKeys.length; i++) {
-        if (normalized.indexOf(labKeys[i]) !== -1) {
+        if (glossaryKeyInText(padded, labKeys[i])) {
             return LAB_GLOSSARY[labKeys[i]].summary;
         }
     }
 
     var clinicalKeys = Object.keys(CLINICAL_GLOSSARY);
     for (var j = 0; j < clinicalKeys.length; j++) {
-        if (normalized.indexOf(clinicalKeys[j]) !== -1) {
+        if (glossaryKeyInText(padded, clinicalKeys[j])) {
             return CLINICAL_GLOSSARY[clinicalKeys[j]];
         }
     }
@@ -313,6 +315,7 @@ var App = {
         for (var i = 0; i < sidebarItems.length; i++) {
             (function(item) {
                 item.addEventListener("click", function() {
+                    if (App._narrow) App._foldSidebar(true);
                     App.navigateTo(item.dataset.view);
                 });
             })(sidebarItems[i]);
@@ -327,6 +330,16 @@ var App = {
         try {
             App.applyTextScale(localStorage.getItem("medprep_text_scale") || "1");
         } catch (e) { /* default size */ }
+
+        // The page list folds to its icons where the window is narrow
+        App._fitSidebar();
+        window.addEventListener("resize", App._fitSidebar);
+        document.addEventListener("click", function(e) {
+            if (App._narrow && !$("sidebar").contains(e.target)) App._foldSidebar(true);
+        });
+        document.addEventListener("keydown", function(e) {
+            if (e.key === "Escape" && App._narrow) App._foldSidebar(true);
+        });
 
         // Enter key on passphrase input
         $("passphrase-input").addEventListener("keydown", function(e) {
@@ -515,13 +528,13 @@ var App = {
                 var p = App._profiles[i];
                 var isActive = p.id === App._activeProfileId;
                 html += '<div style="display:flex; align-items:center; gap:10px; padding:10px 14px; border-radius:var(--radius-sm); margin-bottom:6px; cursor:pointer; border:1px solid '
-                    + (isActive ? 'var(--heat)' : 'var(--border-muted)')
-                    + '; background:' + (isActive ? 'var(--heat-8)' : 'var(--bg-card)')
+                    + (isActive ? 'var(--accent-primary)' : 'var(--border-muted)')
+                    + '; background:' + (isActive ? 'var(--accent-primary-12)' : 'var(--bg-card)')
                     + ';" onclick="App.activateProfile(\'' + escapeHtml(p.id) + '\')">'
-                    + '<svg class="w-5 h-5" style="color:' + (isActive ? 'var(--heat)' : 'var(--text-muted)') + '; flex-shrink:0;" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M15.75 6a3.75 3.75 0 11-7.5 0 3.75 3.75 0 017.5 0zM4.501 20.118a7.5 7.5 0 0114.998 0A17.933 17.933 0 0112 21.75c-2.676 0-5.216-.584-7.499-1.632z"/></svg>'
+                    + '<svg class="w-5 h-5" style="color:' + (isActive ? 'var(--accent-primary)' : 'var(--text-muted)') + '; flex-shrink:0;" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M15.75 6a3.75 3.75 0 11-7.5 0 3.75 3.75 0 017.5 0zM4.501 20.118a7.5 7.5 0 0114.998 0A17.933 17.933 0 0112 21.75c-2.676 0-5.216-.584-7.499-1.632z"/></svg>'
                     + '<div style="flex:1; min-width:0;">'
                     + '<div style="font-size:14px; font-weight:500; color:var(--text-primary); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">' + escapeHtml(p.name) + '</div>'
-                    + '<div style="font-size:11px; color:var(--text-muted);">Created ' + escapeHtml(p.created || '') + '</div>'
+                    + '<div style="font-size:12px; color:var(--text-muted);">Created ' + escapeHtml(p.created || '') + '</div>'
                     + '</div>'
                     + '<button onclick="event.stopPropagation(); App.deleteProfile(\'' + escapeHtml(p.id) + '\', \'' + escapeHtml(p.name) + '\')" style="background:none; border:none; cursor:pointer; color:var(--text-muted); padding:4px;" title="Delete profile">'
                     + '<svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M14.74 9l-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 01-2.244 2.077H8.084a2.25 2.25 0 01-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 00-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 013.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 00-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 00-7.5 0"/></svg>'
@@ -633,8 +646,12 @@ var App = {
         for (var j = 0; j < items.length; j++) {
             var isActiveItem = items[j].dataset.view === view;
             items[j].classList.toggle("active", isActiveItem);
-            if (isActiveItem) items[j].setAttribute("aria-current", "page");
-            else items[j].removeAttribute("aria-current");
+            if (isActiveItem) {
+                items[j].setAttribute("aria-current", "page");
+                items[j].scrollIntoView({ block: "nearest", behavior: "instant" });
+            } else {
+                items[j].removeAttribute("aria-current");
+            }
         }
 
         // Load data for the view if needed
@@ -661,14 +678,32 @@ var App = {
 
     // ── Sidebar Toggle ───────────────────────────────
 
+    _narrow: false,
+    _foldedByHand: false,
+
+    // With its names the list takes 224 px. In a narrow window, or with large
+    // text, the page needs that room: the list folds to its icons and, opened
+    // by hand, lies over the page until something is chosen.
+    _fitSidebar: function() {
+        var zoom = parseFloat(document.documentElement.style.zoom) || 1;
+        App._narrow = window.innerWidth / zoom < 900;
+        document.body.classList.toggle("narrow-window", App._narrow);
+        App._foldSidebar(App._narrow || App._foldedByHand);
+    },
+
     toggleSidebar: function() {
-        var sidebar = $("sidebar");
-        var icon = $("sidebar-collapse-icon");
-        sidebar.classList.toggle("collapsed");
-        if (sidebar.classList.contains("collapsed")) {
-            icon.style.transform = "rotate(180deg)";
-        } else {
-            icon.style.transform = "";
+        var fold = !$("sidebar").classList.contains("collapsed");
+        if (!App._narrow) App._foldedByHand = fold;
+        App._foldSidebar(fold);
+    },
+
+    _foldSidebar: function(fold) {
+        $("sidebar").classList.toggle("collapsed", fold);
+        $("sidebar-menu-btn").setAttribute("aria-expanded", String(!fold));
+        // Without its name, an icon says what it is when pointed at
+        var items = document.querySelectorAll("#sidebar .sidebar-item, #profile-indicator");
+        for (var i = 0; i < items.length; i++) {
+            items[i].title = fold ? items[i].getAttribute("aria-label") : "";
         }
     },
 
@@ -677,8 +712,10 @@ var App = {
     toggleDashboardChat: function() {
         var panel = $("dashboard-chat");
         if (!panel) return;
-        var isOpen = panel.style.transform === "translateX(0px)" || panel.style.transform === "translateX(0%)";
+        var isOpen = !panel.inert;
+        panel.inert = isOpen;
         panel.style.transform = isOpen ? "translateX(100%)" : "translateX(0px)";
+        if (!isOpen) $("chat-input").focus({ preventScroll: true });
     },
 
     // ── Demo Data ──────────────────────────────────────
@@ -688,7 +725,10 @@ var App = {
         App._demoMode = Boolean(active);
         App._demoWasPersisted = App._demoMode && Boolean(wasPersisted);
         var banner = $("demo-mode-banner");
-        if (banner) banner.style.display = App._demoMode ? "flex" : "none";
+        if (banner) {
+            banner.style.display = App._demoMode ? "flex" : "none";
+            banner.classList.toggle("is-persisted", App._demoWasPersisted);
+        }
         var title = $("demo-mode-title");
         var description = $("demo-mode-description");
         var exitButton = $("demo-mode-exit");
@@ -719,12 +759,7 @@ var App = {
             );
             App.loadPersistenceStatus();
             App.loadDashboard();
-            // Reload whichever view is active
-            var active = document.querySelector(".nav-link.active");
-            if (active) {
-                var view = active.getAttribute("data-view");
-                if (view && App.viewLoaders[view]) App.viewLoaders[view]();
-            }
+            if (App._activeView !== "dashboard") App.navigateTo(App._activeView);
         } catch (e) {
             alert("Could not open the sample patient: " + e.message);
         }
@@ -1169,6 +1204,7 @@ var App = {
         }
         if (!step) step = App.TEXT_SCALE_STEPS[0];
         document.documentElement.style.zoom = step.value === "1" ? "" : step.value;
+        App._fitSidebar();
         try { localStorage.setItem("medprep_text_scale", step.value); } catch (e) { /* private mode — session-only */ }
         var label = $("text-size-label");
         if (label) label.textContent = "Text Size: " + step.label;
@@ -1367,7 +1403,7 @@ var App = {
             if (data.pgx_collisions > 0) {
                 var pgxBadge = $("kpi-pgx-badge");
                 if (pgxBadge) {
-                    pgxBadge.textContent = data.pgx_collisions + " PGx alert" + (data.pgx_collisions > 1 ? "s" : "");
+                    pgxBadge.textContent = data.pgx_collisions + " drug-gene alert" + (data.pgx_collisions > 1 ? "s" : "");
                     pgxBadge.style.display = "inline-block";
                 }
             }
@@ -1400,7 +1436,7 @@ var App = {
             // ── Medications — donut by route/category ─────────
             if (data.medications_breakdown && data.medications_breakdown.length > 0 && hasDC) {
                 DashboardCharts.renderDonut("dash-med-chart", data.medications_breakdown, {
-                    size: 130, thickness: 22,
+                    size: 130, thickness: 20,
                     centerText: data.active_medications,
                     centerLabel: "active",
                 });
@@ -1414,58 +1450,14 @@ var App = {
                 }
             }
 
-            // ── Lab Trends — full line chart ──────────────────
+            // ── Lab Trends — a small line per test ────────────
             if (data.lab_trends && Object.keys(data.lab_trends).length > 0 && hasDC) {
-                var trendNames = Object.keys(data.lab_trends);
-                var trendSeries = [];
-                var linePal = DashboardCharts.linePalette || DashboardCharts.palette;
-                for (var t = 0; t < Math.min(trendNames.length, 8); t++) {
-                    var tn = trendNames[t];
-                    trendSeries.push({
-                        name: tn,
-                        color: linePal[t % linePal.length],
-                        points: data.lab_trends[tn].map(function(p) {
-                            return { date: p.date, value: p.value };
-                        }),
-                    });
-                }
-                DashboardCharts.renderLineChart("dash-lab-trends", trendSeries, {
-                    height: 200,
-                    label: trendNames.length === 1 ? trendNames[0] : "",
-                });
-            } else if (data.lab_trends && Object.keys(data.lab_trends).length > 0) {
-                // Fallback to sparklines
-                var trendsEl = $("dash-lab-trends");
-                if (trendsEl) {
-                    while (trendsEl.firstChild) trendsEl.removeChild(trendsEl.firstChild);
-                    var sparkNames = Object.keys(data.lab_trends);
-                    for (var s = 0; s < Math.min(sparkNames.length, 4); s++) {
-                        var sn = sparkNames[s];
-                        var trendRow = document.createElement("div");
-                        trendRow.style.cssText = "display:flex; align-items:center; gap:8px; margin-bottom:8px;";
-                        var label = document.createElement("span");
-                        label.textContent = sn;
-                        label.style.cssText = "font-size:12px; color:var(--text-muted); width:80px; flex-shrink:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;";
-                        trendRow.appendChild(label);
-                        var sparkC = document.createElement("div");
-                        sparkC.id = "spark-" + sn.replace(/[^a-zA-Z0-9]/g, "-");
-                        sparkC.style.cssText = "flex:1; height:24px;";
-                        trendRow.appendChild(sparkC);
-                        trendsEl.appendChild(trendRow);
-                        if (typeof Sparkline !== "undefined") Sparkline.render(sparkC.id, data.lab_trends[sn]);
-                    }
-                }
+                DashboardCharts.renderTrends("dash-lab-trends", data.lab_trends);
             }
 
             // ── Flags — donut by severity + stacked bar ───────
             if (data.flags_by_severity && hasDC) {
                 var sevSegs = [];
-                var sevColors = {
-                    critical: { color: "#C84040", colorDark: "#8B1A1A" },
-                    high:     { color: "#C87850", colorDark: "#984828" },
-                    moderate: { color: "#C8A848", colorDark: "#987820" },
-                    low:      { color: "#58B888", colorDark: "#308860" },
-                };
                 var sevOrder = ["critical", "high", "moderate", "low"];
                 for (var sv = 0; sv < sevOrder.length; sv++) {
                     var key = sevOrder[sv];
@@ -1473,17 +1465,15 @@ var App = {
                         sevSegs.push({
                             label: key.charAt(0).toUpperCase() + key.slice(1),
                             value: data.flags_by_severity[key],
-                            color: sevColors[key].color,
-                            colorDark: sevColors[key].colorDark,
+                            color: DashboardCharts.severity[key],
                         });
                     }
                 }
                 if (sevSegs.length > 0) {
                     DashboardCharts.renderDonut("dash-flags-chart", sevSegs, {
-                        size: 120, thickness: 18,
+                        size: 130, thickness: 20,
                         centerText: data.flags_count,
                         centerLabel: "flags",
-                        centerColor: "#C87850",
                     });
                     DashboardCharts.renderSeverityBar("dash-flags-severity-bar", data.flags_by_severity);
                 }
@@ -1508,12 +1498,12 @@ var App = {
                 urgencyEl.style.display = urgencyMsg ? "block" : "none";
             }
 
-            // ── Symptoms — vertical bar chart ─────────────────
+            // ── Symptoms — a bar per symptom ──────────────────
             if (data.symptoms_list && data.symptoms_list.length > 0 && hasDC) {
                 var symItems = data.symptoms_list.slice(0, 8).map(function(s) {
                     return { label: s.name, value: s.episodes };
                 });
-                DashboardCharts.renderBarChart("dash-symptom-chart", symItems, { height: 160 });
+                DashboardCharts.renderBars("dash-symptom-chart", symItems);
             }
 
             // ── Cross-Specialty Patterns ──────────────────────
@@ -1524,7 +1514,7 @@ var App = {
                     for (var c = 0; c < data.cross_specialty_list.length; c++) {
                         var pat = data.cross_specialty_list[c];
                         var patDiv = document.createElement("div");
-                        patDiv.style.cssText = "padding:8px 12px; margin-bottom:8px; border-radius:8px; background:rgba(240,197,80,0.08); border-left:3px solid var(--honey);";
+                        patDiv.style.cssText = "padding:8px 12px; margin-bottom:8px; border-radius:8px; background:rgba(240,197,80,0.08); border-left:3px solid var(--accent-honey);";
                         var patTitle = document.createElement("div");
                         patTitle.textContent = pat.title;
                         patTitle.style.cssText = "font-size:13px; font-weight:600; color:var(--text-primary); margin-bottom:4px;";
@@ -1532,7 +1522,7 @@ var App = {
                         if (pat.specialties && pat.specialties.length > 0) {
                             var specSpan = document.createElement("div");
                             specSpan.textContent = pat.specialties.join(" · ");
-                            specSpan.style.cssText = "font-size:11px; color:var(--honey);";
+                            specSpan.style.cssText = "font-size:13px; color:var(--text-secondary);";
                             patDiv.appendChild(specSpan);
                         }
                         csEl.appendChild(patDiv);
@@ -1547,7 +1537,7 @@ var App = {
                     while (overdueEl.firstChild) overdueEl.removeChild(overdueEl.firstChild);
                     // Table header
                     var hdr = document.createElement("div");
-                    hdr.style.cssText = "display:grid; grid-template-columns:1fr auto; gap:16px; padding:6px 0; border-bottom:1px solid var(--border-faint); font-size:11px; font-weight:600; color:var(--text-muted);";
+                    hdr.style.cssText = "display:grid; grid-template-columns:1fr auto; gap:16px; padding:6px 0; border-bottom:1px solid var(--border-faint); font-size:12px; font-weight:600; color:var(--text-muted);";
                     var h1 = document.createElement("span"); h1.textContent = "TEST";
                     var h2 = document.createElement("span"); h2.textContent = "STATUS";
                     hdr.appendChild(h1); hdr.appendChild(h2);
@@ -1561,7 +1551,7 @@ var App = {
                         nameCell.style.color = "var(--text-primary)";
                         var statusCell = document.createElement("span");
                         statusCell.textContent = "OVERDUE";
-                        statusCell.style.cssText = "font-size:11px; font-weight:600; padding:2px 8px; border-radius:4px; background:rgba(240,197,80,0.15); color:#f0c550;";
+                        statusCell.style.cssText = "font-size:12px; font-weight:600; padding:2px 8px; border-radius:4px; background:rgba(240,197,80,0.15); color:#f0c550;";
                         testRow.appendChild(nameCell); testRow.appendChild(statusCell);
                         overdueEl.appendChild(testRow);
                     }
@@ -1597,19 +1587,20 @@ var App = {
             var html = "";
             for (var i = 0; i < meds.length; i++) {
                 var m = meds[i];
-                var statusBadge = m.status === "active"
-                    ? ' <span class="badge badge-active">Active</span>'
-                    : "";
+                var statusBadge = !m.status ? ""
+                    : ' <span class="badge ' + (m.status === "active" ? "badge-active" : "badge-info") + '">'
+                        + escapeHtml(m.status) + "</span>";
                 html += "<tr>"
                     + "<td><strong>" + escapeHtml(m.name) + "</strong>" + statusBadge + "</td>"
                     + "<td>" + escapeHtml(m.dosage || "\u2014") + "</td>"
                     + "<td>" + escapeHtml(m.frequency || "\u2014") + "</td>"
                     + "<td>" + escapeHtml(m.reason || "\u2014") + "</td>"
-                    + "<td>" + formatDate(m.start_date) + "</td>"
+                    + '<td class="date-cell">' + formatDate(m.start_date) + "</td>"
                     + '<td style="font-size:12px; color:var(--text-muted);">' + formatProvenance(m.provenance) + "</td>"
                     + "</tr>";
             }
             safeSetHtml(tbody, html);
+            tidyTable($("meds-active-table"));
 
             // Drug interactions
             if (interactions.length) {
@@ -1674,6 +1665,7 @@ var App = {
             for (var i = 0; i < groups.length; i++) {
                 App._appendGroupedLabRow(tbody, groups[i], normalizedLabs);
             }
+            tidyTable(tbody.closest("table"));
         } catch (e) { /* no data */ }
     },
 
@@ -1844,6 +1836,7 @@ var App = {
         var valueMain = document.createElement("div");
         valueMain.className = "lab-value-main";
         valueMain.textContent = LabResults.resultText(lab, false);
+        valueMain.setAttribute("data-unit", lab.unit || "");  // shown here where there is no unit column
         valueWrap.appendChild(valueMain);
 
         var trend = App._buildTrendIndicator(lab, group.prior);
@@ -1868,6 +1861,7 @@ var App = {
         mainRow.appendChild(flagCell);
 
         var dateCell = document.createElement("td");
+        dateCell.className = "date-cell";
         dateCell.textContent = formatDate(lab.test_date);
         mainRow.appendChild(dateCell);
 
@@ -1905,8 +1899,8 @@ var App = {
 
     _monthsAgoLabel: function(laterStr, earlierStr) {
         if (!laterStr || !earlierStr) return "";
-        var later = new Date(laterStr);
-        var earlier = new Date(earlierStr);
+        var later = parseLocalDate(laterStr);
+        var earlier = parseLocalDate(earlierStr);
         if (isNaN(later.getTime()) || isNaN(earlier.getTime())) return "";
         var diffDays = Math.round((later - earlier) / 86400000);
         if (diffDays < 0) return "";
@@ -2316,6 +2310,7 @@ var App = {
                     + "</tr>";
             }
             safeSetHtml(tbody, html);
+            tidyTable(tbody.closest("table"));
         } catch (e) { /* no data */ }
     },
 
@@ -2355,12 +2350,12 @@ var App = {
                     questionHtml = '<div style="margin-top:10px; padding:10px 14px; background:rgba(94,140,255,0.07); border-left:3px solid var(--accent-blue, #5b8cff); border-radius:4px; font-size:14px; line-height:1.5;">'
                         + '<span style="font-weight:600;">Ask your doctor: </span>'
                         + escapeHtml(f.question_for_doctor)
-                        + ' <span class="badge badge-info" style="margin-left:6px; font-size:10px; vertical-align:middle;">in Visit Prep</span>'
+                        + ' <span class="badge badge-info" style="margin-left:6px; font-size:12px; vertical-align:middle;">in Visit Prep</span>'
                         + "</div>";
                 }
 
                 html += '<div style="padding:16px 0; border-bottom:1px solid var(--border-faint);">'
-                    + '<div style="display:flex; align-items:center; gap:12px; margin-bottom:8px;">'
+                    + '<div style="display:flex; flex-wrap:wrap; align-items:center; gap:6px 12px; margin-bottom:8px;">'
                     + severityBadge(f.severity)
                     + '<span class="badge badge-info">' + escapeHtml(f.category || "") + "</span>"
                     + '<strong style="font-size:15px;">' + escapeHtml(f.title || "") + "</strong>"
@@ -2409,7 +2404,7 @@ var App = {
                 var ci = insights[i];
 
                 var mechanismHtml = ci.cross_disciplinary_context
-                    ? '<div style="margin:8px 0; padding:8px 12px; background:rgba(240,197,80,0.06); border-left:3px solid var(--accent-yellow, #f0c550); border-radius:4px; font-size:13px; line-height:1.5;">'
+                    ? '<div style="margin:8px 0; padding:8px 12px; background:rgba(240,197,80,0.06); border-left:3px solid var(--accent-honey); border-radius:4px; font-size:13px; line-height:1.5;">'
                         + '<span style="font-weight:600;">Possible connection (AI-suggested, unverified): </span>'
                         + escapeHtml(ci.cross_disciplinary_context) + "</div>"
                     : "";
@@ -2417,8 +2412,6 @@ var App = {
                 var metaParts = [];
                 if (ci.subreddit) {
                     metaParts.push("r/" + escapeHtml(ci.subreddit) + " | " + escapeHtml(ci.upvotes || 0) + " upvotes");
-                } else if (ci.source) {
-                    metaParts.push("Source: " + escapeHtml(ci.source));
                 }
                 if (ci.post_url) {
                     metaParts.push('<a href="' + escapeHtml(ci.post_url) + '" target="_blank" rel="noopener noreferrer" style="color:var(--accent-teal);">View original post</a>');
@@ -2427,12 +2420,12 @@ var App = {
                     ? '<div style="font-size:12px; color:var(--text-muted); margin-bottom:6px;">' + metaParts.join(" &nbsp;|&nbsp; ") + "</div>"
                     : "";
 
-                var disclaimerHtml = '<div style="font-size:11px; color:var(--text-muted); font-style:italic;">'
+                var disclaimerHtml = '<div style="font-size:13px; color:var(--text-muted); font-style:italic;">'
                     + escapeHtml(ci.disclaimer || "Unverified community report — NOT clinical data. For discussion with your doctor only.")
                     + "</div>";
 
                 html += '<div style="padding:16px 0; border-bottom:1px solid var(--border-faint);">'
-                    + '<div style="display:flex; justify-content:space-between; align-items:flex-start; gap:12px; margin-bottom:8px;">'
+                    + '<div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:flex-start; gap:6px 12px; margin-bottom:8px;">'
                     + "<strong>" + escapeHtml(ci.title || "Community Report") + "</strong>"
                     + '<span class="badge badge-warning" style="flex-shrink:0;">Unverified Community Report</span>'
                     + "</div>"
@@ -2634,7 +2627,7 @@ var App = {
                 var risk = data.risks[i];
                 var card = document.createElement("div");
                 var personalized = Boolean(risk.personalized || (risk.relevance_score && risk.relevance_score > 0));
-                card.style.cssText = "background:var(--bg-raised); border-radius:12px; padding:16px; margin-bottom:12px; border-left:3px solid " + (personalized ? "var(--heat)" : "var(--border-muted)") + ";";
+                card.style.cssText = "background:var(--bg-raised); border-radius:12px; padding:16px; margin-bottom:12px; border-left:3px solid " + (personalized ? "var(--accent-primary)" : "var(--border-muted)") + ";";
 
                 var header = document.createElement("div");
                 header.style.cssText = "display:flex; align-items:flex-start; justify-content:space-between; gap:12px; margin-bottom:4px;";
@@ -2659,7 +2652,8 @@ var App = {
                 if (risk.relevance_reasons && risk.relevance_reasons.length) {
                     var reasons = document.createElement("div");
                     reasons.style.cssText = "font-size:13px; color:var(--accent-amber); margin-bottom:8px;";
-                    reasons.textContent = "Why this may matter for you: " + risk.relevance_reasons.join(" ");
+                    reasons.textContent = "Why this may matter for you: "
+                        + risk.relevance_reasons.map(function(r) { return r.replace(/[.\s]+$/, "") + "."; }).join(" ");
                     card.appendChild(reasons);
                 }
 
@@ -2797,7 +2791,7 @@ var App = {
                 + "</div>";
 
             var right = document.createElement("div");
-            right.style.cssText = "text-align:right; font-size:11px; color:var(--text-muted);";
+            right.style.cssText = "text-align:right; font-size:12px; color:var(--text-muted);";
             right.innerHTML =
                 '<div style="margin-bottom:4px;">' + escapeHtml(source.auth || "") + "</div>"
                 + '<div>' + escapeHtml(source.status || "") + "</div>";
@@ -2810,14 +2804,14 @@ var App = {
                 { label: "Layer", value: source.layer },
                 { label: "Cadence", value: source.cadence },
                 { label: "Endpoint", value: source.endpoint },
-                { label: "Last Updated", value: source.last_updated || "Not synced yet" },
+                { label: "Last Updated", value: source.last_updated ? formatDate(source.last_updated) : "Not synced yet" },
                 { label: "Local Data", value: source.local_path || "Not staged yet" },
             ];
             for (var d = 0; d < detailFields.length; d++) {
                 var field = document.createElement("div");
                 field.style.cssText = "padding:8px 10px; border-radius:10px; background:rgba(0,0,0,0.18);";
                 field.innerHTML =
-                    '<div style="font-size:10px; text-transform:uppercase; letter-spacing:0.08em; color:var(--text-muted); margin-bottom:4px;">'
+                    '<div style="font-size:12px; text-transform:uppercase; letter-spacing:0.08em; color:var(--text-muted); margin-bottom:4px;">'
                     + escapeHtml(detailFields[d].label)
                     + "</div>"
                     + '<div style="color:var(--text-secondary); line-height:1.5; word-break:break-word;">'
@@ -2894,7 +2888,7 @@ var App = {
             border = downloaded ? "rgba(52,211,153,0.35)" : "var(--border-muted)";
         }
 
-        badge.style.cssText = "font-size:11px; color:" + color + "; padding:4px 8px; border-radius:999px; border:1px solid " + border + "; background:rgba(255,255,255,0.02);";
+        badge.style.cssText = "font-size:12px; color:" + color + "; padding:4px 8px; border-radius:999px; border:1px solid " + border + "; background:rgba(255,255,255,0.02);";
         badge.textContent = text;
         return badge;
     },
@@ -2927,7 +2921,7 @@ var App = {
             card.style.cssText = "padding:12px 14px; border-radius:12px; border:1px solid var(--border-faint); background:rgba(255,255,255,0.02);";
 
             var label = document.createElement("div");
-            label.style.cssText = "font-size:11px; text-transform:uppercase; letter-spacing:0.08em; color:var(--text-muted); margin-bottom:6px;";
+            label.style.cssText = "font-size:12px; text-transform:uppercase; letter-spacing:0.08em; color:var(--text-muted); margin-bottom:6px;";
             label.textContent = cards[i].label;
             card.appendChild(label);
 
@@ -2981,7 +2975,7 @@ var App = {
                 { label: "Geography", value: source.geography },
                 { label: "Cadence", value: source.cadence },
                 { label: "Auth", value: source.auth },
-                { label: "Last Updated", value: source.last_updated || "Not synced yet" },
+                { label: "Last Updated", value: source.last_updated ? formatDate(source.last_updated) : "Not synced yet" },
                 { label: "Endpoint", value: source.endpoint },
                 { label: "Local Data", value: source.local_path || "Not staged yet" },
                 { label: "Snapshot Count", value: source.snapshot_count != null ? String(source.snapshot_count) : "0" },
@@ -2992,7 +2986,7 @@ var App = {
                 field.style.cssText = "padding:8px 10px; border-radius:10px; background:rgba(0,0,0,0.18);";
 
                 var fieldLabel = document.createElement("div");
-                fieldLabel.style.cssText = "font-size:10px; text-transform:uppercase; letter-spacing:0.08em; color:var(--text-muted); margin-bottom:4px;";
+                fieldLabel.style.cssText = "font-size:12px; text-transform:uppercase; letter-spacing:0.08em; color:var(--text-muted); margin-bottom:4px;";
                 fieldLabel.textContent = metaFields[m].label;
                 field.appendChild(fieldLabel);
 
@@ -3085,7 +3079,7 @@ var App = {
                 for (var i = 0; i < alerts.length; i++) {
                     var a = alerts[i];
                     html += '<div style="padding:16px 0; border-bottom:1px solid var(--border-faint);">'
-                        + '<div style="display:flex; align-items:center; gap:12px; margin-bottom:8px;">'
+                        + '<div style="display:flex; flex-wrap:wrap; align-items:center; gap:6px 12px; margin-bottom:8px;">'
                         + severityBadge(a.severity)
                         + "<strong>" + escapeHtml(a.title || "Alert") + "</strong>"
                         + '<span style="font-size:12px; color:var(--text-muted); margin-left:auto;">'
@@ -3149,7 +3143,7 @@ var App = {
                         ? '<div style="font-size:12px; color:var(--text-muted); margin-top:3px;">' + escapeHtml(entry.context) + "</div>"
                         : "";
                     var qChip = (entry && typeof entry === "object" && entry.source === "flag")
-                        ? ' <span class="badge badge-info" style="font-size:10px; vertical-align:middle;">from a flagged finding</span>'
+                        ? ' <span class="badge badge-info" style="font-size:12px; vertical-align:middle;">from a flagged finding</span>'
                         : "";
                     html += '<div style="padding:12px 0; border-bottom:1px solid var(--border-faint); display:flex; gap:12px; align-items:flex-start;">'
                         + '<span style="color:var(--accent-teal); font-weight:600; font-size:16px;">' + (i + 1) + ".</span>"
@@ -3449,7 +3443,7 @@ var App = {
         if (conditions.length > 0) {
             container.appendChild(
                 self._vpTable("Active Conditions", ["Condition", "Status", "Since"],
-                    conditions.map(function(c) { return [c.name, c.status, c.date_diagnosed || "\u2014"]; }))
+                    conditions.map(function(c) { return [c.name, c.status, formatDate(c.date_diagnosed)]; }))
             );
         }
 
@@ -3464,7 +3458,7 @@ var App = {
         if (labs.length > 0) {
             container.appendChild(
                 self._vpTable("Flagged Lab Results", ["Test", "Value", "Flag", "Trend", "Date"],
-                    labs.map(function(l) { return [l.name, l.result || LabResults.resultText(l, true), l.flag, l.trend || "\u2014", l.test_date || "\u2014"]; }))
+                    labs.map(function(l) { return [l.name, l.result || LabResults.resultText(l, true), App._normalizedFlagLabel(l.flag), l.trend, formatDate(l.test_date)]; }))
             );
         }
 
@@ -3483,10 +3477,10 @@ var App = {
         // Section: Patterns
         var patterns = data.patterns || [];
         if (patterns.length > 0) {
-            var tl = {"worsening": "\u2191 Worsening", "improving": "\u2193 Improving", "stable": "\u2192 Stable", "insufficient_data": "\u2014 Too few"};
+            var tl = {"worsening": "\u2191 Worsening", "improving": "\u2193 Improving", "stable": "\u2192 Stable", "insufficient_data": "Too few entries"};
             container.appendChild(
-                self._vpTable("Symptom Patterns", ["Symptom", "Frequency", "Trend", "Peak Time"],
-                    patterns.map(function(p) { return [p.name, p.freq_per_week + "/week", tl[p.intensity_trend] || "\u2014", (p.peak_time_of_day || "\u2014")]; }))
+                self._vpTable("Symptom Patterns", ["Symptom", "Last 4 weeks", "Trend", "Most often at"],
+                    patterns.map(function(p) { return [p.name, p.freq_per_week ? p.freq_per_week + " a week" : "", tl[p.intensity_trend], clockText(p.peak_time_of_day)]; }))
             );
         }
 
@@ -3533,7 +3527,8 @@ var App = {
             n.textContent = s.name;
             row.appendChild(n);
             var info = document.createElement("span");
-            info.textContent = " \u2014 " + s.episode_count + " episodes, " + s.dominant_severity.toUpperCase();
+            info.textContent = " \u2014 " + s.episode_count + (s.episode_count === 1 ? " entry, " : " entries, mostly ")
+                + (SymptomLandscape.STRENGTH[s.dominant_severity] || s.dominant_severity).toLowerCase();
             row.appendChild(info);
             card.appendChild(row);
             var cs = s.counter_stats || [];
@@ -3550,15 +3545,20 @@ var App = {
     _vpMeds: function(meds) {
         var card = this._vpTable("Current Medications", ["Medication", "Dosage", "Frequency", "For"],
             meds.map(function(m) { return [m.name, m.dosage, m.frequency, m.reason]; }));
-        for (var i = 0; i < meds.length; i++) {
-            var ix = meds[i].interactions || [];
-            for (var j = 0; j < ix.length; j++) {
-                var w = document.createElement("div");
-                w.className = "visit-prep-warning";
-                w.textContent = "\u26a0 " + meds[i].name + ": " + ix[j].description;
-                card.appendChild(w);
-            }
-        }
+        // A warning comes with each of its medicines: say it once, with their names.
+        var names = new Map();
+        meds.forEach(function(m) {
+            (m.interactions || []).forEach(function(ix) {
+                if (!ix.description) return;
+                names.set(ix.description, (names.get(ix.description) || []).concat(m.name));
+            });
+        });
+        names.forEach(function(pair, description) {
+            var w = document.createElement("div");
+            w.className = "visit-prep-warning";
+            w.textContent = "\u26a0 " + pair.join(" and ") + ": " + description;
+            card.appendChild(w);
+        });
         return card;
     },
 
@@ -3615,6 +3615,7 @@ var App = {
             tbody.appendChild(row);
         }
         table.appendChild(tbody);
+        tidyTable(table);
         section.appendChild(table);
         return section;
     },
@@ -3776,26 +3777,26 @@ var Tracker = {
                 if (t.values.length >= 2) {
                     var last = t.values[t.values.length - 1];
                     var prev = t.values[t.values.length - 2];
-                    if (last > prev) trendDir = ' <span style="color:#f05545;">\u25b2</span>';
-                    else if (last < prev) trendDir = ' <span style="color:#5cd47f;">\u25bc</span>';
+                    if (last > prev) trendDir = ' <span style="color:var(--text-secondary);">\u25b2</span>';
+                    else if (last < prev) trendDir = ' <span style="color:var(--text-secondary);">\u25bc</span>';
                     else trendDir = ' <span style="color:var(--text-muted);">\u2192</span>';
                 }
 
                 var sparkId = "spark-" + key;
                 cards.push(
                     '<div style="background:var(--bg-card); border-radius:var(--radius-sm); padding:14px; border:1px solid var(--border-faint);">'
-                    + '<div style="font-size:10px; font-weight:600; letter-spacing:0.08em; color:var(--text-muted); margin-bottom:6px;">'
+                    + '<div style="font-size:12px; font-weight:600; letter-spacing:0.08em; color:var(--text-muted); margin-bottom:6px;">'
                     + escapeHtml(t.label.toUpperCase())
                     + '</div>'
                     + '<div style="display:flex; align-items:baseline; gap:4px; margin-bottom:8px;">'
                     + '<div style="font-size:22px; font-weight:700; color:#fff;">' + escapeHtml(String(t.latest)) + '</div>'
-                    + '<div style="font-size:11px; color:var(--text-muted);">' + escapeHtml(t.unit) + '</div>'
+                    + '<div style="font-size:12px; color:var(--text-muted);">' + escapeHtml(t.unit) + '</div>'
                     + trendDir
                     + '</div>'
                     + '<div id="' + escapeHtml(sparkId) + '" style="height:30px;"></div>'
                     + '<div style="display:flex; justify-content:space-between; margin-top:4px;">'
-                    + '<span style="font-size:10px; color:var(--text-muted);">Avg: ' + escapeHtml(String(t.average)) + '</span>'
-                    + '<span style="font-size:10px; color:var(--text-muted);">' + escapeHtml(String(t.count)) + ' entries</span>'
+                    + '<span style="font-size:12px; color:var(--text-muted);">Avg: ' + escapeHtml(String(t.average)) + '</span>'
+                    + '<span style="font-size:12px; color:var(--text-muted);">' + escapeHtml(String(t.count)) + ' entries</span>'
                     + '</div>'
                     + '</div>'
                 );
@@ -3807,12 +3808,10 @@ var Tracker = {
             for (var j = 0; j < order.length; j++) {
                 var k = order[j];
                 var tr = trends[k];
-                if (tr && tr.values.length > 1 && typeof Sparklines !== "undefined") {
-                    var color = k === "blood_glucose" || k === "a1c" ? "#dc2626" :
-                                k === "heart_rate" ? "#f05545" :
-                                k.startsWith("blood_pressure") ? "#5a8ffc" :
-                                k === "oxygen_sat" ? "#5cd47f" : "#f0c550";
-                    Sparklines.render("spark-" + k, tr.values, { color: color, height: 30 });
+                if (tr && tr.values.length > 1) {
+                    Sparkline.render("spark-" + k, tr.values.map(function(value, n) {
+                        return { date: tr.dates[n], value: value };
+                    }), { height: 44, strokeWidth: 2 });
                 }
             }
         } catch (e) {
@@ -3833,10 +3832,10 @@ var Tracker = {
 
             var html = '<table style="width:100%; border-collapse:collapse;">'
                 + '<tr style="border-bottom:1px solid var(--border-faint);">'
-                + '<th style="text-align:left; padding:8px; font-size:11px; color:var(--text-muted); font-weight:600;">Date</th>'
-                + '<th style="text-align:left; padding:8px; font-size:11px; color:var(--text-muted); font-weight:600;">Type</th>'
-                + '<th style="text-align:right; padding:8px; font-size:11px; color:var(--text-muted); font-weight:600;">Value</th>'
-                + '<th style="text-align:left; padding:8px; font-size:11px; color:var(--text-muted); font-weight:600;">Notes</th>'
+                + '<th style="text-align:left; padding:8px; font-size:12px; color:var(--text-muted); font-weight:600;">Date</th>'
+                + '<th style="text-align:left; padding:8px; font-size:12px; color:var(--text-muted); font-weight:600;">Type</th>'
+                + '<th style="text-align:right; padding:8px; font-size:12px; color:var(--text-muted); font-weight:600;">Value</th>'
+                + '<th style="text-align:left; padding:8px; font-size:12px; color:var(--text-muted); font-weight:600;">Notes</th>'
                 + '<th style="width:40px;"></th>'
                 + '</tr>';
 
@@ -3847,10 +3846,10 @@ var Tracker = {
 
                 html += '<tr style="border-bottom:1px solid var(--border-faint);">'
                     + '<td style="padding:8px; font-size:13px;">'
-                    + escapeHtml(dateStr) + ' <span style="color:var(--text-muted); font-size:11px;">' + escapeHtml(timeStr) + '</span></td>'
+                    + escapeHtml(dateStr) + ' <span style="color:var(--text-muted); font-size:12px;">' + escapeHtml(timeStr) + '</span></td>'
                     + '<td style="padding:8px; font-size:13px;">' + escapeHtml(e.vital_type || "").replace(/_/g, " ") + '</td>'
                     + '<td style="padding:8px; font-size:13px; text-align:right; font-weight:600;">'
-                    + escapeHtml(String(e.value)) + ' <span style="color:var(--text-muted); font-size:11px;">' + escapeHtml(e.unit || "") + '</span></td>'
+                    + escapeHtml(String(e.value)) + ' <span style="color:var(--text-muted); font-size:12px;">' + escapeHtml(e.unit || "") + '</span></td>'
                     + '<td style="padding:8px; font-size:12px; color:var(--text-secondary);">' + escapeHtml(e.notes || "") + '</td>'
                     + '<td style="padding:8px;">'
                     + '<button onclick="Tracker.deleteEntry(\'' + escapeHtml(e.id) + '\');" '
@@ -3886,7 +3885,7 @@ var Tracker = {
             var html = '<div style="display:flex; gap:24px; align-items:flex-start;">'
                 + '<div style="text-align:center; min-width:100px;">'
                 + '<div style="font-size:42px; font-weight:700; color:' + scoreColor + ';">' + escapeHtml(String(data.score)) + '</div>'
-                + '<div style="font-size:11px; color:var(--text-muted);">/100 Risk Score</div>'
+                + '<div style="font-size:12px; color:var(--text-muted);">/100 Risk Score</div>'
                 + '</div>'
                 + '<div style="flex:1;">';
 
@@ -4050,7 +4049,8 @@ var Timeline = {
 
         var detail = document.createElement("div");
         detail.className = "timeline-detail";
-        detail.textContent = event.detail || "Open for more context.";
+        detail.textContent = [Timeline._strengthAndTime(event), event.detail].filter(Boolean).join(". ")
+            || "Open for more context.";
         body.appendChild(detail);
 
         summary.appendChild(body);
@@ -4070,6 +4070,13 @@ var Timeline = {
         return item;
     },
 
+    // "Moderate, 4:00 PM" for a symptom, nothing for other entries
+    _strengthAndTime: function(event) {
+        if (event.type !== "symptom") return "";
+        return [SymptomLandscape.STRENGTH[event.intensity] || event.intensity, clockText(event.time_of_day)]
+            .filter(Boolean).join(", ");
+    },
+
     _appendListEventDetails: function(container, event) {
         var hasContent = false;
         var grid = document.createElement("div");
@@ -4083,7 +4090,7 @@ var Timeline = {
             Timeline._appendListField(grid, "Status", event.status);
         } else if (event.type === "lab") {
             Timeline._appendListField(grid, "Result", LabResults.resultText(event, true));
-            Timeline._appendListField(grid, "Flag", event.flag);
+            Timeline._appendListField(grid, "Flag", App._normalizedFlagLabel(event.flag));
             Timeline._appendListField(grid, "Reference Range", Timeline._formatReferenceRange(event.reference_low, event.reference_high, event.unit));
             Timeline._appendListField(grid, "Provider", event.provider);
             Timeline._appendListField(grid, "Facility", event.facility);
@@ -4101,8 +4108,8 @@ var Timeline = {
             Timeline._appendListField(grid, "Provider", event.provider);
             Timeline._appendListField(grid, "Facility", event.facility);
         } else if (event.type === "symptom") {
-            Timeline._appendListField(grid, "Intensity", event.intensity);
-            Timeline._appendListField(grid, "Time of Day", event.time_of_day);
+            Timeline._appendListField(grid, "Strength", SymptomLandscape.STRENGTH[event.intensity] || event.intensity);
+            Timeline._appendListField(grid, "Time of Day", clockText(event.time_of_day));
             Timeline._appendListField(grid, "Duration", event.duration);
             Timeline._appendListField(grid, "Triggers", event.triggers);
         }
@@ -4349,14 +4356,3 @@ var Timeline = {
 // ══════════════════════════════════════════════════════════
 
 document.addEventListener("DOMContentLoaded", function() { App.init(); });
-
-// Resize handler for responsive D3 visualizations
-window.addEventListener("resize", (function() {
-    var timer;
-    return function() {
-        clearTimeout(timer);
-        timer = setTimeout(function() {
-            if (typeof TimelineFlow !== "undefined") TimelineFlow.resize();
-        }, 250);
-    };
-})());

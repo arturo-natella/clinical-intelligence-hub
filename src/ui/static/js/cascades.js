@@ -1,21 +1,16 @@
 /**
- * Biomarker Cascade Graphs — D3 Force-Directed Visualization
+ * Biomarker Cascades
  *
- * Shows how abnormal biomarkers cascade into downstream effects.
- * Red nodes = patient has this abnormality.
- * Grey nodes = predictive / not yet present.
- * Click a node to see: current value, normal range, downstream effects.
- *
- * Overlay pattern matches Snowball.
+ * Shows how one abnormal value can lead to the next: the causes on top,
+ * what they can lead to below, joined by arrows. One cascade at a time.
+ * Red = abnormal in the patient's records. Gray = not in the records.
+ * Pressing a step shows its value and how it is connected.
  */
-
-/* global d3 */
 
 var BiomarkerCascades = {
     _overlay: null,
     _isOpen: false,
     _data: null,
-    _simulation: null,
 
     open: function() {
         if (this._isOpen) return;
@@ -38,10 +33,6 @@ var BiomarkerCascades = {
     close: function() {
         if (this._overlay && this._overlay.parentNode) {
             this._overlay.parentNode.removeChild(this._overlay);
-        }
-        if (this._simulation) {
-            this._simulation.stop();
-            this._simulation = null;
         }
         this._overlay = null;
         this._isOpen = false;
@@ -74,6 +65,7 @@ var BiomarkerCascades = {
         var closeBtn = document.createElement("button");
         closeBtn.className = "cascade-close";
         closeBtn.textContent = "\u00d7";
+        closeBtn.setAttribute("aria-label", "Close");
         closeBtn.addEventListener("click", function() { self.close(); });
 
         header.appendChild(titleWrap);
@@ -100,12 +92,13 @@ var BiomarkerCascades = {
 
         var listTitle = document.createElement("div");
         listTitle.className = "cascade-list-title";
-        listTitle.textContent = "Active Cascades";
+        listTitle.textContent = "Matching your lab results";
         leftPanel.appendChild(listTitle);
 
         for (var i = 0; i < data.active_cascades.length; i++) {
             var cascade = data.active_cascades[i];
-            var item = document.createElement("div");
+            var item = document.createElement("button");
+            item.type = "button";
             item.className = "cascade-list-item";
             item.setAttribute("data-cascade", cascade.name);
 
@@ -116,19 +109,11 @@ var BiomarkerCascades = {
 
             var itemMeta = document.createElement("div");
             itemMeta.className = "cascade-item-meta";
-            itemMeta.textContent = cascade.active_nodes + " of " + cascade.total_nodes + " markers active \u2014 " + cascade.category;
+            itemMeta.textContent = cascade.active_nodes + " of " + cascade.total_nodes + " steps match your lab results \u2014 " + cascade.category;
             item.appendChild(itemMeta);
 
             (function(cascadeName) {
-                item.addEventListener("click", function() {
-                    self._highlightCascade(cascadeName);
-                    // Update active state
-                    var items = leftPanel.querySelectorAll(".cascade-list-item");
-                    for (var j = 0; j < items.length; j++) {
-                        items[j].classList.remove("active");
-                    }
-                    this.classList.add("active");
-                });
+                item.addEventListener("click", function() { self._showCascade(cascadeName); });
             })(cascade.name);
 
             leftPanel.appendChild(item);
@@ -136,7 +121,7 @@ var BiomarkerCascades = {
 
         content.appendChild(leftPanel);
 
-        // Right panel: D3 graph
+        // Right panel: the chosen cascade
         var graphPanel = document.createElement("div");
         graphPanel.className = "cascade-graph-panel";
         graphPanel.id = "cascade-graph";
@@ -146,11 +131,6 @@ var BiomarkerCascades = {
         var detailPanel = document.createElement("div");
         detailPanel.className = "cascade-detail-panel";
         detailPanel.id = "cascade-detail";
-
-        var detailEmpty = document.createElement("div");
-        detailEmpty.className = "cascade-detail-empty";
-        detailEmpty.textContent = "Click a node to see details about the biomarker connection";
-        detailPanel.appendChild(detailEmpty);
 
         content.appendChild(detailPanel);
 
@@ -167,161 +147,91 @@ var BiomarkerCascades = {
 
         var body = document.createElement("div");
         body.className = "cascade-partner-body";
-        body.textContent = "These cascades show how one lab result can affect others over time. Red markers are values your records show as abnormal. Grey markers are downstream effects to watch for. Your doctor visit printout will include these connections.";
+        body.textContent = "These cascades show how one lab result can affect others over time. Red steps match an abnormal value in your lab results. Gray steps are effects to watch for. Your doctor visit printout will include these connections.";
         partnerNote.appendChild(body);
 
         overlay.appendChild(partnerNote);
 
         document.body.appendChild(overlay);
 
-        // Render the D3 graph
-        this._renderGraph(data);
-
-        // Auto-select the first cascade
-        var firstItem = leftPanel.querySelector(".cascade-list-item");
-        if (firstItem) {
-            firstItem.classList.add("active");
-            this._highlightCascade(data.active_cascades[0].name);
-        }
+        this._showCascade(data.active_cascades[0].name);
     },
 
-    _renderGraph: function(data) {
+    _showCascade: function(name) {
         var self = this;
-        var container = document.getElementById("cascade-graph");
-        if (!container) return;
-
-        var width = container.clientWidth || 700;
-        var height = container.clientHeight || 450;
-
-        // Clear existing
-        while (container.firstChild) container.removeChild(container.firstChild);
-
-        var svg = d3.select(container)
-            .append("svg")
-            .attr("width", width)
-            .attr("height", height);
-
-        // Arrow marker for directed edges
-        svg.append("defs").append("marker")
-            .attr("id", "cascade-arrow")
-            .attr("viewBox", "0 -5 10 10")
-            .attr("refX", 22)
-            .attr("refY", 0)
-            .attr("markerWidth", 6)
-            .attr("markerHeight", 6)
-            .attr("orient", "auto")
-            .append("path")
-            .attr("d", "M0,-5L10,0L0,5")
-            .attr("fill", "#666");
-
-        // Edges
-        var links = svg.append("g").selectAll("line")
-            .data(data.edges)
-            .enter()
-            .append("line")
-            .attr("class", "cascade-edge")
-            .attr("stroke", "#444")
-            .attr("stroke-width", 1.5)
-            .attr("stroke-opacity", 0.5)
-            .attr("marker-end", "url(#cascade-arrow)");
-
-        // Nodes
-        var nodeGroup = svg.append("g").selectAll("g")
-            .data(data.nodes)
-            .enter()
-            .append("g")
-            .attr("class", "cascade-node-group")
-            .call(d3.drag()
-                .on("start", function(event, d) {
-                    if (!event.active && self._simulation) self._simulation.alphaTarget(0.3).restart();
-                    d.fx = d.x;
-                    d.fy = d.y;
-                })
-                .on("drag", function(event, d) {
-                    d.fx = event.x;
-                    d.fy = event.y;
-                })
-                .on("end", function(event, d) {
-                    if (!event.active && self._simulation) self._simulation.alphaTarget(0);
-                    d.fx = null;
-                    d.fy = null;
-                })
-            );
-
-        nodeGroup.append("circle")
-            .attr("r", function(d) { return d.patient_has ? 14 : 10; })
-            .attr("fill", function(d) {
-                if (d.patient_has) return "#ef4444"; // Red — abnormal
-                if (d.type === "organ_effect") return "#6b7280"; // Dark grey
-                return "#9ca3af"; // Light grey — predictive
-            })
-            .attr("stroke", function(d) {
-                return d.patient_has ? "#fca5a5" : "#d1d5db";
-            })
-            .attr("stroke-width", function(d) { return d.patient_has ? 2.5 : 1; })
-            .attr("class", "cascade-node");
-
-        nodeGroup.append("text")
-            .text(function(d) { return d.label; })
-            .attr("dx", 18)
-            .attr("dy", 4)
-            .attr("font-size", "11px")
-            .attr("fill", function(d) { return d.patient_has ? "#fca5a5" : "#9ca3af"; });
-
-        // Click handler for detail
-        nodeGroup.on("click", function(event, d) {
-            self._showNodeDetail(d, data);
+        this._overlay.querySelectorAll(".cascade-list-item").forEach(function(item) {
+            var chosen = item.getAttribute("data-cascade") === name;
+            item.classList.toggle("active", chosen);
+            item.setAttribute("aria-pressed", chosen ? "true" : "false");
         });
 
-        // Simulation
-        var nodeMap = {};
-        for (var i = 0; i < data.nodes.length; i++) {
-            nodeMap[data.nodes[i].id] = data.nodes[i];
-        }
-
-        // Resolve edge references
-        var resolvedEdges = [];
-        for (var j = 0; j < data.edges.length; j++) {
-            var e = data.edges[j];
-            var src = nodeMap[e.source] || nodeMap[e.source.id];
-            var tgt = nodeMap[e.target] || nodeMap[e.target.id];
-            if (src && tgt) {
-                resolvedEdges.push({ source: src, target: tgt, mechanism: e.mechanism, cascade: e.cascade });
-            }
-        }
-
-        this._simulation = d3.forceSimulation(data.nodes)
-            .force("link", d3.forceLink(resolvedEdges).id(function(d) { return d.id; }).distance(100))
-            .force("charge", d3.forceManyBody().strength(-200))
-            .force("center", d3.forceCenter(width / 2, height / 2))
-            .force("collision", d3.forceCollide(30))
-            .on("tick", function() {
-                links
-                    .attr("x1", function(d) { return d.source.x; })
-                    .attr("y1", function(d) { return d.source.y; })
-                    .attr("x2", function(d) { return d.target.x; })
-                    .attr("y2", function(d) { return d.target.y; });
-
-                nodeGroup
-                    .attr("transform", function(d) { return "translate(" + d.x + "," + d.y + ")"; });
+        var nodes = this._data.nodes.filter(function(n) { return n.cascade === name; });
+        var edges = this._data.edges.filter(function(e) { return e.cascade === name; });
+        var panel = document.getElementById("cascade-graph");
+        panel.textContent = "";
+        var stage = mapPart("div", "map-stage cascade-steps");
+        var boxes = {};
+        this._levels(nodes, edges).forEach(function(level) {
+            var row = mapPart("div", "cascade-level");
+            level.forEach(function(d) {
+                var box = boxes[d.id] = mapPart("button",
+                    "cascade-step" + (d.patient_has ? " is-present" : ""), d.label);
+                if (d.patient_has && d.patient_value) {
+                    box.appendChild(mapPart("span", "cascade-step-value", self._valueText(d)));
+                }
+                box.setAttribute("aria-pressed", "false");
+                box.addEventListener("click", function() {
+                    Object.keys(boxes).forEach(function(id) {
+                        boxes[id].setAttribute("aria-pressed", id === d.id ? "true" : "false");
+                    });
+                    self._showNodeDetail(d, self._data);
+                });
+                row.appendChild(box);
             });
+            stage.appendChild(row);
+        });
+        panel.appendChild(stage);
+        drawLinks(stage, edges.filter(function(e) { return boxes[e.source] && boxes[e.target]; })
+            .map(function(e) { return { from: boxes[e.source], to: boxes[e.target] }; }), true);
+
+        var detail = document.getElementById("cascade-detail");
+        detail.textContent = "";
+        detail.appendChild(mapPart("div", "cascade-detail-empty",
+            "Press a step to see what it can lead to and why."));
     },
 
-    _highlightCascade: function(cascadeName) {
-        if (!this._overlay) return;
-        var svg = this._overlay.querySelector("svg");
-        if (!svg) return;
-
-        // Dim all nodes/edges, then highlight the selected cascade
-        d3.select(svg).selectAll(".cascade-node-group")
-            .attr("opacity", function(d) {
-                return d.cascade === cascadeName ? 1 : 0.2;
+    /** The steps in rows: each one below everything that leads to it. */
+    _levels: function(nodes, edges) {
+        var depth = {};
+        nodes.forEach(function(n) { depth[n.id] = 0; });
+        for (var round = 0; round < nodes.length; round++) {
+            edges.forEach(function(e) {
+                if (depth[e.source] + 1 > depth[e.target]) depth[e.target] = depth[e.source] + 1;
             });
-
-        d3.select(svg).selectAll(".cascade-edge")
-            .attr("stroke-opacity", function(d) {
-                return d.cascade === cascadeName ? 0.7 : 0.08;
+        }
+        var levels = [];
+        nodes.forEach(function(n) {
+            (levels[depth[n.id]] = levels[depth[n.id]] || []).push(n);
+        });
+        // Side by side in the order of what leads to them, so that fewer arrows cross.
+        levels = levels.filter(Boolean);
+        levels.forEach(function(level, i) {
+            if (!i) return;
+            var place = {};
+            level.forEach(function(n) {
+                var causes = edges.filter(function(e) { return e.target === n.id; })
+                    .map(function(e) { return levels[i - 1].findIndex(function(c) { return c.id === e.source; }); })
+                    .filter(function(at) { return at >= 0; });
+                place[n.id] = causes.reduce(function(a, b) { return a + b; }, 0) / (causes.length || 1);
             });
+            level.sort(function(a, b) { return place[a.id] - place[b.id]; });
+        });
+        return levels;
+    },
+
+    _valueText: function(d) {
+        var flag = LabResults.flagText(d.patient_flag, false).toLowerCase();
+        return d.patient_value + (flag ? ", " + flag : "");
     },
 
     _showNodeDetail: function(d, data) {
@@ -345,10 +255,7 @@ var BiomarkerCascades = {
         if (d.patient_has && d.patient_value) {
             var valEl = document.createElement("span");
             valEl.className = "cascade-detail-value";
-            valEl.textContent = " \u2014 " + d.patient_value;
-            if (d.patient_flag) {
-                valEl.textContent += " [" + d.patient_flag.toUpperCase() + "]";
-            }
+            valEl.textContent = this._valueText(d);
             header.appendChild(valEl);
         }
 
@@ -401,7 +308,7 @@ var BiomarkerCascades = {
             }
         }
 
-        // Reassurance
+        // What it means for the visit
         var reassure = document.createElement("div");
         reassure.className = "cascade-reassure";
         if (d.patient_has) {

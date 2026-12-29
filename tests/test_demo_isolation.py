@@ -152,6 +152,40 @@ def test_exact_legacy_sample_can_be_identified_and_removed(monkeypatch, tmp_path
     assert vault.load_profile(profile_id) == {}
 
 
+def test_sample_patient_fills_the_columns_the_pages_and_the_report_read(monkeypatch, tmp_path):
+    app_module, *_ = _configure_real_profile(monkeypatch, tmp_path)
+
+    with app_module.app.test_client() as client:
+        assert client.post("/api/demo-data").status_code == 200
+        medicines = client.get("/api/medications").get_json()
+        genes = client.get("/api/genetics").get_json()
+        interactions = client.get("/api/interactions").get_json()
+        labs = app_module._profile_data["clinical_timeline"]["labs"]
+
+    assert all(lab["name"] and lab["test_date"] for lab in labs)
+    assert all(i["description"] for i in interactions)
+    assert {m["name"]: m["dosage"] for m in medicines}["Metformin"] == "1000mg"
+    assert all(m["dosage"] for m in medicines)
+    assert all(g["clinical_significance"] and g["implications"] for g in genes)
+    # The gene test says I/D, so the text may not speak of the DD type.
+    text = {g["gene"]: g["implications"] for g in genes}
+    assert "DD" not in text["ACE"]
+    assert "methylfolate" not in text["MTHFR"].lower()
+
+
+def test_an_opened_sample_is_recognized_like_one_an_older_release_saved(monkeypatch, tmp_path):
+    from src.profile_recovery import holds_sample_records
+
+    app_module, *_ = _configure_real_profile(monkeypatch, tmp_path)
+    with app_module.app.test_client() as client:
+        assert client.post("/api/demo-data").status_code == 200
+        opened = app_module._profile_data
+
+    assert app_module._matches_builtin_demo_profile(opened) is True
+    assert app_module._matches_builtin_demo_profile(app_module._build_demo_profile()) is True
+    assert holds_sample_records(opened, app_module._build_demo_profile()) is True
+
+
 def test_sample_patient_ui_is_explicit_and_pgx_defaults_to_collision():
     from pathlib import Path
 

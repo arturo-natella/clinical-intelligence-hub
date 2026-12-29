@@ -19,6 +19,7 @@ from datetime import datetime, date, timedelta
 from pathlib import Path
 from typing import Optional
 
+from src.analysis.symptom_analytics import part_of_day, standout
 from src.local_llm import call_local_text_model
 from src.standardization.record_categories import (
     is_flagged,
@@ -31,6 +32,10 @@ from src.standardization.record_categories import (
 )
 
 logger = logging.getLogger("CIH-VisitPrep")
+
+
+def _episodes(count: int) -> str:
+    return f"{count} episode" if count == 1 else f"{count} episodes"
 
 
 class VisitPrepGenerator:
@@ -348,11 +353,11 @@ class VisitPrepGenerator:
             if len(sorted_eps) >= 4:
                 mid = len(sorted_eps) // 2
                 first_avg = sum(
-                    sev_map.get(e.get("severity", "mid"), 2)
+                    sev_map.get(e.get("intensity"), 2)
                     for e in sorted_eps[:mid]
                 ) / mid
                 second_avg = sum(
-                    sev_map.get(e.get("severity", "mid"), 2)
+                    sev_map.get(e.get("intensity"), 2)
                     for e in sorted_eps[mid:]
                 ) / (len(sorted_eps) - mid)
 
@@ -368,10 +373,10 @@ class VisitPrepGenerator:
             # Time-of-day clustering
             tod_counts = {}
             for ep in episodes:
-                tod = ep.get("time_of_day")
+                tod = part_of_day(ep.get("time_of_day"))
                 if tod:
                     tod_counts[tod] = tod_counts.get(tod, 0) + 1
-            peak_time = max(tod_counts, key=tod_counts.get) if tod_counts else None
+            peak_time = standout(tod_counts)
 
             patterns.append({
                 "name": sym.get("symptom_name", ""),
@@ -427,7 +432,7 @@ class VisitPrepGenerator:
                 result["average"] = avg
                 result["summary"] = (
                     f"Average {claim} level {avg}/5 "
-                    f"across {len(nums)} episodes"
+                    f"across {_episodes(len(nums))}"
                 )
                 # Verdict
                 if avg < 2.0:
@@ -452,7 +457,7 @@ class VisitPrepGenerator:
                 result["no_percentage"] = no_pct
                 result["summary"] = (
                     f"{claim}: Yes {yes_count}, No {no_count} "
-                    f"({no_pct}% No across {total} episodes)"
+                    f"({no_pct}% No across {_episodes(total)})"
                 )
                 if no_pct > 70:
                     result["verdict"] = "Strongly contradicts"
@@ -559,7 +564,7 @@ class VisitPrepGenerator:
             for sym in symptoms:
                 p = doc.add_paragraph()
                 run = p.add_run(
-                    f"{sym['name']} — {sym['episode_count']} episodes, "
+                    f"{sym['name']} — {_episodes(sym['episode_count'])}, "
                     f"severity: {sym['dominant_severity'].upper()}"
                 )
                 run.bold = True
