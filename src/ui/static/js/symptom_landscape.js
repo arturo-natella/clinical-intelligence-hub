@@ -163,7 +163,6 @@ var SymptomLandscape = {
     _build: function(page, data) {
         var self = this;
         this._read(data);
-        if (this._watcher) this._watcher.disconnect();
 
         if (!this._symptoms.length) {
             this._say(page, "No symptoms are logged yet. What you log on the page Symptoms appears here.",
@@ -183,9 +182,9 @@ var SymptomLandscape = {
 
         this._render();
 
-        // Tells the width at the start too, so this also places the marks for the first time
-        this._watcher = new ResizeObserver(function() { self._place(); });
-        this._watcher.observe(this._main);
+        // Follows the width only. Opening a row changes the height, and marks replaced under
+        // the pointer would swallow a click.
+        drawToWidth(this._main, function() { self._place(); });
     },
 
     _buildHead: function() {
