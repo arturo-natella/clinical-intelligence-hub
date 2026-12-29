@@ -1281,7 +1281,8 @@ def test_cross_specialty_evidence_reads_each_test_s_newest_result():
         lab("Vitamin D, 25-Hydroxy", test_date="2024-01-05", value=18, unit="ng/mL", flag="Low"),
         lab("Vitamin D, 25-Hydroxy", test_date="2026-08-01", value=35, unit="ng/mL"),
     ]}})
-    assert not evidence.match_lab_marker("low vitamin d")
+    assert evidence.find_lab(("vitamin d",), "low") == ""
+    assert evidence.find_lab(("vitamin d",), "any") == "Vitamin D, 25-Hydroxy 35 ng/mL, August 1, 2026"
 
 
 def test_snowball_reads_a_normal_word_flag_as_normal():

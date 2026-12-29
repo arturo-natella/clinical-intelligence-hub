@@ -2329,19 +2329,14 @@ def _enrich_finding_metadata(item: dict, source_index: list[dict]) -> dict:
                     break
 
     enriched["provenance"] = provenance
-    if enriched.get("confidence") is None:
-        confidence_values = [
-            p.get("confidence") for p in provenance
-            if isinstance(p.get("confidence"), (int, float))
-        ]
-        if confidence_values:
-            enriched["confidence"] = round(
-                sum(confidence_values) / len(confidence_values), 3
-            )
-        elif enriched.get("total_hits") and enriched.get("total_possible"):
-            enriched["confidence"] = round(
-                enriched["total_hits"] / enriched["total_possible"], 3
-            )
+    # How surely the pages behind a finding were read. That says nothing about
+    # the finding itself, so it is never passed on as confidence in it.
+    read = [
+        p.get("confidence") for p in provenance
+        if isinstance(p.get("confidence"), (int, float))
+    ]
+    if read:
+        enriched["page_read_certainty"] = round(sum(read) / len(read), 3)
     return enriched
 
 

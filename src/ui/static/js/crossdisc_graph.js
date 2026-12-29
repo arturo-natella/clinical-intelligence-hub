@@ -57,6 +57,20 @@ var CrossDiscGraph = {
         critical: "#C84040", high: "#C87850", moderate: "#C8A848",
         low: "#58B888", info: "#7AB0F0",
     },
+    // A finding nobody rated. An alert of the pattern table says when to ask, not how serious it is.
+    _unrated: { label: "Not rated", color: "#9AA3B2", size: 20 },
+
+    // The severity a finding was given, or "unrated".
+    _severityOf: function(connection) {
+        var severity = String(connection.severity || "").toLowerCase();
+        return this._sevColor[severity] ? severity : "unrated";
+    },
+
+    _severityLabel: function(severity) {
+        return severity === "unrated"
+            ? this._unrated.label
+            : severity.charAt(0).toUpperCase() + severity.slice(1);
+    },
 
     render: function(containerId, connections) {
         var self = this;
@@ -87,8 +101,7 @@ var CrossDiscGraph = {
         for (var i = 0; i < this._all.length; i++) {
             var c = this._all[i];
             c.__allIdx = i;
-            if (this._sevActive
-                && String(c.severity || "moderate").toLowerCase() !== this._sevActive) continue;
+            if (this._sevActive && this._severityOf(c) !== this._sevActive) continue;
             if (this._specActive
                 && (c.specialties || []).indexOf(this._specActive) === -1) continue;
             visible.push(c);
@@ -234,14 +247,14 @@ var CrossDiscGraph = {
 
         var present = {};
         this._all.forEach(function(c) {
-            present[String(c.severity || "moderate").toLowerCase()] = true;
+            present[self._severityOf(c)] = true;
         });
-        ["critical", "high", "moderate", "low", "info"].forEach(function(sev) {
+        ["critical", "high", "moderate", "low", "info", "unrated"].forEach(function(sev) {
             if (!present[sev]) return;
             var chip = document.createElement("button");
             chip.type = "button";
             chip.className = "crossdisc-filter-chip" + (self._sevActive === sev ? " is-active" : "");
-            chip.textContent = sev.charAt(0).toUpperCase() + sev.slice(1);
+            chip.textContent = self._severityLabel(sev);
             chip.setAttribute("aria-pressed", self._sevActive === sev ? "true" : "false");
             chip.onclick = function() {
                 self._sevActive = (self._sevActive === sev) ? null : sev;
@@ -345,12 +358,12 @@ var CrossDiscGraph = {
         var self = this;
         var patterns = [], links = [], count = {};
         connections.forEach(function(c, i) {
-            var severity = String(c.severity || "moderate").toLowerCase();
+            var severity = self._severityOf(c);
             patterns.push({
                 id: "pattern-" + i,
                 name: c.title || c.disease || "Pattern " + (i + 1),
-                color: self._sevColor[severity] || self._sevColor.moderate,
-                size: self._sevSize[severity] || self._sevSize.moderate,
+                color: self._sevColor[severity] || self._unrated.color,
+                size: self._sevSize[severity] || self._unrated.size,
                 press: function() { self._openDetail(c); },
             });
             (c.specialties || []).forEach(function(name) {
@@ -437,15 +450,19 @@ var CrossDiscGraph = {
         var badges = document.createElement("div");
         badges.className = "crossdisc-detail-badges";
 
-        var sevMap = { high: "badge-critical", moderate: "badge-moderate", low: "badge-low" };
-        var severityBadge = document.createElement("span");
-        severityBadge.className = "badge " + (sevMap[connection.severity] || "badge-info");
-        severityBadge.textContent = (connection.severity || "moderate").toUpperCase();
-        badges.appendChild(severityBadge);
+        var severity = this._severityOf(connection);
+        if (severity !== "unrated") {
+            var sevMap = { high: "badge-critical", moderate: "badge-moderate", low: "badge-low" };
+            var severityBadge = document.createElement("span");
+            severityBadge.className = "badge " + (sevMap[severity] || "badge-info");
+            severityBadge.textContent = severity.toUpperCase();
+            badges.appendChild(severityBadge);
+        }
 
+        var specialtyCount = (connection.specialties || []).length;
         var specialtyChip = document.createElement("span");
         specialtyChip.className = "crossdisc-meta-chip";
-        specialtyChip.textContent = (connection.specialties || []).length + " specialties";
+        specialtyChip.textContent = specialtyCount + (specialtyCount === 1 ? " specialty" : " specialties");
         badges.appendChild(specialtyChip);
 
         if (connection.confidence != null && typeof formatConfidence === "function") {
@@ -460,18 +477,16 @@ var CrossDiscGraph = {
             aiChip.className = "crossdisc-meta-chip is-ai";
             aiChip.textContent = "AI suggested";
             badges.appendChild(aiChip);
-        } else if (connection.total_hits && connection.total_possible) {
-            var indicatorChip = document.createElement("span");
-            indicatorChip.className = "crossdisc-meta-chip";
-            indicatorChip.textContent = connection.total_hits + "/" + connection.total_possible + " indicators";
-            badges.appendChild(indicatorChip);
         }
 
         card.appendChild(badges);
 
         var dataPoints = connection.patient_data_points || connection.matched_symptoms || [];
         if (dataPoints.length > 0) {
-            card.appendChild(this._sectionLabel("What we found in your records"));
+            // An alert of the pattern table rests on these lines of the person's own record.
+            card.appendChild(this._sectionLabel(
+                connection.connection_type === "pattern_database" ? "Because of" : "What we found in your records"
+            ));
             card.appendChild(this._buildList(dataPoints, "crossdisc-list"));
         }
 
@@ -591,8 +606,6 @@ var CrossDiscGraph = {
         var box = document.createElement("div");
         box.className = "crossdisc-source-box";
 
-        var hits = connection.total_hits;
-        var possible = connection.total_possible;
         var sourceType = connection.type || "";
         var evidenceSource = connection.evidence_source || "";
         var diagnosticSource = connection.diagnostic_source || "";
@@ -604,6 +617,15 @@ var CrossDiscGraph = {
                 recordMeta.className = "crossdisc-source-copy finding-meta-source";
                 recordMeta.textContent = "Record source: " + recordSource;
                 box.appendChild(recordMeta);
+
+                // Said here, beside the page it is about, and not as a number next to the finding's name.
+                var readCertainty = typeof readCertaintyText === "function" ? readCertaintyText(connection) : "";
+                if (readCertainty) {
+                    var readMeta = document.createElement("div");
+                    readMeta.className = "crossdisc-source-copy finding-meta-source";
+                    readMeta.textContent = readCertainty;
+                    box.appendChild(readMeta);
+                }
             }
         }
 
@@ -644,31 +666,6 @@ var CrossDiscGraph = {
             return box;
         }
 
-        if (hits && possible) {
-            var matchLead = document.createElement("div");
-            matchLead.className = "crossdisc-source-copy";
-            matchLead.textContent = hits + " of " + possible + " known clinical indicators matched in your records.";
-            box.appendChild(matchLead);
-
-            if (diagnosticSource) {
-                var criteria = document.createElement("div");
-                criteria.className = "crossdisc-source-criteria";
-
-                var criteriaLabel = document.createElement("div");
-                criteriaLabel.className = "crossdisc-source-criteria-label";
-                criteriaLabel.textContent = "Diagnostic criteria source";
-                criteria.appendChild(criteriaLabel);
-
-                var criteriaText = document.createElement("div");
-                criteriaText.className = "crossdisc-source-criteria-copy";
-                criteriaText.textContent = diagnosticSource;
-                criteria.appendChild(criteriaText);
-
-                box.appendChild(criteria);
-            }
-            return box;
-        }
-
         if (evidenceSource || diagnosticSource) {
             if (evidenceSource) {
                 var evidence = document.createElement("div");
@@ -682,6 +679,13 @@ var CrossDiscGraph = {
                 source.className = "crossdisc-source-copy";
                 source.textContent = "Source: " + diagnosticSource;
                 box.appendChild(source);
+
+                if (connection.newer_edition) {
+                    var newer = document.createElement("div");
+                    newer.className = "crossdisc-source-copy";
+                    newer.textContent = "Newer edition, not yet compared: " + connection.newer_edition;
+                    box.appendChild(newer);
+                }
             }
             return box;
         }
@@ -742,7 +746,7 @@ var CrossDiscGraph = {
         var self = this;
         var present = {};
         connections.forEach(function(c) {
-            present[String(c.severity || "moderate").toLowerCase()] = true;
+            present[self._severityOf(c)] = true;
         });
         var legend = document.createElement("div");
         legend.className = "crossdisc-legend";
@@ -752,9 +756,11 @@ var CrossDiscGraph = {
         items.className = "crossdisc-legend-items";
         Object.keys(self._sevColor).forEach(function(severity) {
             if (!present[severity]) return;
-            items.appendChild(self._legendItem(
-                severity.charAt(0).toUpperCase() + severity.slice(1), self._sevColor[severity]));
+            items.appendChild(self._legendItem(self._severityLabel(severity), self._sevColor[severity]));
         });
+        if (present.unrated) {
+            items.appendChild(self._legendItem(self._unrated.label, self._unrated.color));
+        }
         legend.appendChild(items);
         return legend;
     },

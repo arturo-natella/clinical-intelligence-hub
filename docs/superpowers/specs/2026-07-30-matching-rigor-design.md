@@ -1,5 +1,11 @@
 # Matching Rigor + Persisted Dismissals — Design
 
+> **Part A was replaced on December 28, 2026.** The pattern table no longer
+> counts matches: each condition has one rule that says when to ask.
+> `match_lab_marker`, `is_specific_symptom` and `NON_SPECIFIC_SYMPTOMS` are
+> gone. See "Pattern table: one rule per condition" in `HANDOFF.md`. Part B
+> (dismissals) is unchanged.
+
 **Date:** 2026-07-30 · **Approved:** "Balanced" precision policy. Follows the
 deferred items in `2026-07-30-crossdisc-unify-design.md`.
 

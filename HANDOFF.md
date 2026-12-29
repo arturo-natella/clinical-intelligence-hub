@@ -130,6 +130,26 @@ filtered inside `merge_connections`, so "Not relevant" holds across reloads
 and keeps the finding out of the Word report. Tests:
 `tests/test_matching_rigor.py` (26). Suite 478.
 
+### Pattern table: one rule per condition (December 28, 2026, replaces the matching above)
+Branch `claude/practical-tereshkova-eecd10`. The table
+(`SYSTEMIC_DISEASE_TRIADS` in `cross_specialty.py`) was compared with its
+sources entry by entry. The count it used ("a third of the symptom list")
+had no source and raised false alerts: warfarin was read as "RF positive",
+a LOW ferritin as iron overload. Now every condition has named `findings`,
+one `rule` that says when to ask, and one `question`. A normal or negative
+deciding test stops the alert, and an illness already in the record is not
+suggested. A medicine never counts as a lab result; a lab entry matches only
+a lab of that name, in the right direction; whole words only; one finding
+counts once. An alert shows the person's own lines ("Because of: …") and
+carries no severity, confidence or count. Saved results are engine version 4,
+so alerts saved earlier are computed again. `NON_SPECIFIC_SYMPTOMS`,
+`is_specific_symptom` and `Evidence.match_lab_marker` no longer exist.
+**No doctor has reviewed the rules**, and they were tried on invented records
+only; every alert says so ("Based on: …"). How surely a page was read
+travels as `page_read_certainty` and is no longer shown as confidence in a
+finding. Tests: `tests/test_pattern_matching.py`, `test_pattern_rules.py`,
+`test_pattern_findings.py`, `test_pattern_wording.py`.
+
 ### Unwired-plumbing pass — DONE 2026-07-30 (branch `7.30.26-unwired-features-plumbing`)
 
 An audit for features whose pipes weren't connected end-to-end (all 85 routes

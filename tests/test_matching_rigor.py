@@ -4,14 +4,16 @@ Before this module existed the engine joined the whole record into one string
 and stripped qualifiers, so a NORMAL ferritin satisfied "high ferritin" and
 "denies chest pain" counted as chest pain. These tests pin the corrected
 behavior; see docs/superpowers/specs/2026-07-30-matching-rigor-design.md.
+
+Since 2026-12-28 a rule names its lab test and the direction apart
+(``find_lab(test, want)``), and one rule per condition replaced the list of
+"specific" symptoms: tests/test_pattern_matching.py and tests/test_pattern_rules.py
+hold the rest.
 """
 
 import pytest
 
-from src.analysis.diagnostic_engine.evidence_match import (
-    build_evidence,
-    is_specific_symptom,
-)
+from src.analysis.diagnostic_engine.evidence_match import build_evidence
 
 
 def _profile(labs=None, symptoms=None, diagnoses=None, imaging=None):
@@ -35,8 +37,8 @@ def test_normal_lab_does_not_satisfy_directional_marker():
         {"name": "Ferritin", "value": 120, "unit": "ng/mL",
          "reference_low": 30, "reference_high": 400, "flag": "Normal"},
     ]))
-    assert ev.match_lab_marker("high ferritin") is False
-    assert ev.match_lab_marker("ferritin") is False  # present but not abnormal
+    assert ev.find_lab(("ferritin",), "high") == ""
+    assert ev.find_lab(("ferritin",), "abnormal") == ""  # present but not abnormal
 
 
 def test_high_lab_satisfies_high_marker_only():
@@ -44,9 +46,9 @@ def test_high_lab_satisfies_high_marker_only():
         {"name": "Ferritin", "value": 980, "reference_low": 30,
          "reference_high": 400, "flag": "High"},
     ]))
-    assert ev.match_lab_marker("high ferritin") is True
-    assert ev.match_lab_marker("ferritin") is True
-    assert ev.match_lab_marker("low ferritin") is False
+    assert ev.find_lab(("ferritin",), "high")
+    assert ev.find_lab(("ferritin",), "abnormal")
+    assert ev.find_lab(("ferritin",), "low") == ""
 
 
 def test_direction_computed_from_reference_range_when_flag_missing():
@@ -54,8 +56,8 @@ def test_direction_computed_from_reference_range_when_flag_missing():
         {"name": "Vitamin B12", "value": 140, "reference_low": 200,
          "reference_high": 900},
     ]))
-    assert ev.match_lab_marker("low b12") is True or ev.match_lab_marker("low vitamin b12") is True
-    assert ev.match_lab_marker("high vitamin b12") is False
+    assert ev.find_lab(("b12", "vitamin b12"), "low")
+    assert ev.find_lab(("b12", "vitamin b12"), "high") == ""
 
 
 def test_string_values_and_short_flags_are_understood():
@@ -64,8 +66,8 @@ def test_string_values_and_short_flags_are_understood():
         {"test_name": "Fasting Glucose", "value": "156", "flag": "H",
          "reference_low": 70, "reference_high": 100},
     ]))
-    assert ev.match_lab_marker("high glucose") is True
-    assert ev.match_lab_marker("low glucose") is False
+    assert ev.find_lab(("glucose",), "high")
+    assert ev.find_lab(("glucose",), "low") == ""
 
 
 def test_positivity_marker_requires_positive_result():
@@ -75,14 +77,15 @@ def test_positivity_marker_requires_positive_result():
     positive = build_evidence(_profile(labs=[
         {"name": "ANA", "value_text": "Positive", "flag": "Abnormal"},
     ]))
-    assert negative.match_lab_marker("ana positive") is False
-    assert positive.match_lab_marker("ana positive") is True
+    assert negative.find_lab(("ana",), "positive") == ""
+    assert positive.find_lab(("ana",), "positive")
 
 
-def test_marker_absent_from_labs_falls_back_to_text_findings():
-    """'hypercalcemia' recorded as a diagnosis is real evidence."""
+def test_a_diagnosis_that_names_the_finding_itself_is_evidence():
+    """'hypercalcemia' recorded as a diagnosis is real evidence; no lab row is needed for it."""
     ev = build_evidence(_profile(diagnoses=[{"name": "Hypercalcemia"}]))
-    assert ev.match_lab_marker("hypercalcemia") is True
+    assert ev.find_text("hypercalcemia") == "Diagnosis: Hypercalcemia"
+    assert ev.find_lab(("calcium",), "high") == ""
 
 
 # ── Negation and attribution ────────────────────────────────
@@ -128,15 +131,6 @@ def test_lay_and_clinical_terms_match_each_other():
     assert clinical.match_symptom("shortness of breath") is True
 
 
-# ── Specificity ─────────────────────────────────────────────
-
-def test_non_specific_symptoms_are_classified():
-    assert is_specific_symptom("fatigue") is False
-    assert is_specific_symptom("headache") is False
-    assert is_specific_symptom("livedo reticularis") is True
-    assert is_specific_symptom("recurrent miscarriage") is True
-
-
 # ── End-to-end engine behavior (first tests of the triad table) ──
 
 def _engine():
@@ -175,8 +169,10 @@ def test_specific_signal_lets_a_triad_fire():
     assert results, "an abnormal iron panel should still surface a pattern"
     assert all(r.get("connection_type") == "pattern_database" for r in results)
     fired = results[0]
-    assert fired["total_hits"] >= 2
-    assert fired["matched_labs"], "lab evidence must be recorded on the finding"
+    assert fired["disease"] == "Hemochromatosis"
+    # The lab evidence is recorded on the finding as the person's own lines, and nothing is counted.
+    assert fired["matched_symptoms"][:2] == ["Transferrin Saturation 68 (high)", "Ferritin 1200 (high)"]
+    assert "total_hits" not in fired and "severity" not in fired
 
 
 def test_normal_labs_do_not_manufacture_findings():

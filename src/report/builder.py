@@ -1077,8 +1077,10 @@ class ReportBuilder:
 
         if connections:
             for connection in connections:
-                sev = str(connection.get("severity", "moderate")).lower()
+                # An alert of the pattern table carries no severity and gets a plain bullet.
+                sev = str(connection.get("severity") or "").lower()
                 icon = severity_icons.get(sev, "•")
+                from_the_table = connection.get("connection_type") == "pattern_database"
                 p = self._doc.add_paragraph()
                 p.add_run(f"{icon} {connection.get('title', '')}").bold = True
 
@@ -1099,12 +1101,10 @@ class ReportBuilder:
                     f"    Specialties: {', '.join(connection.get('specialties', []))}"
                 )
 
-                hits = connection.get("total_hits")
-                possible = connection.get("total_possible")
-                if hits and possible:
+                # The person's own lines, so the reader and the doctor can check the alert.
+                if from_the_table and connection.get("patient_data_points"):
                     self._doc.add_paragraph(
-                        f"    Match strength: {hits} of {possible} known "
-                        f"indicators found in your records"
+                        "    Because of: " + "; ".join(connection["patient_data_points"])
                     )
                 if connection.get("matched_labs"):
                     self._doc.add_paragraph(
@@ -1136,9 +1136,18 @@ class ReportBuilder:
                         f"    {lit_label}: " + "; ".join(lit_refs)
                     )
                 elif connection.get("diagnostic_source"):
+                    if from_the_table and connection.get("evidence_source"):
+                        self._doc.add_paragraph(
+                            f"    Based on: {connection['evidence_source']}"
+                        )
+                    # Most of these are guidelines or reviews, few are criteria for a diagnosis.
                     self._doc.add_paragraph(
-                        f"    Diagnostic criteria: {connection['diagnostic_source']}"
+                        f"    Source: {connection['diagnostic_source']}"
                     )
+                    if connection.get("newer_edition"):
+                        self._doc.add_paragraph(
+                            f"    Newer edition, not yet compared: {connection['newer_edition']}"
+                        )
                 elif connection.get("evidence_source"):
                     self._doc.add_paragraph(
                         f"    Evidence basis: {connection['evidence_source']}"

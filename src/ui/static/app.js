@@ -76,9 +76,19 @@ function formatConfidence(confidence) {
     return label.charAt(0).toUpperCase() + label.slice(1) + " confidence";
 }
 
+// How surely the pages behind a finding were read. It says nothing about the finding itself.
+function readCertaintyText(item) {
+    var certainty = item ? item.page_read_certainty : null;
+    if (typeof certainty !== "number") return "";
+    var percent = Math.round(certainty <= 1 ? certainty * 100 : certainty) + "%";
+    return Array.isArray(item.provenance) && item.provenance.length > 1
+        ? "Pages read with " + percent + " certainty on average"
+        : "Page read with " + percent + " certainty";
+}
+
 function findingMetadataHtml(item) {
     item = item || {};
-    var confidence = item.confidence_label || formatConfidence(item.confidence);
+    var confidence = item.confidence_label || readCertaintyText(item) || formatConfidence(item.confidence);
     var source = item.source_label
         ? escapeHtml(item.source_label)
         : formatProvenance(item.provenance);

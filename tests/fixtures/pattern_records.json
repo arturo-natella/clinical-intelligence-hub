@@ -1,0 +1,4208 @@
+[
+ {
+  "group": "one line is enough",
+  "label": "One symptom: tingling in the feet",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [],
+    "symptoms": [
+     {
+      "symptom_name": "Tingling in both feet"
+     }
+    ],
+    "medications": [],
+    "labs": [],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": []
+ },
+ {
+  "group": "one line is enough",
+  "label": "One symptom: numbness",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [],
+    "symptoms": [
+     {
+      "symptom_name": "Numbness"
+     }
+    ],
+    "medications": [],
+    "labs": [],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": []
+ },
+ {
+  "group": "one line is enough",
+  "label": "One symptom: dry mouth (a common side effect of medicines)",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [],
+    "symptoms": [
+     {
+      "symptom_name": "Dry mouth"
+     }
+    ],
+    "medications": [],
+    "labs": [],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": []
+ },
+ {
+  "group": "one line is enough",
+  "label": "One diagnosis: iron deficiency anemia",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [
+     {
+      "name": "Iron deficiency anemia",
+      "status": "Active"
+     }
+    ],
+    "symptoms": [],
+    "medications": [],
+    "labs": [],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": [
+   {
+    "condition": "Iron Deficiency",
+    "because": [
+     "anemia",
+     "diagnosed",
+     "no_ferritin_test"
+    ]
+   }
+  ]
+ },
+ {
+  "group": "one line is enough",
+  "label": "One diagnosis: vitamin D deficiency",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [
+     {
+      "name": "Vitamin D deficiency",
+      "status": "Active"
+     }
+    ],
+    "symptoms": [],
+    "medications": [],
+    "labs": [],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": []
+ },
+ {
+  "group": "one line is enough",
+  "label": "One lab result: ANCA positive",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [],
+    "symptoms": [],
+    "medications": [],
+    "labs": [
+     {
+      "test_date": "2026-10-01",
+      "name": "ANCA",
+      "value_text": "Positive"
+     }
+    ],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": []
+ },
+ {
+  "group": "one line is enough",
+  "label": "One lab result: ferritin high",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [],
+    "symptoms": [],
+    "medications": [],
+    "labs": [
+     {
+      "name": "Ferritin",
+      "value": 480,
+      "flag": "High",
+      "test_date": "2026-10-01"
+     }
+    ],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": [
+   {
+    "condition": "Hemochromatosis",
+    "because": [
+     "ferritin",
+     "no_saturation_test"
+    ]
+   }
+  ]
+ },
+ {
+  "group": "one line is enough",
+  "label": "One lab result: cortisol high",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [],
+    "symptoms": [],
+    "medications": [],
+    "labs": [
+     {
+      "name": "Cortisol",
+      "value": 30,
+      "flag": "High",
+      "test_date": "2026-10-01"
+     }
+    ],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": []
+ },
+ {
+  "group": "one line is enough",
+  "label": "One line in a scan report: enlarged lymph nodes at both lung roots",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [],
+    "symptoms": [],
+    "medications": [],
+    "labs": [],
+    "imaging": [
+     {
+      "description": "Bilateral hilar lymphadenopathy"
+     }
+    ]
+   },
+   "demographics": {}
+  },
+  "expected": [
+   {
+    "condition": "Sarcoidosis",
+    "because": [
+     "nodes"
+    ]
+   }
+  ]
+ },
+ {
+  "group": "opposite result",
+  "label": "Cortisol LOW",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [],
+    "symptoms": [],
+    "medications": [],
+    "labs": [
+     {
+      "name": "Cortisol",
+      "value": 2,
+      "flag": "Low",
+      "test_date": "2026-10-01"
+     }
+    ],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": [
+   {
+    "condition": "Addison's Disease",
+    "because": [
+     "cortisol"
+    ]
+   }
+  ]
+ },
+ {
+  "group": "opposite result",
+  "label": "Vitamin D HIGH (too many supplements)",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [],
+    "symptoms": [],
+    "medications": [],
+    "labs": [
+     {
+      "name": "Vitamin D",
+      "value": 160,
+      "flag": "High",
+      "test_date": "2026-10-01"
+     }
+    ],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": []
+ },
+ {
+  "group": "opposite result",
+  "label": "TSH LOW (overactive thyroid) + tired + weight gain + depressed",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [
+     {
+      "name": "Depression",
+      "status": "Active"
+     }
+    ],
+    "symptoms": [
+     {
+      "symptom_name": "Fatigue"
+     },
+     {
+      "symptom_name": "Weight gain"
+     }
+    ],
+    "medications": [],
+    "labs": [
+     {
+      "name": "TSH",
+      "value": 0.05,
+      "flag": "Low",
+      "test_date": "2026-10-01"
+     }
+    ],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": []
+ },
+ {
+  "group": "opposite result",
+  "label": "Hemoglobin LOW (anemia) + tired + high blood pressure",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [
+     {
+      "name": "Hypertension",
+      "status": "Active"
+     }
+    ],
+    "symptoms": [
+     {
+      "symptom_name": "Fatigue"
+     }
+    ],
+    "medications": [],
+    "labs": [
+     {
+      "name": "Hemoglobin",
+      "value": 9,
+      "flag": "Low",
+      "test_date": "2026-10-01"
+     }
+    ],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": []
+ },
+ {
+  "group": "medicine read as a lab result",
+  "label": "A vitamin D3 pill, nothing else",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [],
+    "symptoms": [],
+    "medications": [
+     {
+      "name": "Vitamin D3 2000 IU",
+      "status": "active"
+     }
+    ],
+    "labs": [],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": []
+ },
+ {
+  "group": "medicine read as a lab result",
+  "label": "A calcium pill with vitamin D, nothing else",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [],
+    "symptoms": [],
+    "medications": [
+     {
+      "name": "Calcium citrate with vitamin D",
+      "status": "active"
+     }
+    ],
+    "labs": [],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": []
+ },
+ {
+  "group": "medicine read as a lab result",
+  "label": "Losartan potassium + levothyroxine sodium + tired",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [],
+    "symptoms": [
+     {
+      "symptom_name": "Fatigue"
+     }
+    ],
+    "medications": [
+     {
+      "name": "Losartan potassium 50 mg",
+      "status": "active"
+     },
+     {
+      "name": "Levothyroxine sodium 75 mcg",
+      "status": "active"
+     }
+    ],
+    "labs": [],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": []
+ },
+ {
+  "group": "medicine read as a lab result",
+  "label": "Warfarin sodium + joint pain",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [],
+    "symptoms": [
+     {
+      "symptom_name": "Joint pain"
+     }
+    ],
+    "medications": [
+     {
+      "name": "Warfarin sodium 5 mg",
+      "status": "active"
+     }
+    ],
+    "labs": [],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": []
+ },
+ {
+  "group": "medicine read as a lab result",
+  "label": "Amoxicillin-clavulanate + joint pain",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [],
+    "symptoms": [
+     {
+      "symptom_name": "Joint pain"
+     }
+    ],
+    "medications": [
+     {
+      "name": "Amoxicillin-clavulanate 875 mg",
+      "status": "active"
+     }
+    ],
+    "labs": [],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": []
+ },
+ {
+  "group": "medicine read as a lab result",
+  "label": "Spironolactone + joint pain",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [],
+    "symptoms": [
+     {
+      "symptom_name": "Joint pain"
+     }
+    ],
+    "medications": [
+     {
+      "name": "Spironolactone 25 mg",
+      "status": "active"
+     }
+    ],
+    "labs": [],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": []
+ },
+ {
+  "group": "medicine read as a lab result",
+  "label": "A vitamin B12 pill + numb feet",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [],
+    "symptoms": [
+     {
+      "symptom_name": "Numbness in feet"
+     }
+    ],
+    "medications": [
+     {
+      "name": "Vitamin B12 1000 mcg",
+      "status": "active"
+     }
+    ],
+    "labs": [],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": []
+ },
+ {
+  "group": "short lab names",
+  "label": "Urine test: pH abnormal + headache",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [],
+    "symptoms": [
+     {
+      "symptom_name": "Headache"
+     }
+    ],
+    "medications": [],
+    "labs": [
+     {
+      "name": "pH",
+      "value": 8.5,
+      "flag": "Abnormal",
+      "test_date": "2026-10-01"
+     }
+    ],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": []
+ },
+ {
+  "group": "short lab names",
+  "label": "Urine test: protein found + weight loss",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [],
+    "symptoms": [
+     {
+      "symptom_name": "Weight loss"
+     }
+    ],
+    "medications": [],
+    "labs": [
+     {
+      "name": "Protein",
+      "value": "30",
+      "flag": "Abnormal",
+      "test_date": "2026-10-01"
+     }
+    ],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": []
+ },
+ {
+  "group": "short lab names",
+  "label": "Urine test for a bladder infection: pH, protein and blood abnormal",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [],
+    "symptoms": [],
+    "medications": [],
+    "labs": [
+     {
+      "name": "pH",
+      "value": 8.5,
+      "flag": "Abnormal",
+      "test_date": "2026-10-01"
+     },
+     {
+      "name": "Protein",
+      "value": "30",
+      "flag": "Abnormal",
+      "test_date": "2026-10-01"
+     },
+     {
+      "name": "Blood",
+      "value": "2+",
+      "flag": "Abnormal",
+      "test_date": "2026-10-01"
+     }
+    ],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": []
+ },
+ {
+  "group": "words inside words",
+  "label": "\"Spinal canal stenosis\" on a scan + joint pain",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [],
+    "symptoms": [
+     {
+      "symptom_name": "Joint pain"
+     }
+    ],
+    "medications": [],
+    "labs": [],
+    "imaging": [
+     {
+      "description": "Moderate spinal canal stenosis at L4-L5"
+     }
+    ]
+   },
+   "demographics": {}
+  },
+  "expected": []
+ },
+ {
+  "group": "words inside words",
+  "label": "Osteoarthritis + a skin lesion",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [
+     {
+      "name": "Osteoarthritis of the knee",
+      "status": "Active"
+     }
+    ],
+    "symptoms": [
+     {
+      "symptom_name": "Skin lesion"
+     }
+    ],
+    "medications": [],
+    "labs": [],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": []
+ },
+ {
+  "group": "words inside words",
+  "label": "Osteoarthritis + anemia + CRP high",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [
+     {
+      "name": "Osteoarthritis of the knee",
+      "status": "Active"
+     },
+     {
+      "name": "Anemia",
+      "status": "Active"
+     }
+    ],
+    "symptoms": [],
+    "medications": [],
+    "labs": [
+     {
+      "name": "CRP",
+      "value": 12,
+      "flag": "High",
+      "test_date": "2026-10-01"
+     }
+    ],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": []
+ },
+ {
+  "group": "normal or negative test ignored",
+  "label": "NORMAL TSH and T4 + tired, constipated, dry skin, weight gain",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [],
+    "symptoms": [
+     {
+      "symptom_name": "Fatigue"
+     },
+     {
+      "symptom_name": "Constipation"
+     },
+     {
+      "symptom_name": "Dry skin"
+     },
+     {
+      "symptom_name": "Weight gain"
+     }
+    ],
+    "medications": [],
+    "labs": [
+     {
+      "name": "TSH",
+      "value": 2.0,
+      "flag": "Normal",
+      "test_date": "2026-10-01"
+     },
+     {
+      "name": "Free T4",
+      "value": 1.2,
+      "flag": "Normal",
+      "test_date": "2026-10-01"
+     }
+    ],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": []
+ },
+ {
+  "group": "normal or negative test ignored",
+  "label": "NORMAL ferritin and hemoglobin + tired, short of breath, dizzy",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [],
+    "symptoms": [
+     {
+      "symptom_name": "Fatigue"
+     },
+     {
+      "symptom_name": "Shortness of breath"
+     },
+     {
+      "symptom_name": "Dizziness"
+     }
+    ],
+    "medications": [],
+    "labs": [
+     {
+      "name": "Ferritin",
+      "value": 90,
+      "flag": "Normal",
+      "test_date": "2026-10-01"
+     },
+     {
+      "name": "Hemoglobin",
+      "value": 14,
+      "flag": "Normal",
+      "test_date": "2026-10-01"
+     }
+    ],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": []
+ },
+ {
+  "group": "normal or negative test ignored",
+  "label": "NORMAL vitamin B12 + nerve damage from diabetes, numb and tired",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [
+     {
+      "name": "Diabetic peripheral neuropathy",
+      "status": "Active"
+     }
+    ],
+    "symptoms": [
+     {
+      "symptom_name": "Numbness"
+     },
+     {
+      "symptom_name": "Fatigue"
+     }
+    ],
+    "medications": [],
+    "labs": [
+     {
+      "name": "Vitamin B12",
+      "value": 600,
+      "flag": "Normal",
+      "test_date": "2026-10-01"
+     }
+    ],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": []
+ },
+ {
+  "group": "normal or negative test ignored",
+  "label": "NORMAL calcium + kidney stone, tired, constipated",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [
+     {
+      "name": "Kidney stone",
+      "status": "Active"
+     }
+    ],
+    "symptoms": [
+     {
+      "symptom_name": "Fatigue"
+     },
+     {
+      "symptom_name": "Constipation"
+     }
+    ],
+    "medications": [],
+    "labs": [
+     {
+      "name": "Calcium",
+      "value": 9.4,
+      "flag": "Normal",
+      "test_date": "2026-10-01"
+     }
+    ],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": []
+ },
+ {
+  "group": "normal or negative test ignored",
+  "label": "NEGATIVE ANA + joint pain, Raynaud, mouth ulcer",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [
+     {
+      "name": "Raynaud's",
+      "status": "Active"
+     }
+    ],
+    "symptoms": [
+     {
+      "symptom_name": "Joint pain"
+     },
+     {
+      "symptom_name": "Mouth ulcer"
+     }
+    ],
+    "medications": [],
+    "labs": [
+     {
+      "test_date": "2026-10-01",
+      "name": "ANA",
+      "value_text": "Negative"
+     }
+    ],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": []
+ },
+ {
+  "group": "normal or negative test ignored",
+  "label": "NEGATIVE ANCA + sinusitis, fever, weight loss",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [
+     {
+      "name": "Sinusitis",
+      "status": "Active"
+     }
+    ],
+    "symptoms": [
+     {
+      "symptom_name": "Fever"
+     },
+     {
+      "symptom_name": "Weight loss"
+     }
+    ],
+    "medications": [],
+    "labs": [
+     {
+      "test_date": "2026-10-01",
+      "name": "ANCA",
+      "value_text": "Negative"
+     }
+    ],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": []
+ },
+ {
+  "group": "ordinary combination",
+  "label": "Fatty liver + tired",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [
+     {
+      "name": "Fatty liver disease",
+      "status": "Active"
+     }
+    ],
+    "symptoms": [
+     {
+      "symptom_name": "Fatigue"
+     }
+    ],
+    "medications": [],
+    "labs": [],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": []
+ },
+ {
+  "group": "ordinary combination",
+  "label": "Hepatitis C with cirrhosis + depression",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [
+     {
+      "name": "Hepatitis C",
+      "status": "Active"
+     },
+     {
+      "name": "Cirrhosis",
+      "status": "Active"
+     },
+     {
+      "name": "Depression",
+      "status": "Active"
+     }
+    ],
+    "symptoms": [],
+    "medications": [],
+    "labs": [],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": []
+ },
+ {
+  "group": "ordinary combination",
+  "label": "A cold: sore throat + muscle aches",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [],
+    "symptoms": [
+     {
+      "symptom_name": "Sore throat"
+     },
+     {
+      "symptom_name": "Muscle aches"
+     }
+    ],
+    "medications": [],
+    "labs": [],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": []
+ },
+ {
+  "group": "ordinary combination",
+  "label": "Sinusitis + cough + hearing loss",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [
+     {
+      "name": "Sinusitis",
+      "status": "Active"
+     },
+     {
+      "name": "Hearing loss",
+      "status": "Active"
+     }
+    ],
+    "symptoms": [
+     {
+      "symptom_name": "Cough"
+     }
+    ],
+    "medications": [],
+    "labs": [],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": []
+ },
+ {
+  "group": "ordinary combination",
+  "label": "Weight gain, anxiety, depression, hair loss (the app does not look at age or sex)",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [
+     {
+      "name": "Depression",
+      "status": "Active"
+     }
+    ],
+    "symptoms": [
+     {
+      "symptom_name": "Weight gain"
+     },
+     {
+      "symptom_name": "Anxiety"
+     },
+     {
+      "symptom_name": "Hair loss"
+     }
+    ],
+    "medications": [],
+    "labs": [],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": []
+ },
+ {
+  "group": "ordinary combination",
+  "label": "High calcium + nerve damage from diabetes",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [
+     {
+      "name": "Hypercalcemia",
+      "status": "Active"
+     },
+     {
+      "name": "Diabetic peripheral neuropathy",
+      "status": "Active"
+     }
+    ],
+    "symptoms": [],
+    "medications": [],
+    "labs": [],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": [
+   {
+    "condition": "Hyperparathyroidism",
+    "because": [
+     "calcium",
+     "no_PTH_test"
+    ]
+   }
+  ]
+ },
+ {
+  "group": "ordinary combination",
+  "label": "Statin user: CK high + trouble swallowing",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [],
+    "symptoms": [
+     {
+      "symptom_name": "Trouble swallowing"
+     }
+    ],
+    "medications": [
+     {
+      "name": "Atorvastatin 20 mg",
+      "status": "active"
+     }
+    ],
+    "labs": [
+     {
+      "name": "CK (creatine kinase)",
+      "value": 420,
+      "flag": "High",
+      "test_date": "2026-10-01"
+     }
+    ],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": []
+ },
+ {
+  "group": "ordinary combination",
+  "label": "Swelling, tremor and muscle weakness, no pain at all",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [],
+    "symptoms": [
+     {
+      "symptom_name": "Swelling of both ankles"
+     },
+     {
+      "symptom_name": "Tremor"
+     },
+     {
+      "symptom_name": "Muscle weakness"
+     }
+    ],
+    "medications": [],
+    "labs": [],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": []
+ },
+ {
+  "group": "ordinary combination",
+  "label": "Hot flashes: sweating, headache, anxiety",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [],
+    "symptoms": [
+     {
+      "symptom_name": "Sweating"
+     },
+     {
+      "symptom_name": "Headache"
+     },
+     {
+      "symptom_name": "Anxiety"
+     }
+    ],
+    "medications": [],
+    "labs": [],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": []
+ },
+ {
+  "group": "ordinary combination",
+  "label": "Belly pain, constipation, headache",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [],
+    "symptoms": [
+     {
+      "symptom_name": "Abdominal pain"
+     },
+     {
+      "symptom_name": "Constipation"
+     },
+     {
+      "symptom_name": "Headache"
+     }
+    ],
+    "medications": [],
+    "labs": [],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": []
+ },
+ {
+  "group": "ordinary combination",
+  "label": "Weight loss, tremor, fast heartbeat, no eye problem",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [],
+    "symptoms": [
+     {
+      "symptom_name": "Weight loss"
+     },
+     {
+      "symptom_name": "Tremor"
+     },
+     {
+      "symptom_name": "Tachycardia"
+     }
+    ],
+    "medications": [],
+    "labs": [],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": []
+ },
+ {
+  "group": "ordinary combination",
+  "label": "Blood clot in the leg and in the lung, no antibody test",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [
+     {
+      "name": "Deep vein thrombosis (DVT)",
+      "status": "Active"
+     },
+     {
+      "name": "Pulmonary embolism",
+      "status": "Active"
+     }
+    ],
+    "symptoms": [],
+    "medications": [],
+    "labs": [],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": []
+ },
+ {
+  "group": "ordinary combination",
+  "label": "Headache, poor sleep, tired, tingling",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [],
+    "symptoms": [
+     {
+      "symptom_name": "Headache"
+     },
+     {
+      "symptom_name": "Sleep disturbance"
+     },
+     {
+      "symptom_name": "Fatigue"
+     },
+     {
+      "symptom_name": "Tingling"
+     }
+    ],
+    "medications": [],
+    "labs": [],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": []
+ },
+ {
+  "group": "ordinary combination",
+  "label": "Dizziness, falls, constipation, and NO medicines at all",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [],
+    "symptoms": [
+     {
+      "symptom_name": "Dizziness"
+     },
+     {
+      "symptom_name": "Falls"
+     },
+     {
+      "symptom_name": "Constipation"
+     }
+    ],
+    "medications": [],
+    "labs": [],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": []
+ },
+ {
+  "group": "ordinary combination",
+  "label": "High blood pressure, obesity, tired",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [
+     {
+      "name": "Hypertension",
+      "status": "Active"
+     },
+     {
+      "name": "Obesity",
+      "status": "Active"
+     }
+    ],
+    "symptoms": [
+     {
+      "symptom_name": "Fatigue"
+     }
+    ],
+    "medications": [],
+    "labs": [],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": []
+ },
+ {
+  "group": "real finding shows nothing",
+  "label": "High calcium AND high parathyroid hormone (this pair defines an overactive parathyroid gland)",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [],
+    "symptoms": [],
+    "medications": [],
+    "labs": [
+     {
+      "name": "Calcium",
+      "value": 11.4,
+      "flag": "High",
+      "test_date": "2026-10-01"
+     },
+     {
+      "name": "PTH, Intact",
+      "value": 120,
+      "flag": "High",
+      "test_date": "2026-10-01"
+     }
+    ],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": [
+   {
+    "condition": "Hyperparathyroidism",
+    "because": [
+     "PTH",
+     "calcium"
+    ]
+   }
+  ]
+ },
+ {
+  "group": "real finding shows nothing",
+  "label": "The Lyme rash (erythema migrans) after a tick bite",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [],
+    "symptoms": [
+     {
+      "symptom_name": "Erythema migrans rash after a tick bite"
+     }
+    ],
+    "medications": [],
+    "labs": [],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": [
+   {
+    "condition": "Lyme Disease",
+    "because": [
+     "rash"
+    ]
+   }
+  ]
+ },
+ {
+  "group": "real finding shows nothing",
+  "label": "A blood lead level far too high",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [],
+    "symptoms": [],
+    "medications": [],
+    "labs": [
+     {
+      "name": "Lead, Blood",
+      "value": 45,
+      "flag": "High",
+      "test_date": "2026-10-01"
+     }
+    ],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": [
+   {
+    "condition": "Lead Toxicity",
+    "because": [
+     "blood_lead"
+    ]
+   }
+  ]
+ },
+ {
+  "group": "real finding shows nothing",
+  "label": "Low ceruloplasmin and copper rings in the eyes (Wilson's disease)",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [
+     {
+      "name": "Kayser-Fleischer rings",
+      "status": "Active"
+     }
+    ],
+    "symptoms": [],
+    "medications": [],
+    "labs": [
+     {
+      "name": "Ceruloplasmin",
+      "value": 8,
+      "flag": "Low",
+      "test_date": "2026-10-01"
+     }
+    ],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": [
+   {
+    "condition": "Wilson's Disease",
+    "because": [
+     "ceruloplasmin",
+     "eye_rings"
+    ]
+   }
+  ]
+ },
+ {
+  "group": "real finding shows nothing",
+  "label": "High metanephrines in blood + high blood pressure (pheochromocytoma)",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [
+     {
+      "name": "Hypertension",
+      "status": "Active"
+     }
+    ],
+    "symptoms": [],
+    "medications": [],
+    "labs": [
+     {
+      "name": "Metanephrines, Plasma Free",
+      "value": 900,
+      "flag": "High",
+      "test_date": "2026-10-01"
+     }
+    ],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": [
+   {
+    "condition": "Pheochromocytoma",
+    "because": [
+     "metanephrines"
+    ]
+   }
+  ]
+ },
+ {
+  "group": "real finding shows nothing",
+  "label": "A shifted eye lens and a widened aortic root (enough for Marfan syndrome)",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [
+     {
+      "name": "Ectopia lentis",
+      "status": "Active"
+     }
+    ],
+    "symptoms": [],
+    "medications": [],
+    "labs": [],
+    "imaging": [
+     {
+      "description": "Aortic root dilation 4.6 cm"
+     }
+    ]
+   },
+   "demographics": {}
+  },
+  "expected": [
+   {
+    "condition": "Marfan Syndrome",
+    "because": [
+     "aorta",
+     "lens"
+    ]
+   }
+  ]
+ },
+ {
+  "group": "real finding shows nothing",
+  "label": "Lupus anticoagulant positive + a blood clot in the leg",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [
+     {
+      "name": "Deep vein thrombosis",
+      "status": "Active"
+     }
+    ],
+    "symptoms": [],
+    "medications": [],
+    "labs": [
+     {
+      "test_date": "2026-10-01",
+      "name": "Lupus anticoagulant",
+      "value_text": "Positive"
+     }
+    ],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": [
+   {
+    "condition": "Antiphospholipid Syndrome (APS)",
+    "because": [
+     "antibody",
+     "clot"
+    ]
+   }
+  ]
+ },
+ {
+  "group": "real finding shows nothing",
+  "label": "Ferritin low (iron deficiency)",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [],
+    "symptoms": [],
+    "medications": [],
+    "labs": [
+     {
+      "name": "Ferritin",
+      "value": 6,
+      "flag": "Low",
+      "test_date": "2026-10-01"
+     }
+    ],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": [
+   {
+    "condition": "Iron Deficiency",
+    "because": [
+     "ferritin"
+    ]
+   }
+  ]
+ },
+ {
+  "group": "real finding shows nothing",
+  "label": "A positive celiac test + iron deficiency anemia",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [
+     {
+      "name": "Iron deficiency anemia",
+      "status": "Active"
+     }
+    ],
+    "symptoms": [],
+    "medications": [],
+    "labs": [
+     {
+      "test_date": "2026-10-01",
+      "name": "Tissue transglutaminase IgA",
+      "value_text": "Positive"
+     }
+    ],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": [
+   {
+    "condition": "Celiac Disease",
+    "because": [
+     "antibodies",
+     "iron"
+    ]
+   },
+   {
+    "condition": "Iron Deficiency",
+    "because": [
+     "anemia",
+     "diagnosed",
+     "no_ferritin_test"
+    ]
+   }
+  ]
+ },
+ {
+  "group": "real finding shows nothing",
+  "label": "Twelve medicines, no complaints yet",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [],
+    "symptoms": [],
+    "medications": [
+     {
+      "name": "Metformin",
+      "status": "active"
+     },
+     {
+      "name": "Lisinopril",
+      "status": "active"
+     },
+     {
+      "name": "Amlodipine",
+      "status": "active"
+     },
+     {
+      "name": "Atorvastatin",
+      "status": "active"
+     },
+     {
+      "name": "Omeprazole",
+      "status": "active"
+     },
+     {
+      "name": "Sertraline",
+      "status": "active"
+     },
+     {
+      "name": "Gabapentin",
+      "status": "active"
+     },
+     {
+      "name": "Furosemide",
+      "status": "active"
+     },
+     {
+      "name": "Levothyroxine",
+      "status": "active"
+     },
+     {
+      "name": "Aspirin",
+      "status": "active"
+     },
+     {
+      "name": "Tamsulosin",
+      "status": "active"
+     },
+     {
+      "name": "Zolpidem",
+      "status": "active"
+     }
+    ],
+    "labs": [],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": [
+   {
+    "condition": "Medicine review",
+    "because": [
+     "five_or_more_medicines"
+    ]
+   }
+  ]
+ },
+ {
+  "group": "works today",
+  "label": "Normal results: ferritin, TSH, calcium",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [],
+    "symptoms": [],
+    "medications": [],
+    "labs": [
+     {
+      "name": "Ferritin",
+      "value": 90,
+      "flag": "Normal",
+      "test_date": "2026-10-01"
+     },
+     {
+      "name": "TSH",
+      "value": 2,
+      "flag": "Normal",
+      "test_date": "2026-10-01"
+     },
+     {
+      "name": "Calcium",
+      "value": 9.5,
+      "flag": "Normal",
+      "test_date": "2026-10-01"
+     }
+    ],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": []
+ },
+ {
+  "group": "works today",
+  "label": "\"Denies joint pain, fatigue or rash\"",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [],
+    "symptoms": [
+     {
+      "symptom_name": "Denies joint pain, fatigue or rash"
+     }
+    ],
+    "medications": [],
+    "labs": [],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": []
+ },
+ {
+  "group": "works today",
+  "label": "\"Family history of lupus and iron deficiency anemia\"",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [
+     {
+      "name": "Family history of lupus and iron deficiency anemia",
+      "status": "Active"
+     }
+    ],
+    "symptoms": [],
+    "medications": [],
+    "labs": [],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": []
+ },
+ {
+  "group": "works today",
+  "label": "Osteoarthritis only",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [
+     {
+      "name": "Osteoarthritis of the knee",
+      "status": "Active"
+     }
+    ],
+    "symptoms": [],
+    "medications": [],
+    "labs": [],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": []
+ },
+ {
+  "group": "works today",
+  "label": "High blood pressure only (\"essential hypertension\")",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [
+     {
+      "name": "Essential hypertension",
+      "status": "Active"
+     }
+    ],
+    "symptoms": [],
+    "medications": [],
+    "labs": [],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": []
+ },
+ {
+  "group": "positive tests",
+  "label": "ANA, result text \"Positive\", + joint pain + mouth ulcer",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [],
+    "symptoms": [
+     {
+      "symptom_name": "Joint pain"
+     },
+     {
+      "symptom_name": "Mouth ulcer"
+     }
+    ],
+    "medications": [],
+    "labs": [
+     {
+      "test_date": "2026-10-01",
+      "name": "ANA",
+      "value_text": "Positive"
+     }
+    ],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": []
+ },
+ {
+  "group": "positive tests",
+  "label": "ANA, only the flag \"Positive\", + joint pain",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [],
+    "symptoms": [
+     {
+      "symptom_name": "Joint pain"
+     }
+    ],
+    "medications": [],
+    "labs": [
+     {
+      "test_date": "2026-10-01",
+      "name": "ANA",
+      "flag": "Positive"
+     }
+    ],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": []
+ },
+ {
+  "group": "positive tests",
+  "label": "ANA, value \"Positive\", + joint pain",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [],
+    "symptoms": [
+     {
+      "symptom_name": "Joint pain"
+     }
+    ],
+    "medications": [],
+    "labs": [
+     {
+      "test_date": "2026-10-01",
+      "name": "ANA",
+      "value": "Positive"
+     }
+    ],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": []
+ },
+ {
+  "group": "positive tests",
+  "label": "ANA, result text \"Positive\", + joint pain",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [],
+    "symptoms": [
+     {
+      "symptom_name": "Joint pain"
+     }
+    ],
+    "medications": [],
+    "labs": [
+     {
+      "test_date": "2026-10-01",
+      "name": "ANA",
+      "value_text": "Positive"
+     }
+    ],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": []
+ },
+ {
+  "group": "ordinary combination",
+  "label": "Chronic pain, easy bruising (blood thinner) and a shoulder put out in a fall",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [
+     {
+      "name": "Shoulder dislocation after a fall",
+      "status": "Active"
+     }
+    ],
+    "symptoms": [
+     {
+      "symptom_name": "Chronic pain"
+     },
+     {
+      "symptom_name": "Easy bruising"
+     }
+    ],
+    "medications": [
+     {
+      "name": "Apixaban 5 mg",
+      "status": "active"
+     }
+    ],
+    "labs": [],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": []
+ },
+ {
+  "group": "ordinary combination",
+  "label": "Irritable bowel: bloating, diarrhea, belly pain; celiac test NEGATIVE",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [],
+    "symptoms": [
+     {
+      "symptom_name": "Bloating"
+     },
+     {
+      "symptom_name": "Diarrhea"
+     },
+     {
+      "symptom_name": "Abdominal pain"
+     }
+    ],
+    "medications": [],
+    "labs": [
+     {
+      "test_date": "2026-10-01",
+      "name": "Tissue transglutaminase IgA",
+      "value_text": "Negative"
+     }
+    ],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": []
+ },
+ {
+  "group": "ordinary combination",
+  "label": "Hay fever with hives: stuffy nose + hives",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [],
+    "symptoms": [
+     {
+      "symptom_name": "Nasal congestion"
+     },
+     {
+      "symptom_name": "Hives"
+     }
+    ],
+    "medications": [],
+    "labs": [],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": []
+ },
+ {
+  "group": "ordinary combination",
+  "label": "Blood pressure that DROPS on standing (orthostatic hypotension) + lightheaded",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [
+     {
+      "name": "Orthostatic hypotension",
+      "status": "Active"
+     }
+    ],
+    "symptoms": [
+     {
+      "symptom_name": "Lightheadedness"
+     }
+    ],
+    "medications": [],
+    "labs": [],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": []
+ },
+ {
+  "group": "ordinary combination",
+  "label": "Dizziness on standing, nothing else",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [],
+    "symptoms": [
+     {
+      "symptom_name": "Dizziness on standing"
+     }
+    ],
+    "medications": [],
+    "labs": [],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": []
+ },
+ {
+  "group": "ordinary combination",
+  "label": "Reflux, trouble swallowing and high lung pressure from a weak heart",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [
+     {
+      "name": "GERD",
+      "status": "Active"
+     },
+     {
+      "name": "Heart failure",
+      "status": "Active"
+     },
+     {
+      "name": "Pulmonary hypertension",
+      "status": "Active"
+     }
+    ],
+    "symptoms": [
+     {
+      "symptom_name": "Dysphagia"
+     }
+    ],
+    "medications": [],
+    "labs": [],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": []
+ },
+ {
+  "group": "ordinary combination",
+  "label": "Tall, flexible joints, slight curve of the spine, floppy heart valve",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [
+     {
+      "name": "Scoliosis",
+      "status": "Active"
+     },
+     {
+      "name": "Mitral valve prolapse",
+      "status": "Active"
+     }
+    ],
+    "symptoms": [
+     {
+      "symptom_name": "Tall stature"
+     },
+     {
+      "symptom_name": "Joint hypermobility"
+     }
+    ],
+    "medications": [],
+    "labs": [],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": []
+ },
+ {
+  "group": "ordinary combination",
+  "label": "Joint pain, tired, memory slower than before (no rash, no tick)",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [],
+    "symptoms": [
+     {
+      "symptom_name": "Joint pain"
+     },
+     {
+      "symptom_name": "Fatigue"
+     },
+     {
+      "symptom_name": "Cognitive changes"
+     }
+    ],
+    "medications": [],
+    "labs": [],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": []
+ },
+ {
+  "group": "ordinary combination",
+  "label": "Tired, anemia, osteoporosis (no gut complaint)",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [
+     {
+      "name": "Anemia",
+      "status": "Active"
+     },
+     {
+      "name": "Osteoporosis",
+      "status": "Active"
+     }
+    ],
+    "symptoms": [
+     {
+      "symptom_name": "Fatigue"
+     }
+    ],
+    "medications": [],
+    "labs": [],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": []
+ },
+ {
+  "group": "ordinary combination",
+  "label": "Lyme test positive years after a cured infection, tired, joint pain",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [],
+    "symptoms": [
+     {
+      "symptom_name": "Fatigue"
+     },
+     {
+      "symptom_name": "Joint pain"
+     }
+    ],
+    "medications": [],
+    "labs": [
+     {
+      "test_date": "2026-10-01",
+      "name": "Lyme IgG",
+      "value_text": "Positive"
+     }
+    ],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": []
+ },
+ {
+  "group": "ordinary combination",
+  "label": "ANA positive + joint pain + tired",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [],
+    "symptoms": [
+     {
+      "symptom_name": "Joint pain"
+     },
+     {
+      "symptom_name": "Fatigue"
+     }
+    ],
+    "medications": [],
+    "labs": [
+     {
+      "test_date": "2026-10-01",
+      "name": "ANA",
+      "value_text": "Positive"
+     }
+    ],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": []
+ },
+ {
+  "group": "ordinary combination",
+  "label": "One miscarriage + migraine + clot in the leg after surgery",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [
+     {
+      "name": "Miscarriage",
+      "status": "Active"
+     },
+     {
+      "name": "Migraine",
+      "status": "Active"
+     },
+     {
+      "name": "Deep vein thrombosis after surgery",
+      "status": "Active"
+     }
+    ],
+    "symptoms": [],
+    "medications": [],
+    "labs": [],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": []
+ },
+ {
+  "group": "ordinary combination",
+  "label": "Weight loss + CA-125 high + tired",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [],
+    "symptoms": [
+     {
+      "symptom_name": "Unexplained weight loss"
+     },
+     {
+      "symptom_name": "Fatigue"
+     }
+    ],
+    "medications": [],
+    "labs": [
+     {
+      "name": "CA-125",
+      "value": 60,
+      "flag": "High",
+      "test_date": "2026-10-01"
+     }
+    ],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": []
+ },
+ {
+  "group": "ordinary combination",
+  "label": "Weight loss + CA-125 high + CEA high",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [],
+    "symptoms": [
+     {
+      "symptom_name": "Unexplained weight loss"
+     }
+    ],
+    "medications": [],
+    "labs": [
+     {
+      "name": "CA-125",
+      "value": 60,
+      "flag": "High",
+      "test_date": "2026-10-01"
+     },
+     {
+      "name": "CEA",
+      "value": 9,
+      "flag": "High",
+      "test_date": "2026-10-01"
+     }
+    ],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": []
+ },
+ {
+  "group": "ordinary combination",
+  "label": "Swollen legs, depression, constipation, tired (heart failure)",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [
+     {
+      "name": "Depression",
+      "status": "Active"
+     },
+     {
+      "name": "Heart failure",
+      "status": "Active"
+     }
+    ],
+    "symptoms": [
+     {
+      "symptom_name": "Edema of both legs"
+     },
+     {
+      "symptom_name": "Constipation"
+     },
+     {
+      "symptom_name": "Fatigue"
+     }
+    ],
+    "medications": [],
+    "labs": [],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": []
+ },
+ {
+  "group": "ordinary combination",
+  "label": "Known overactive thyroid (Graves), eyes fine: weight loss, tremor",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [
+     {
+      "name": "Graves' disease",
+      "status": "Active"
+     }
+    ],
+    "symptoms": [
+     {
+      "symptom_name": "Weight loss"
+     },
+     {
+      "symptom_name": "Tremor"
+     }
+    ],
+    "medications": [],
+    "labs": [],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": []
+ },
+ {
+  "group": "ordinary combination",
+  "label": "Ferritin LOW (too little iron) + tired",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [],
+    "symptoms": [
+     {
+      "symptom_name": "Fatigue"
+     }
+    ],
+    "medications": [],
+    "labs": [
+     {
+      "name": "Ferritin",
+      "value": 6,
+      "flag": "Low",
+      "test_date": "2026-10-01"
+     }
+    ],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": [
+   {
+    "condition": "Iron Deficiency",
+    "because": [
+     "ferritin"
+    ]
+   }
+  ]
+ },
+ {
+  "group": "ordinary combination",
+  "label": "A cold: dry cough + swollen lymph nodes",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [],
+    "symptoms": [
+     {
+      "symptom_name": "Dry cough"
+     },
+     {
+      "symptom_name": "Lymphadenopathy in the neck"
+     }
+    ],
+    "medications": [],
+    "labs": [],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": []
+ },
+ {
+  "group": "ordinary combination",
+  "label": "Allergy: hives, stuffy nose, and diarrhea from an antibiotic",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [],
+    "symptoms": [
+     {
+      "symptom_name": "Hives"
+     },
+     {
+      "symptom_name": "Nasal congestion"
+     },
+     {
+      "symptom_name": "Diarrhea"
+     }
+    ],
+    "medications": [],
+    "labs": [],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": []
+ },
+ {
+  "group": "ordinary combination",
+  "label": "Blood pressure that DROPS on standing (orthostatic hypotension), lightheaded, nausea",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [
+     {
+      "name": "Orthostatic hypotension",
+      "status": "Active"
+     }
+    ],
+    "symptoms": [
+     {
+      "symptom_name": "Lightheadedness"
+     },
+     {
+      "symptom_name": "Nausea"
+     }
+    ],
+    "medications": [],
+    "labs": [],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": []
+ },
+ {
+  "group": "ordinary combination",
+  "label": "Blood pressure that DROPS on standing (orthostatic hypotension) + dizziness on standing",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [
+     {
+      "name": "Orthostatic hypotension",
+      "status": "Active"
+     }
+    ],
+    "symptoms": [
+     {
+      "symptom_name": "Dizziness on standing"
+     },
+     {
+      "symptom_name": "Nausea"
+     }
+    ],
+    "medications": [],
+    "labs": [],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": []
+ },
+ {
+  "group": "ordinary combination",
+  "label": "PTH LOW + tired + constipated (the opposite of an overactive parathyroid)",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [],
+    "symptoms": [
+     {
+      "symptom_name": "Fatigue"
+     },
+     {
+      "symptom_name": "Constipation"
+     }
+    ],
+    "medications": [],
+    "labs": [
+     {
+      "name": "Parathyroid hormone",
+      "value": 4,
+      "flag": "Low",
+      "test_date": "2026-10-01"
+     }
+    ],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": []
+ },
+ {
+  "group": "ordinary combination",
+  "label": "MCV HIGH + tired + dizzy (large red cells, not small ones)",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [],
+    "symptoms": [
+     {
+      "symptom_name": "Fatigue"
+     },
+     {
+      "symptom_name": "Dizziness"
+     }
+    ],
+    "medications": [],
+    "labs": [
+     {
+      "name": "MCV",
+      "value": 108,
+      "flag": "High",
+      "test_date": "2026-10-01"
+     }
+    ],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": []
+ },
+ {
+  "group": "ordinary combination",
+  "label": "Testosterone LOW in a 60-year-old man + weight gain, depression, hair loss",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [
+     {
+      "name": "Depression",
+      "status": "Active"
+     }
+    ],
+    "symptoms": [
+     {
+      "symptom_name": "Weight gain"
+     },
+     {
+      "symptom_name": "Hair loss"
+     }
+    ],
+    "medications": [],
+    "labs": [
+     {
+      "name": "Testosterone",
+      "value": 150,
+      "flag": "Low",
+      "test_date": "2026-10-01"
+     }
+    ],
+    "imaging": []
+   },
+   "demographics": {
+    "biological_sex": "male",
+    "age": 60
+   }
+  },
+  "expected": []
+ },
+ {
+  "group": "ordinary combination",
+  "label": "High blood pressure + weak thigh muscles + osteoporosis at 65",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [
+     {
+      "name": "Hypertension",
+      "status": "Active"
+     },
+     {
+      "name": "Osteoporosis",
+      "status": "Active"
+     }
+    ],
+    "symptoms": [
+     {
+      "symptom_name": "Muscle weakness"
+     }
+    ],
+    "medications": [],
+    "labs": [],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": []
+ },
+ {
+  "group": "ordinary combination",
+  "label": "Known sleep apnea on treatment, high blood pressure, tired",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [
+     {
+      "name": "Obstructive sleep apnea",
+      "status": "Active"
+     },
+     {
+      "name": "Hypertension",
+      "status": "Active"
+     }
+    ],
+    "symptoms": [
+     {
+      "symptom_name": "Fatigue"
+     }
+    ],
+    "medications": [],
+    "labs": [],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": []
+ },
+ {
+  "group": "ordinary combination",
+  "label": "Known Crohn's disease, belly pain, anemia",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [
+     {
+      "name": "Crohn's disease",
+      "status": "Active"
+     },
+     {
+      "name": "Anemia",
+      "status": "Active"
+     }
+    ],
+    "symptoms": [
+     {
+      "symptom_name": "Abdominal pain"
+     }
+    ],
+    "medications": [],
+    "labs": [],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": []
+ },
+ {
+  "group": "ordinary combination",
+  "label": "Known vitamin D deficiency, now treated: vitamin D NORMAL, vitamin D pill",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [
+     {
+      "name": "Vitamin D deficiency",
+      "status": "Active"
+     }
+    ],
+    "symptoms": [],
+    "medications": [
+     {
+      "name": "Vitamin D3 2000 IU",
+      "status": "active"
+     }
+    ],
+    "labs": [
+     {
+      "name": "Vitamin D, 25-Hydroxy",
+      "value": 45,
+      "flag": "Normal",
+      "test_date": "2026-10-01"
+     }
+    ],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": []
+ },
+ {
+  "group": "ordinary combination",
+  "label": "Known hypothyroidism, well treated: TSH NORMAL, tired, constipated, weight gain, dry skin",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [
+     {
+      "name": "Hypothyroidism",
+      "status": "Active"
+     }
+    ],
+    "symptoms": [
+     {
+      "symptom_name": "Fatigue"
+     },
+     {
+      "symptom_name": "Constipation"
+     },
+     {
+      "symptom_name": "Weight gain"
+     },
+     {
+      "symptom_name": "Dry skin"
+     }
+    ],
+    "medications": [
+     {
+      "name": "Levothyroxine sodium 75 mcg",
+      "status": "active"
+     }
+    ],
+    "labs": [
+     {
+      "name": "TSH",
+      "value": 2,
+      "flag": "Normal",
+      "test_date": "2026-10-01"
+     }
+    ],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": []
+ },
+ {
+  "group": "textbook case: Sarcoidosis",
+  "label": "Textbook case: Sarcoidosis",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [
+     {
+      "name": "Uveitis",
+      "status": "Active"
+     }
+    ],
+    "symptoms": [],
+    "medications": [],
+    "labs": [],
+    "imaging": [
+     {
+      "description": "Bilateral hilar lymphadenopathy"
+     }
+    ]
+   },
+   "demographics": {}
+  },
+  "expected": [
+   {
+    "condition": "Sarcoidosis",
+    "because": [
+     "nodes",
+     "uveitis"
+    ]
+   }
+  ]
+ },
+ {
+  "group": "textbook case: Lupus",
+  "label": "Textbook case: Lupus",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [
+     {
+      "name": "Malar rash",
+      "status": "Active"
+     },
+     {
+      "name": "Synovitis of both wrists",
+      "status": "Active"
+     }
+    ],
+    "symptoms": [],
+    "medications": [],
+    "labs": [
+     {
+      "test_date": "2026-10-01",
+      "name": "ANA",
+      "value_text": "Positive"
+     },
+     {
+      "name": "Complement C3",
+      "value": 50,
+      "flag": "Low",
+      "test_date": "2026-10-01"
+     }
+    ],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": [
+   {
+    "condition": "Lupus (SLE)",
+    "because": [
+     "ANA",
+     "low_complement",
+     "rash",
+     "swollen_joints"
+    ]
+   }
+  ]
+ },
+ {
+  "group": "textbook case: Hemochromatosis",
+  "label": "Textbook case: Hemochromatosis",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [],
+    "symptoms": [],
+    "medications": [],
+    "labs": [
+     {
+      "name": "Transferrin saturation",
+      "value": 78,
+      "flag": "High",
+      "test_date": "2026-10-01"
+     },
+     {
+      "name": "Ferritin",
+      "value": 1200,
+      "flag": "High",
+      "test_date": "2026-10-01"
+     }
+    ],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": [
+   {
+    "condition": "Hemochromatosis",
+    "because": [
+     "ferritin",
+     "saturation"
+    ]
+   }
+  ]
+ },
+ {
+  "group": "textbook case: Ehlers-Danlos Syndrome",
+  "label": "Textbook case: Ehlers-Danlos Syndrome",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [
+     {
+      "name": "Joint hypermobility",
+      "status": "Active"
+     },
+     {
+      "name": "Skin hyperextensibility",
+      "status": "Active"
+     }
+    ],
+    "symptoms": [
+     {
+      "symptom_name": "Recurrent shoulder dislocation"
+     }
+    ],
+    "medications": [],
+    "labs": [],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": [
+   {
+    "condition": "Ehlers-Danlos Syndrome (EDS)",
+    "because": [
+     "dislocations",
+     "flexible",
+     "stretchy_skin"
+    ]
+   }
+  ]
+ },
+ {
+  "group": "textbook case: Multiple Sclerosis",
+  "label": "Textbook case: Multiple Sclerosis",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [
+     {
+      "name": "Optic neuritis",
+      "status": "Active"
+     }
+    ],
+    "symptoms": [],
+    "medications": [],
+    "labs": [
+     {
+      "test_date": "2026-10-01",
+      "name": "Oligoclonal bands, CSF",
+      "value_text": "Positive"
+     }
+    ],
+    "imaging": [
+     {
+      "description": "Periventricular demyelinating lesions"
+     }
+    ]
+   },
+   "demographics": {}
+  },
+  "expected": [
+   {
+    "condition": "Multiple Sclerosis (MS)",
+    "because": [
+     "optic_neuritis",
+     "scan",
+     "spinal_fluid"
+    ]
+   }
+  ]
+ },
+ {
+  "group": "textbook case: Sjögren's Syndrome",
+  "label": "Textbook case: Sjögren's Syndrome",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [],
+    "symptoms": [
+     {
+      "symptom_name": "Dry eyes"
+     },
+     {
+      "symptom_name": "Dry mouth"
+     }
+    ],
+    "medications": [],
+    "labs": [
+     {
+      "test_date": "2026-10-01",
+      "name": "SSA (Ro) antibody",
+      "value_text": "Positive"
+     }
+    ],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": [
+   {
+    "condition": "Sjögren's Syndrome",
+    "because": [
+     "SSA",
+     "dry_eyes",
+     "dry_mouth"
+    ]
+   }
+  ]
+ },
+ {
+  "group": "textbook case: Celiac Disease",
+  "label": "Textbook case: Celiac Disease",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [
+     {
+      "name": "Iron deficiency anemia",
+      "status": "Active"
+     }
+    ],
+    "symptoms": [
+     {
+      "symptom_name": "Chronic diarrhea"
+     }
+    ],
+    "medications": [],
+    "labs": [
+     {
+      "test_date": "2026-10-01",
+      "name": "Tissue transglutaminase IgA",
+      "value_text": "Positive"
+     }
+    ],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": [
+   {
+    "condition": "Celiac Disease",
+    "because": [
+     "antibodies",
+     "diarrhea",
+     "iron"
+    ]
+   },
+   {
+    "condition": "Iron Deficiency",
+    "because": [
+     "anemia",
+     "diagnosed",
+     "no_ferritin_test"
+    ]
+   },
+   {
+    "condition": "Malabsorption Syndrome",
+    "because": [
+     "diarrhea",
+     "low_nutrient"
+    ]
+   }
+  ]
+ },
+ {
+  "group": "textbook case: Mast Cell Activation Syndrome",
+  "label": "Textbook case: Mast Cell Activation Syndrome",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [],
+    "symptoms": [
+     {
+      "symptom_name": "Flushing episodes"
+     },
+     {
+      "symptom_name": "Hives"
+     },
+     {
+      "symptom_name": "Diarrhea"
+     }
+    ],
+    "medications": [],
+    "labs": [
+     {
+      "name": "Tryptase",
+      "value": 22,
+      "flag": "High",
+      "test_date": "2026-10-01"
+     }
+    ],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": [
+   {
+    "condition": "Mast Cell Activation Syndrome (MCAS)",
+    "because": [
+     "gut",
+     "mediator",
+     "skin"
+    ]
+   }
+  ]
+ },
+ {
+  "group": "textbook case: POTS",
+  "label": "Textbook case: POTS",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [],
+    "symptoms": [
+     {
+      "symptom_name": "Lightheadedness on standing"
+     },
+     {
+      "symptom_name": "Racing heart on standing (70 to 110)"
+     },
+     {
+      "symptom_name": "Exercise intolerance"
+     }
+    ],
+    "medications": [],
+    "labs": [],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": [
+   {
+    "condition": "POTS (Postural Orthostatic Tachycardia Syndrome)",
+    "because": [
+     "dizzy_standing",
+     "racing_standing"
+    ]
+   }
+  ]
+ },
+ {
+  "group": "textbook case: Wilson's Disease",
+  "label": "Textbook case: Wilson's Disease",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [
+     {
+      "name": "Kayser-Fleischer rings",
+      "status": "Active"
+     }
+    ],
+    "symptoms": [],
+    "medications": [],
+    "labs": [
+     {
+      "name": "Ceruloplasmin",
+      "value": 8,
+      "flag": "Low",
+      "test_date": "2026-10-01"
+     }
+    ],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": [
+   {
+    "condition": "Wilson's Disease",
+    "because": [
+     "ceruloplasmin",
+     "eye_rings"
+    ]
+   }
+  ]
+ },
+ {
+  "group": "textbook case: Addison's Disease",
+  "label": "Textbook case: Addison's Disease",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [],
+    "symptoms": [
+     {
+      "symptom_name": "Hyperpigmentation"
+     }
+    ],
+    "medications": [],
+    "labs": [
+     {
+      "name": "Cortisol",
+      "value": 2,
+      "flag": "Low",
+      "test_date": "2026-10-01"
+     },
+     {
+      "name": "ACTH",
+      "value": 400,
+      "flag": "High",
+      "test_date": "2026-10-01"
+     }
+    ],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": [
+   {
+    "condition": "Addison's Disease",
+    "because": [
+     "ACTH",
+     "cortisol",
+     "dark_skin"
+    ]
+   }
+  ]
+ },
+ {
+  "group": "textbook case: Cushing's Syndrome",
+  "label": "Textbook case: Cushing's Syndrome",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [],
+    "symptoms": [
+     {
+      "symptom_name": "Easy bruising"
+     },
+     {
+      "symptom_name": "Purple striae"
+     }
+    ],
+    "medications": [],
+    "labs": [
+     {
+      "name": "Cortisol, 24-hour urine",
+      "value": 300,
+      "flag": "High",
+      "test_date": "2026-10-01"
+     }
+    ],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": [
+   {
+    "condition": "Cushing's Syndrome",
+    "because": [
+     "bruising",
+     "purple_marks",
+     "urine"
+    ]
+   }
+  ]
+ },
+ {
+  "group": "textbook case: Fibromyalgia",
+  "label": "Textbook case: Fibromyalgia",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [],
+    "symptoms": [
+     {
+      "symptom_name": "Widespread pain"
+     },
+     {
+      "symptom_name": "Fatigue"
+     },
+     {
+      "symptom_name": "Waking unrefreshed"
+     },
+     {
+      "symptom_name": "Trouble concentrating"
+     }
+    ],
+    "medications": [],
+    "labs": [],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": [
+   {
+    "condition": "Fibromyalgia",
+    "because": [
+     "pain",
+     "sleep",
+     "thinking",
+     "tired"
+    ]
+   }
+  ]
+ },
+ {
+  "group": "textbook case: Chronic Fatigue Syndrome",
+  "label": "Textbook case: Chronic Fatigue Syndrome",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [],
+    "symptoms": [
+     {
+      "symptom_name": "Chronic fatigue"
+     },
+     {
+      "symptom_name": "Post-exertional malaise"
+     },
+     {
+      "symptom_name": "Unrefreshing sleep"
+     },
+     {
+      "symptom_name": "Cognitive impairment"
+     }
+    ],
+    "medications": [],
+    "labs": [],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": [
+   {
+    "condition": "Chronic Fatigue Syndrome (ME/CFS)",
+    "because": [
+     "after_effort",
+     "sleep",
+     "thinking",
+     "tired"
+    ]
+   }
+  ]
+ },
+ {
+  "group": "textbook case: Antiphospholipid Syndrome",
+  "label": "Textbook case: Antiphospholipid Syndrome",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [
+     {
+      "name": "Deep vein thrombosis",
+      "status": "Active"
+     }
+    ],
+    "symptoms": [],
+    "medications": [],
+    "labs": [
+     {
+      "test_date": "2026-10-01",
+      "name": "Lupus anticoagulant",
+      "value_text": "Positive"
+     }
+    ],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": [
+   {
+    "condition": "Antiphospholipid Syndrome (APS)",
+    "because": [
+     "antibody",
+     "clot"
+    ]
+   }
+  ]
+ },
+ {
+  "group": "textbook case: Behçet's Disease",
+  "label": "Textbook case: Behçet's Disease",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [],
+    "symptoms": [
+     {
+      "symptom_name": "Recurrent oral ulcers"
+     },
+     {
+      "symptom_name": "Genital ulcers"
+     }
+    ],
+    "medications": [],
+    "labs": [],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": [
+   {
+    "condition": "Behçet's Disease",
+    "because": [
+     "genital",
+     "mouth"
+    ]
+   }
+  ]
+ },
+ {
+  "group": "textbook case: Amyloidosis",
+  "label": "Textbook case: Amyloidosis",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [
+     {
+      "name": "Cardiomyopathy",
+      "status": "Active"
+     },
+     {
+      "name": "Nephrotic syndrome",
+      "status": "Active"
+     }
+    ],
+    "symptoms": [],
+    "medications": [],
+    "labs": [
+     {
+      "name": "Kappa free light chains",
+      "value": 300,
+      "flag": "High",
+      "test_date": "2026-10-01"
+     }
+    ],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": [
+   {
+    "condition": "Amyloidosis",
+    "because": [
+     "heart",
+     "kidney",
+     "light_chains"
+    ]
+   }
+  ]
+ },
+ {
+  "group": "textbook case: Thyroid Eye Disease",
+  "label": "Textbook case: Thyroid Eye Disease",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [
+     {
+      "name": "Proptosis of both eyes",
+      "status": "Active"
+     }
+    ],
+    "symptoms": [
+     {
+      "symptom_name": "Double vision"
+     }
+    ],
+    "medications": [],
+    "labs": [
+     {
+      "name": "TSH",
+      "value": 0.01,
+      "flag": "Low",
+      "test_date": "2026-10-01"
+     }
+    ],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": [
+   {
+    "condition": "Thyroid Eye Disease (Graves')",
+    "because": [
+     "bulging",
+     "double_vision",
+     "overactive"
+    ]
+   }
+  ]
+ },
+ {
+  "group": "textbook case: Inflammatory Bowel Disease",
+  "label": "Textbook case: Inflammatory Bowel Disease",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [],
+    "symptoms": [
+     {
+      "symptom_name": "Bloody diarrhea"
+     },
+     {
+      "symptom_name": "Abdominal pain"
+     }
+    ],
+    "medications": [],
+    "labs": [
+     {
+      "name": "Fecal calprotectin",
+      "value": 900,
+      "flag": "High",
+      "test_date": "2026-10-01"
+     }
+    ],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": [
+   {
+    "condition": "Inflammatory Bowel Disease (IBD)",
+    "because": [
+     "belly",
+     "bloody",
+     "calprotectin",
+     "diarrhea"
+    ]
+   }
+  ]
+ },
+ {
+  "group": "textbook case: Systemic Vasculitis",
+  "label": "Textbook case: Systemic Vasculitis",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [
+     {
+      "name": "Glomerulonephritis",
+      "status": "Active"
+     }
+    ],
+    "symptoms": [
+     {
+      "symptom_name": "Purpura"
+     }
+    ],
+    "medications": [],
+    "labs": [
+     {
+      "test_date": "2026-10-01",
+      "name": "ANCA",
+      "value_text": "Positive"
+     }
+    ],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": [
+   {
+    "condition": "Systemic Vasculitis",
+    "because": [
+     "ANCA",
+     "kidney",
+     "purpura"
+    ]
+   }
+  ]
+ },
+ {
+  "group": "textbook case: Hyperparathyroidism",
+  "label": "Textbook case: Hyperparathyroidism",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [],
+    "symptoms": [],
+    "medications": [],
+    "labs": [
+     {
+      "name": "Calcium",
+      "value": 11.4,
+      "flag": "High",
+      "test_date": "2026-10-01"
+     },
+     {
+      "name": "PTH, Intact",
+      "value": 120,
+      "flag": "High",
+      "test_date": "2026-10-01"
+     }
+    ],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": [
+   {
+    "condition": "Hyperparathyroidism",
+    "because": [
+     "PTH",
+     "calcium"
+    ]
+   }
+  ]
+ },
+ {
+  "group": "textbook case: Systemic Sclerosis",
+  "label": "Textbook case: Systemic Sclerosis",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [
+     {
+      "name": "Raynaud's phenomenon",
+      "status": "Active"
+     },
+     {
+      "name": "Sclerodactyly",
+      "status": "Active"
+     }
+    ],
+    "symptoms": [],
+    "medications": [],
+    "labs": [
+     {
+      "test_date": "2026-10-01",
+      "name": "Anticentromere antibody",
+      "value_text": "Positive"
+     }
+    ],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": [
+   {
+    "condition": "Systemic Sclerosis (Scleroderma)",
+    "because": [
+     "antibodies",
+     "fingers",
+     "raynaud"
+    ]
+   }
+  ]
+ },
+ {
+  "group": "textbook case: Vitamin B12 Deficiency",
+  "label": "Textbook case: Vitamin B12 Deficiency",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [
+     {
+      "name": "Macrocytosis",
+      "status": "Active"
+     }
+    ],
+    "symptoms": [
+     {
+      "symptom_name": "Numbness in both feet"
+     }
+    ],
+    "medications": [],
+    "labs": [
+     {
+      "name": "Vitamin B12",
+      "value": 110,
+      "flag": "Low",
+      "test_date": "2026-10-01"
+     }
+    ],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": [
+   {
+    "condition": "Vitamin B12 Deficiency",
+    "because": [
+     "feeling",
+     "low_B12"
+    ]
+   }
+  ]
+ },
+ {
+  "group": "textbook case: Iron Deficiency",
+  "label": "Textbook case: Iron Deficiency",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [],
+    "symptoms": [],
+    "medications": [],
+    "labs": [
+     {
+      "name": "Ferritin",
+      "value": 6,
+      "flag": "Low",
+      "test_date": "2026-10-01"
+     },
+     {
+      "name": "Hemoglobin",
+      "value": 9,
+      "flag": "Low",
+      "test_date": "2026-10-01"
+     },
+     {
+      "name": "MCV",
+      "value": 70,
+      "flag": "Low",
+      "test_date": "2026-10-01"
+     }
+    ],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": [
+   {
+    "condition": "Iron Deficiency",
+    "because": [
+     "anemia",
+     "ferritin",
+     "small_cells"
+    ]
+   }
+  ]
+ },
+ {
+  "group": "textbook case: Vitamin D Deficiency",
+  "label": "Textbook case: Vitamin D Deficiency",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [],
+    "symptoms": [],
+    "medications": [],
+    "labs": [
+     {
+      "name": "Vitamin D, 25-Hydroxy",
+      "value": 9,
+      "flag": "Low",
+      "test_date": "2026-10-01"
+     }
+    ],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": [
+   {
+    "condition": "Vitamin D Deficiency",
+    "because": [
+     "low"
+    ]
+   }
+  ]
+ },
+ {
+  "group": "textbook case: Obstructive Sleep Apnea",
+  "label": "Textbook case: Obstructive Sleep Apnea",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [
+     {
+      "name": "Hypertension",
+      "status": "Active"
+     }
+    ],
+    "symptoms": [
+     {
+      "symptom_name": "Loud snoring"
+     },
+     {
+      "symptom_name": "Daytime sleepiness"
+     }
+    ],
+    "medications": [],
+    "labs": [],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": [
+   {
+    "condition": "Obstructive Sleep Apnea",
+    "because": [
+     "pressure",
+     "sleepy",
+     "snoring"
+    ]
+   }
+  ]
+ },
+ {
+  "group": "textbook case: Paraneoplastic Syndrome",
+  "label": "Textbook case: Paraneoplastic Syndrome",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [
+     {
+      "name": "Rapidly progressive cerebellar ataxia",
+      "status": "Active"
+     }
+    ],
+    "symptoms": [],
+    "medications": [],
+    "labs": [
+     {
+      "test_date": "2026-10-01",
+      "name": "Anti-Hu antibody",
+      "value_text": "Positive"
+     }
+    ],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": [
+   {
+    "condition": "Paraneoplastic Syndrome",
+    "because": [
+     "antibody",
+     "fast_ataxia"
+    ]
+   }
+  ]
+ },
+ {
+  "group": "textbook case: Marfan Syndrome",
+  "label": "Textbook case: Marfan Syndrome",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [
+     {
+      "name": "Ectopia lentis",
+      "status": "Active"
+     }
+    ],
+    "symptoms": [],
+    "medications": [],
+    "labs": [],
+    "imaging": [
+     {
+      "description": "Aortic root dilation 4.6 cm"
+     }
+    ]
+   },
+   "demographics": {}
+  },
+  "expected": [
+   {
+    "condition": "Marfan Syndrome",
+    "because": [
+     "aorta",
+     "lens"
+    ]
+   }
+  ]
+ },
+ {
+  "group": "textbook case: Lead Toxicity",
+  "label": "Textbook case: Lead Toxicity",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [],
+    "symptoms": [],
+    "medications": [],
+    "labs": [
+     {
+      "name": "Lead, Blood",
+      "value": 45,
+      "flag": "High",
+      "test_date": "2026-10-01"
+     }
+    ],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": [
+   {
+    "condition": "Lead Toxicity",
+    "because": [
+     "blood_lead"
+    ]
+   }
+  ]
+ },
+ {
+  "group": "textbook case: Lyme Disease",
+  "label": "Textbook case: Lyme Disease",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [],
+    "symptoms": [
+     {
+      "symptom_name": "Erythema migrans rash after a tick bite"
+     }
+    ],
+    "medications": [],
+    "labs": [],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": [
+   {
+    "condition": "Lyme Disease",
+    "because": [
+     "rash"
+    ]
+   }
+  ]
+ },
+ {
+  "group": "textbook case: Hypothyroidism",
+  "label": "Textbook case: Hypothyroidism",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [],
+    "symptoms": [
+     {
+      "symptom_name": "Fatigue"
+     }
+    ],
+    "medications": [],
+    "labs": [
+     {
+      "name": "TSH",
+      "value": 14,
+      "flag": "High",
+      "test_date": "2026-10-01"
+     },
+     {
+      "name": "Free T4",
+      "value": 0.5,
+      "flag": "Low",
+      "test_date": "2026-10-01"
+     }
+    ],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": [
+   {
+    "condition": "Hypothyroidism",
+    "because": [
+     "TSH"
+    ]
+   }
+  ]
+ },
+ {
+  "group": "textbook case: Pheochromocytoma",
+  "label": "Textbook case: Pheochromocytoma",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [
+     {
+      "name": "Hypertension",
+      "status": "Active"
+     }
+    ],
+    "symptoms": [],
+    "medications": [],
+    "labs": [
+     {
+      "name": "Metanephrines, Plasma Free",
+      "value": 900,
+      "flag": "High",
+      "test_date": "2026-10-01"
+     }
+    ],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": [
+   {
+    "condition": "Pheochromocytoma",
+    "because": [
+     "metanephrines"
+    ]
+   }
+  ]
+ },
+ {
+  "group": "textbook case: Dermatomyositis",
+  "label": "Textbook case: Dermatomyositis",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [],
+    "symptoms": [
+     {
+      "symptom_name": "Heliotrope rash"
+     },
+     {
+      "symptom_name": "Proximal muscle weakness"
+     }
+    ],
+    "medications": [],
+    "labs": [
+     {
+      "name": "CK",
+      "value": 4000,
+      "flag": "High",
+      "test_date": "2026-10-01"
+     }
+    ],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": [
+   {
+    "condition": "Dermatomyositis",
+    "because": [
+     "CK",
+     "eyelid_rash",
+     "weakness"
+    ]
+   }
+  ]
+ },
+ {
+  "group": "textbook case: Granulomatosis with Polyangiitis",
+  "label": "Textbook case: Granulomatosis with Polyangiitis",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [
+     {
+      "name": "Glomerulonephritis",
+      "status": "Active"
+     }
+    ],
+    "symptoms": [
+     {
+      "symptom_name": "Nasal crusting"
+     }
+    ],
+    "medications": [],
+    "labs": [
+     {
+      "test_date": "2026-10-01",
+      "name": "c-ANCA",
+      "value_text": "Positive"
+     }
+    ],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": [
+   {
+    "condition": "Systemic Vasculitis",
+    "because": [
+     "ANCA",
+     "kidney"
+    ]
+   },
+   {
+    "condition": "Granulomatosis with Polyangiitis (Wegener's)",
+    "because": [
+     "cANCA",
+     "kidney",
+     "nose"
+    ]
+   }
+  ]
+ },
+ {
+  "group": "textbook case: Complex Regional Pain Syndrome",
+  "label": "Textbook case: Complex Regional Pain Syndrome",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [],
+    "symptoms": [
+     {
+      "symptom_name": "Burning pain in the left hand after a wrist fracture"
+     },
+     {
+      "symptom_name": "Allodynia"
+     },
+     {
+      "symptom_name": "Skin color changes"
+     },
+     {
+      "symptom_name": "Swelling of the left hand"
+     },
+     {
+      "symptom_name": "Tremor"
+     }
+    ],
+    "medications": [],
+    "labs": [],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": [
+   {
+    "condition": "Complex Regional Pain Syndrome (CRPS)",
+    "because": [
+     "color_or_temperature",
+     "movement_hair_nails",
+     "pain",
+     "sensitive",
+     "swelling_or_sweat"
+    ]
+   }
+  ]
+ },
+ {
+  "group": "textbook case: Medicine review",
+  "label": "Textbook case: five or more medicines",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [],
+    "symptoms": [],
+    "medications": [
+     {
+      "name": "Metformin",
+      "status": "active"
+     },
+     {
+      "name": "Lisinopril",
+      "status": "active"
+     },
+     {
+      "name": "Amlodipine",
+      "status": "active"
+     },
+     {
+      "name": "Atorvastatin",
+      "status": "active"
+     },
+     {
+      "name": "Omeprazole",
+      "status": "active"
+     },
+     {
+      "name": "Sertraline",
+      "status": "active"
+     },
+     {
+      "name": "Gabapentin",
+      "status": "active"
+     },
+     {
+      "name": "Furosemide",
+      "status": "active"
+     },
+     {
+      "name": "Levothyroxine",
+      "status": "active"
+     },
+     {
+      "name": "Aspirin",
+      "status": "active"
+     },
+     {
+      "name": "Tamsulosin",
+      "status": "active"
+     },
+     {
+      "name": "Zolpidem",
+      "status": "active"
+     }
+    ],
+    "labs": [],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": [
+   {
+    "condition": "Medicine review",
+    "because": [
+     "five_or_more_medicines"
+    ]
+   }
+  ]
+ },
+ {
+  "group": "textbook case: Malabsorption Syndrome",
+  "label": "Textbook case: Malabsorption Syndrome",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [],
+    "symptoms": [
+     {
+      "symptom_name": "Steatorrhea"
+     },
+     {
+      "symptom_name": "Weight loss"
+     }
+    ],
+    "medications": [],
+    "labs": [
+     {
+      "name": "Ferritin",
+      "value": 6,
+      "flag": "Low",
+      "test_date": "2026-10-01"
+     },
+     {
+      "name": "Vitamin D",
+      "value": 9,
+      "flag": "Low",
+      "test_date": "2026-10-01"
+     }
+    ],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": [
+   {
+    "condition": "Celiac Disease",
+    "because": [
+     "fatty_stools",
+     "weight_loss"
+    ]
+   },
+   {
+    "condition": "Iron Deficiency",
+    "because": [
+     "ferritin"
+    ]
+   },
+   {
+    "condition": "Vitamin D Deficiency",
+    "because": [
+     "low"
+    ]
+   },
+   {
+    "condition": "Malabsorption Syndrome",
+    "because": [
+     "fatty_stools",
+     "low_nutrient",
+     "weight_loss"
+    ]
+   }
+  ]
+ },
+ {
+  "group": "textbook case: Polycystic Ovary Syndrome",
+  "label": "Textbook case: Polycystic Ovary Syndrome",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [],
+    "symptoms": [
+     {
+      "symptom_name": "Irregular periods"
+     },
+     {
+      "symptom_name": "Hirsutism"
+     }
+    ],
+    "medications": [],
+    "labs": [
+     {
+      "name": "Testosterone, Total",
+      "value": 95,
+      "flag": "High",
+      "test_date": "2026-10-01"
+     }
+    ],
+    "imaging": []
+   },
+   "demographics": {
+    "biological_sex": "female",
+    "age": 28
+   }
+  },
+  "expected": [
+   {
+    "condition": "Polycystic Ovary Syndrome (PCOS)",
+    "because": [
+     "male_hormones",
+     "periods",
+     "woman_under_50"
+    ]
+   }
+  ]
+ },
+ {
+  "group": "textbook case: Hereditary Hemorrhagic Telangiectasia",
+  "label": "Textbook case: Hereditary Hemorrhagic Telangiectasia",
+  "profile": {
+   "clinical_timeline": {
+    "diagnoses": [
+     {
+      "name": "Pulmonary arteriovenous malformation",
+      "status": "Active"
+     }
+    ],
+    "symptoms": [
+     {
+      "symptom_name": "Recurrent nosebleeds"
+     },
+     {
+      "symptom_name": "Telangiectasia on the lips"
+     }
+    ],
+    "medications": [],
+    "labs": [],
+    "imaging": []
+   },
+   "demographics": {}
+  },
+  "expected": [
+   {
+    "condition": "Hereditary Hemorrhagic Telangiectasia (HHT)",
+    "because": [
+     "avm",
+     "nosebleeds",
+     "red_spots"
+    ]
+   }
+  ]
+ }
+]

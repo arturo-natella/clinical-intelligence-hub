@@ -1,9 +1,12 @@
 """Merge the three cross-disciplinary layers into one deduplicated list.
 
 Layers: stored Pass-3 cloud connections (model-shaped dicts), plus the
-snapshot-cached engine results (rule-triad "pattern_database" and
-"local_ai" discovery, engine-shaped dicts). The UI endpoint and the Word
+snapshot-cached engine results (the pattern table's "pattern_database" alerts
+and "local_ai" discovery, engine-shaped dicts). The UI endpoint and the Word
 report both render the same merged output, so every surface agrees.
+
+An alert of the pattern table carries no severity: its rule says when to ask
+and rates nothing. The cloud analysis rates its own findings.
 """
 
 from __future__ import annotations
@@ -47,7 +50,6 @@ def _normalize_engine_entry(raw: dict) -> dict:
         "title": raw.get("disease") or raw.get("title") or "",
         "description": raw.get("description", ""),
         "specialties": list(raw.get("specialties", []) or []),
-        "severity": raw.get("severity", "moderate"),
         "patient_data_points": list(
             raw.get("matched_symptoms") or raw.get("patient_data_points") or []
         ),
@@ -55,13 +57,15 @@ def _normalize_engine_entry(raw: dict) -> dict:
         "question_for_doctor": raw.get("recommendation")
         or raw.get("question_for_doctor")
         or "",
-        "total_hits": raw.get("total_hits"),
-        "total_possible": raw.get("total_possible"),
         # The local model can't look anything up: a source it named, still in
         # results saved earlier, is only its memory.
         "evidence_source": "" if connection_type == "local_ai" else raw.get("evidence_source", ""),
         "diagnostic_source": raw.get("diagnostic_source", ""),
     }
+    if connection_type == "pattern_database":
+        entry["newer_edition"] = raw.get("newer_edition", "")
+    else:
+        entry["severity"] = raw.get("severity", "moderate")
     if connection_type == "local_ai":
         entry["pubmed_verified"] = bool(raw.get("pubmed_verified", False))
         citations = raw.get("pubmed_citations", []) or []
@@ -99,12 +103,14 @@ def _merge_into(base: dict, incoming: dict) -> None:
 
     if not base.get("description") and incoming.get("description"):
         base["description"] = incoming["description"]
-    for field in ("question_for_doctor", "evidence_source", "diagnostic_source"):
+    for field in ("question_for_doctor", "evidence_source"):
         if not base.get(field) and incoming.get(field):
             base[field] = incoming[field]
-    for field in ("total_hits", "total_possible"):
-        if base.get(field) is None and incoming.get(field) is not None:
-            base[field] = incoming[field]
+    if not base.get("diagnostic_source") and incoming.get("diagnostic_source"):
+        base["diagnostic_source"] = incoming["diagnostic_source"]
+        # A newer edition is named for the source it replaces, so it comes with that source only.
+        if incoming.get("newer_edition"):
+            base["newer_edition"] = incoming["newer_edition"]
 
     _union_list(base.setdefault("specialties", []), incoming.get("specialties", []))
     _union_list(base.setdefault("patient_data_points", []), incoming.get("patient_data_points", []))
