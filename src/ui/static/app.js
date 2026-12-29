@@ -642,6 +642,7 @@ var App = {
     _activeView: "dashboard",
 
     navigateTo: function(view) {
+        var another = App._activeView !== view;
         App._activeView = view;
         // Hide all views
         var views = document.querySelectorAll(".view");
@@ -650,6 +651,8 @@ var App = {
         // Show target view
         var target = $("view-" + view);
         if (target) target.classList.add("active");
+        // Another page starts at its top; news about the same page moves nothing
+        if (another) window.scrollTo({ top: 0, behavior: "instant" });
 
         // Update active sidebar item
         var items = document.querySelectorAll(".sidebar-item[data-view]");
@@ -1468,13 +1471,15 @@ var App = {
             // ── Flags — donut by severity + stacked bar ───────
             if (data.flags_by_severity && hasDC) {
                 var sevSegs = [];
-                var sevOrder = ["critical", "high", "moderate", "low"];
+                // A result outside its range has no severity: nobody has rated it
+                var sevCounts = Object.assign({}, data.flags_by_severity, { outside: data.flags_outside_range || 0 });
+                var sevOrder = ["critical", "high", "moderate", "low", "outside"];
                 for (var sv = 0; sv < sevOrder.length; sv++) {
                     var key = sevOrder[sv];
-                    if (data.flags_by_severity[key] > 0) {
+                    if (sevCounts[key] > 0) {
                         sevSegs.push({
-                            label: key.charAt(0).toUpperCase() + key.slice(1),
-                            value: data.flags_by_severity[key],
+                            label: key === "outside" ? "Outside range" : key.charAt(0).toUpperCase() + key.slice(1),
+                            value: sevCounts[key],
                             color: DashboardCharts.severity[key],
                         });
                     }
@@ -1485,7 +1490,7 @@ var App = {
                         centerText: data.flags_count,
                         centerLabel: "flags",
                     });
-                    DashboardCharts.renderSeverityBar("dash-flags-severity-bar", data.flags_by_severity);
+                    DashboardCharts.renderSeverityBar("dash-flags-severity-bar", sevCounts);
                 }
             }
 
@@ -1501,6 +1506,8 @@ var App = {
                     urgencyEl.classList.add("is-critical");
                 } else if (highCount > 0) {
                     urgencyMsg = highCount + " finding" + (highCount > 1 ? "s" : "") + " worth discussing at your next visit.";
+                } else if (data.flags_outside_range > 0) {
+                    urgencyMsg = "Results outside their range are not rated here. Ask your doctor what they mean.";
                 } else if (data.flags_count > 0) {
                     urgencyMsg = "No urgent findings. Review the rest at your convenience.";
                 }
@@ -1560,7 +1567,7 @@ var App = {
                         nameCell.textContent = test.title || test.missing_test || "—";
                         nameCell.style.color = "var(--text-primary)";
                         var statusCell = document.createElement("span");
-                        statusCell.textContent = "OVERDUE";
+                        statusCell.textContent = /overdue/i.test([nameCell.textContent].concat(test.evidence || []).join(" ")) ? "OVERDUE" : "NOT IN RECORDS";
                         statusCell.style.cssText = "font-size:12px; font-weight:600; padding:2px 8px; border-radius:4px; background:rgba(240,197,80,0.15); color:#f0c550;";
                         testRow.appendChild(nameCell); testRow.appendChild(statusCell);
                         overdueEl.appendChild(testRow);
@@ -1594,18 +1601,28 @@ var App = {
                 return;
             }
 
+            // What is taken now comes first. A dose that ended the day the next began was changed, not stopped.
+            var past = function(m) { return m.status && m.status !== "active" ? 1 : 0; };
+            var changed = function(m) {
+                return m.end_date && meds.some(function(o) {
+                    return o !== m && o.start_date === m.end_date && (o.name || "").toLowerCase() === (m.name || "").toLowerCase();
+                });
+            };
+            meds = meds.slice().sort(function(a, b) { return past(a) - past(b); });
+
             var html = "";
             for (var i = 0; i < meds.length; i++) {
                 var m = meds[i];
                 var statusBadge = !m.status ? ""
                     : ' <span class="badge ' + (m.status === "active" ? "badge-active" : "badge-info") + '">'
-                        + escapeHtml(m.status) + "</span>";
+                        + escapeHtml(past(m) && changed(m) ? "earlier dose" : m.status) + "</span>";
                 html += "<tr>"
                     + "<td><strong>" + escapeHtml(m.name) + "</strong>" + statusBadge + "</td>"
                     + "<td>" + escapeHtml(m.dosage || "\u2014") + "</td>"
                     + "<td>" + escapeHtml(m.frequency || "\u2014") + "</td>"
                     + "<td>" + escapeHtml(m.reason || "\u2014") + "</td>"
-                    + '<td class="date-cell">' + formatDate(m.start_date) + "</td>"
+                    + '<td class="date-cell">' + formatDate(m.start_date)
+                        + (m.end_date ? "<br>to " + formatDate(m.end_date) : "") + "</td>"
                     + '<td style="font-size:12px; color:var(--text-muted);">' + formatProvenance(m.provenance) + "</td>"
                     + "</tr>";
             }
@@ -2326,6 +2343,26 @@ var App = {
 
     // ── Flags & Patterns ──────────────────────────────
 
+    _IN_VISIT_PREP: ' <span class="badge badge-info" style="margin-left:6px; font-size:12px; vertical-align:middle;">in Visit Prep</span>',
+
+    addFlagQuestion: async function(index, button) {
+        var flag = App._flagsShown[index];
+        button.disabled = true;
+        button.textContent = "Adding\u2026";
+        try {
+            await api("/api/questions", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ question: flag.question_for_doctor, context: flag.title || "",
+                                       priority: (flag.severity || "moderate").toLowerCase(), source: "flag" }),
+            });
+            button.outerHTML = App._IN_VISIT_PREP;
+        } catch (e) {
+            button.disabled = false;
+            button.textContent = "Couldn't add it. Try again";
+        }
+    },
+
     loadFlags: async function() {
         try {
             var flags = await api("/api/flags");
@@ -2338,11 +2375,13 @@ var App = {
 
             // Sort by severity
             var order = { critical: 0, high: 1, moderate: 2, low: 3, info: 4 };
-            var sorted = flags.slice().sort(function(a, b) {
-                return (order[(a.severity || "info").toLowerCase()] || 4) -
-                       (order[(b.severity || "info").toLowerCase()] || 4);
-            });
+            var rank = function(flag) {
+                var at = order[(flag.severity || "info").toLowerCase()];
+                return at === undefined ? 4 : at;  // critical is 0, so no "|| 4" here
+            };
+            var sorted = flags.slice().sort(function(a, b) { return rank(a) - rank(b); });
 
+            App._flagsShown = sorted;
             var html = "";
             for (var i = 0; i < sorted.length; i++) {
                 var f = sorted[i];
@@ -2360,13 +2399,17 @@ var App = {
                     questionHtml = '<div style="margin-top:10px; padding:10px 14px; background:rgba(94,140,255,0.07); border-left:3px solid var(--accent-blue, #5b8cff); border-radius:4px; font-size:14px; line-height:1.5;">'
                         + '<span style="font-weight:600;">Ask your doctor: </span>'
                         + escapeHtml(f.question_for_doctor)
-                        + ' <span class="badge badge-info" style="margin-left:6px; font-size:12px; vertical-align:middle;">in Visit Prep</span>'
+                        + (f.in_visit_prep ? App._IN_VISIT_PREP
+                            : ' <button class="btn btn-sm btn-outline" style="margin-left:6px;" '
+                              + 'onclick="App.addFlagQuestion(' + i + ', this)">Add to Visit Prep</button>')
                         + "</div>";
                 }
 
                 html += '<div style="padding:16px 0; border-bottom:1px solid var(--border-faint);">'
                     + '<div style="display:flex; flex-wrap:wrap; align-items:center; gap:6px 12px; margin-bottom:8px;">'
-                    + severityBadge(f.severity)
+                    + (f.severity_label
+                        ? '<span class="badge badge-moderate">' + escapeHtml(f.severity_label.toUpperCase()) + "</span>"
+                        : severityBadge(f.severity))
                     + '<span class="badge badge-info">' + escapeHtml(f.category || "") + "</span>"
                     + '<strong style="font-size:15px;">' + escapeHtml(f.title || "") + "</strong>"
                     + "</div>"
@@ -2399,15 +2442,55 @@ var App = {
 
     // ── Community Insights ────────────────────────────
 
+    loadCommunitySearches: async function() {
+        var box = $("community-searches");
+        if (!box) return;
+        var line = function(className, text) {
+            var el = document.createElement("div");
+            el.className = className;
+            el.textContent = text;
+            box.appendChild(el);
+            return el;
+        };
+        try {
+            box.textContent = "Preparing the searches…";
+            var found = await api("/api/community/searches");
+            box.replaceChildren();
+            [["condition", "Your conditions"], ["medicine", "Your medicines, searched with \"side effects\""]].forEach(function(group) {
+                var links = found.links.filter(function(link) { return link.kind === group[0]; });
+                if (!links.length) return;
+                line("community-group", group[1]);
+                var row = line("community-links", "");
+                links.forEach(function(link) {
+                    var a = document.createElement("a");
+                    a.className = "btn btn-outline btn-sm";
+                    a.href = link.url;
+                    a.target = "_blank";
+                    a.rel = "noopener noreferrer";
+                    a.textContent = link.name + " ↗";
+                    a.setAttribute("aria-label", "Search Reddit for " + link.name + " (opens in your browser)");
+                    row.appendChild(a);
+                });
+            });
+            if (!found.links.length && !found.left_out) {
+                line("community-text", "No current conditions or medicines are in your records yet.");
+            }
+            if (found.left_out) {
+                line("community-text", (found.left_out === 1 ? "1 entry has" : found.left_out + " entries have")
+                    + " no link, because the name may contain a person or a place.");
+            }
+        } catch (e) {
+            box.textContent = "The searches could not be prepared. Open this page again to try once more.";
+        }
+    },
+
     loadCommunity: async function() {
         try {
             var insights = await api("/api/community");
+            App.loadCommunitySearches();
             var container = $("community-list");
-
-            if (!insights.length) {
-                safeSetHtml(container, '<div style="color:var(--text-muted); text-align:center; padding:40px;">No community insights found</div>');
-                return;
-            }
+            $("community-reports").hidden = !insights.length;
+            if (!insights.length) return;
 
             var html = "";
             for (var i = 0; i < insights.length; i++) {
@@ -2461,6 +2544,9 @@ var App = {
     // When a press counts again. While the list is about to move, and for a second after it
     // has, a press was meant for what stood there before: think of a slow double-click
     _alertsReadyAt: 0,
+
+    // The end of Sweep Now moves the list too, as the box above it is not as high then
+    _sweepEndedAt: 0,
 
     loadAlerts: async function() {
         App._alertsReadyAt = Infinity;
@@ -2545,7 +2631,7 @@ var App = {
                 App._alertsNeedReload();
                 return;
             }
-            App._alertsReadyAt = 0;
+            App._alertsReadyAt = App._sweepEndedAt + 1000;
             button.disabled = false;
             button.textContent = "Couldn't save \u2014 try again";
             return;
@@ -3077,9 +3163,16 @@ var App = {
 
             safeSetHtml(statusDiv,
                 '<div style="padding:12px 16px; background:var(--bg-secondary); '
-                + 'border-radius:8px; margin-bottom:16px; border-left:3px solid var(--accent-teal);">'
+                + 'border-radius:8px; margin-bottom:16px; border-left:3px solid var(--accent-'
+                + (summary.failed ? "amber" : "teal") + ');">'
                 + '<div style="font-size:13px; color:var(--text-secondary);">'
-                + escapeHtml(summaryText) + '</div></div>'
+                + escapeHtml(summaryText) + '</div>'
+                + (summary.failed
+                    ? '<div style="font-size:14px; color:var(--accent-amber); margin-top:8px;">'
+                      + summary.failed + " of " + summary.total_queries + " searches failed, so "
+                      + "there may be news that isn't shown here. Please try again later.</div>"
+                    : "")
+                + '</div>'
             );
 
             // Render results into alerts-list
@@ -3110,7 +3203,7 @@ var App = {
                         + "</div>";
                 }
                 safeSetHtml(container, html);
-            } else {
+            } else if (!summary.failed) {
                 safeSetHtml($("alerts-list"),
                     '<div style="color:var(--text-muted); text-align:center; padding:40px;">'
                     + (summary.total_queries
@@ -3132,6 +3225,8 @@ var App = {
         } finally {
             btn.disabled = false;
             btn.textContent = "Sweep Now";
+            App._sweepEndedAt = performance.now();
+            App._alertsReadyAt = Math.max(App._alertsReadyAt, App._sweepEndedAt + 1000);
         }
     },
 
@@ -3415,6 +3510,16 @@ var App = {
 
     _renderVisitPrep: function(container, data) {
         var self = this;
+
+        var tests = function(count) { return count === 1 ? " lab test" : " lab tests"; }, drawn = [];
+        if (data.card_count) drawn.push(data.card_count + tests(data.card_count) + " with the medicines and symptoms of the same time");
+        if (data.chart_count) drawn.push(data.chart_count + (data.card_count ? " more" : "") + tests(data.chart_count) + " over time");
+        if (drawn.length) {
+            var charts = document.createElement("p");
+            charts.style.cssText = "margin:0 0 16px; color:var(--text-secondary); font-size:14px;";
+            charts.textContent = "The Word file also has charts for your doctor: " + drawn.join(", and ") + ".";
+            container.appendChild(charts);
+        }
 
         // Narrative summary (if Gemini generated one)
         if (data.narrative) {
@@ -3929,108 +4034,51 @@ var Tracker = {
 var Timeline = {
     events: [],
     currentFilter: "all",
-    currentView: "flow", // "flow" (D3 swim-lane) or "list" (legacy)
 
     load: async function() {
         try {
             Timeline.events = await api("/api/timeline");
-            for (var i = 0; i < Timeline.events.length; i++) {
-                Timeline.events[i]._timelineKey = Timeline.events[i].event_key || (
-                    (Timeline.events[i].type || "event") + ":" + (Timeline.events[i].date || "") + ":" + i
-                );
-            }
             Timeline.render();
-        } catch (e) { /* no data */ }
-    },
-
-    setView: function(view) {
-        Timeline.currentView = view;
-
-        // Update toggle buttons
-        var btns = document.querySelectorAll(".tl-view-btn");
-        for (var i = 0; i < btns.length; i++) {
-            if (btns[i].dataset.tlView === view) {
-                btns[i].classList.add("active");
-            } else {
-                btns[i].classList.remove("active");
-            }
+        } catch (e) {
+            $("timeline-list").textContent = "The timeline could not be loaded. Open this page again to try once more.";
         }
-
-        // Toggle container visibility
-        var flowEl = $("timeline-flow-container");
-        var detailEl = $("timeline-detail-panel");
-        var listEl = $("timeline-list");
-        if (flowEl) flowEl.style.display = view === "flow" ? "" : "none";
-        if (detailEl) detailEl.style.display = view === "flow" ? "" : "none";
-        if (listEl) listEl.style.display = view === "list" ? "" : "none";
-
-        Timeline.render();
     },
 
     filter: function(type) {
         Timeline.currentFilter = type;
-
-        // Update active button
-        var btns = document.querySelectorAll(".timeline-filter");
-        for (var i = 0; i < btns.length; i++) {
-            if (btns[i].dataset.type === type) {
-                btns[i].classList.add("active");
-            } else {
-                btns[i].classList.remove("active");
-            }
-        }
-
         Timeline.render();
     },
 
-    render: function() {
-        if (Timeline.currentView === "flow") {
-            Timeline._renderFlow();
-        } else {
-            Timeline._renderList();
-        }
-    },
-
-    _renderFlow: function() {
-        if (typeof TimelineFlow !== "undefined" && Timeline.events.length) {
-            TimelineFlow.init(Timeline.events, Timeline.currentFilter);
-        }
-    },
-
-    _renderList: function() {
-        var container = $("timeline-list");
-        var events = Timeline._getFilteredEvents();
-        while (container && container.firstChild) container.removeChild(container.firstChild);
-
-        if (!container) {
-            return;
-        }
-
-        if (!events.length) {
-            var empty = document.createElement("div");
-            empty.style.cssText = "color:var(--text-muted); text-align:center; padding:40px;";
-            empty.textContent = "No events to display.";
-            container.appendChild(empty);
-            return;
-        }
-
-        var list = document.createElement("div");
-        list.className = "timeline-list-view";
-
-        for (var i = 0; i < events.length; i++) {
-            list.appendChild(Timeline._buildListItem(events[i]));
-        }
-        container.appendChild(list);
-    },
-
-    _getFilteredEvents: function() {
-        if (Timeline.currentFilter === "all") {
-            return Timeline.events.slice();
-        }
-
-        return Timeline.events.filter(function(e) {
-            return e.type === Timeline.currentFilter;
+    _found: function() {
+        var words = ($("timeline-search").value || "").toLowerCase().split(/\s+/).filter(Boolean);
+        return Timeline.events.filter(function(event) {
+            var text = [event.title, event.name, event.detail, event.description, event.findings, event.reason,
+                        event.provider, event.facility, event.date].filter(Boolean).join(" ").toLowerCase();
+            return words.every(function(word) { return text.indexOf(word) !== -1; });
         });
+    },
+
+    render: function() {
+        var container = $("timeline-list"), found = Timeline._found();
+        var ofType = function(type) {
+            return type === "all" ? found : found.filter(function(event) { return event.type === type; });
+        };
+        document.querySelectorAll(".timeline-filter").forEach(function(button) {
+            var chosen = button.dataset.type === Timeline.currentFilter;
+            button.textContent = button.dataset.label + " " + ofType(button.dataset.type).length;
+            button.classList.toggle("active", chosen);
+            button.setAttribute("aria-pressed", String(chosen));
+        });
+        var lines = TimelineLines.render(container, ofType(Timeline.currentFilter), {
+            strength: Timeline._strengthAndTime,
+            item: Timeline._buildListItem,
+            details: Timeline._appendListEventDetails,
+        });
+        if (!lines) {
+            container.textContent = Timeline.events.length
+                ? "Nothing matches. Clear the search or choose All."
+                : "Nothing with a date is in your records yet. Add records to see your health timeline.";
+        }
     },
 
     _buildListItem: function(event) {
@@ -4150,13 +4198,13 @@ var Timeline = {
         }
 
         if (event.related_labs && event.related_labs.length) {
-            container.appendChild(Timeline._buildListSectionTitle("Related Labs"));
+            container.appendChild(Timeline._buildListSectionTitle("Labs Around the Same Time"));
             container.appendChild(Timeline._buildTimelineContextList(event.related_labs));
             hasContent = true;
         }
 
         if (event.related_events && event.related_events.length) {
-            container.appendChild(Timeline._buildListSectionTitle("Nearby Context"));
+            container.appendChild(Timeline._buildListSectionTitle("Around the Same Time"));
             container.appendChild(Timeline._buildTimelineContextList(event.related_events));
             hasContent = true;
         }
@@ -4267,42 +4315,17 @@ var Timeline = {
 
     _buildTimelineContextList: function(items) {
         var list = document.createElement("div");
-        list.className = "timeline-context-list";
-
-        for (var i = 0; i < items.length; i++) {
-            var item = items[i];
-            var card = document.createElement("div");
-            card.className = "timeline-context-card";
-
-            var top = document.createElement("div");
-            top.className = "timeline-context-top";
-
-            var title = document.createElement("div");
-            title.className = "timeline-context-title";
-            title.textContent = item.title || "Related entry";
-            top.appendChild(title);
-
-            var date = document.createElement("div");
-            date.className = "timeline-context-date";
+        list.className = "tl-near";
+        items.forEach(function(item) {
+            var row = document.createElement("div");
+            var date = document.createElement("span");
+            date.className = "tl-day";
             date.textContent = formatDate(item.date);
-            top.appendChild(date);
-            card.appendChild(top);
-
-            var type = document.createElement("div");
-            type.className = "timeline-context-meta";
-            type.textContent = (item.type || "event").toUpperCase();
-            card.appendChild(type);
-
-            if (item.detail) {
-                var body = document.createElement("div");
-                body.className = "timeline-context-body";
-                body.textContent = item.detail;
-                card.appendChild(body);
-            }
-
-            list.appendChild(card);
-        }
-
+            var text = document.createElement("span");
+            text.textContent = (item.title || "Related entry") + (item.detail ? ": " + item.detail : "");
+            row.append(date, text);
+            list.appendChild(row);
+        });
         return list;
     },
 

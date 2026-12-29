@@ -22,6 +22,9 @@ var Symptoms = {
             this._data = [];
         }
         this.render();
+        // An entry just saved belongs on the chart too, when that is what's open
+        var together = $("symptom-tab-together");
+        if (together && together.style.display !== "none") OneAxis.load();
     },
 
     render: function() {
@@ -1652,18 +1655,27 @@ var Symptoms = {
 
     // ── Sub-tab Switching ───────────────────────────────
 
+    /* From another page, for example the Labs page's button to the chart */
+    openTab: function(tab) {
+        App.navigateTo("symptoms");
+        this.switchTab(tab);
+    },
+
     switchTab: function(tab) {
         var tabs = document.querySelectorAll(".symptom-subtab");
         for (var i = 0; i < tabs.length; i++) {
             tabs[i].classList.toggle("active", tabs[i].dataset.subtab === tab);
         }
         var tracker = $("symptom-tab-tracker");
+        var together = $("symptom-tab-together");
         var patterns = $("symptom-tab-patterns");
         var analytics = $("symptom-tab-analytics");
         if (tracker) tracker.style.display = tab === "tracker" ? "" : "none";
+        if (together) together.style.display = tab === "together" ? "" : "none";
         if (patterns) patterns.style.display = tab === "patterns" ? "" : "none";
         if (analytics) analytics.style.display = tab === "analytics" ? "" : "none";
 
+        if (tab === "together") OneAxis.load();
         if (tab === "patterns") {
             this.loadPatterns();
         }

@@ -21,6 +21,7 @@ from itertools import combinations
 from typing import Optional
 
 from src.models import LiteratureCitation
+from src.validation._http import urlopen_in_turn
 
 logger = logging.getLogger("CIH-PubMed")
 
@@ -57,11 +58,13 @@ class PubMedClient:
     def __init__(self, api_key: str = None, email: str = None):
         """
         Args:
-            api_key: Optional NCBI API key (increases rate limit to 10/sec)
+            api_key: Optional NCBI API key. NCBI takes 10 requests a second with one,
+                but urlopen_in_turn() keeps to three
             email: Optional contact address for NCBI; none is sent without it
         """
         self._api_key = api_key
         self._email = email
+        self.failed = 0  # searches without an answer that could be read
 
     def search(self, query: str, max_results: int = 10) -> list[LiteratureCitation]:
         """
@@ -80,6 +83,7 @@ class PubMedClient:
             return articles
 
         except Exception as e:
+            self.failed += 1
             logger.error("PubMed search failed (error_type=%s)", type(e).__name__)
             return []
 
@@ -174,7 +178,7 @@ class PubMedClient:
             url,
             headers={"User-Agent": "ClinicalIntelligenceHub/1.0"},
         )
-        with urllib.request.urlopen(req, timeout=15) as response:
+        with urlopen_in_turn(req) as response:
             data = json.loads(response.read().decode())
 
         return data["esearchresult"]["idlist"]
@@ -200,7 +204,7 @@ class PubMedClient:
             url,
             headers={"User-Agent": "ClinicalIntelligenceHub/1.0"},
         )
-        with urllib.request.urlopen(req, timeout=15) as response:
+        with urlopen_in_turn(req) as response:
             xml_data = response.read().decode()
 
         return self._parse_pubmed_xml(xml_data)
@@ -269,7 +273,14 @@ class PubMedClient:
                     logger.debug("Failed to parse article (error_type=%s)", type(e).__name__)
                     continue
 
+            # With another root it is an error message, or someone else's page. A chapter of
+            # a book isn't read here either, but that is no failure
+            books = root.findall("PubmedBookArticle")
+            if root.tag != "PubmedArticleSet" or len(citations) + len(books) < len(root):
+                self.failed += 1
+
         except ET.ParseError as e:
+            self.failed += 1
             logger.error("PubMed XML parse failed (error_type=%s)", type(e).__name__)
 
         return citations

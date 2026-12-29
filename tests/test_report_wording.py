@@ -1,5 +1,6 @@
 """The Word report of the sample patient, read as a person reads it."""
 
+import re
 from datetime import date
 
 import docx
@@ -31,7 +32,8 @@ def test_a_flag_explains_itself_instead_of_repeating_its_title(report):
 
 
 def test_a_symptom_says_how_strong_it_was(report):
-    assert any("Tingling in feet — mild — 2025-08-05" in line for line in report)
+    during = [line for line in report if re.search(r"• .+ — (mild|moderate|strong) — \d{4}-\d\d-\d\d$", line)]
+    assert any("Muscle aches — mild" in line for line in during)
     assert not [line for line in report if "— ? —" in line]
 
 
@@ -63,5 +65,5 @@ def test_one_copy_of_the_statin_gene_variant_is_not_called_poor():
 def test_a_lab_found_under_two_names_is_listed_once_per_medicine(report):
     """"Glucose" and "fasting glucose" both find Fasting Glucose."""
     section = report[report.index("Metformin 1000mg"):report.index("Lisinopril 20mg")]
-    labs = [line.split(":")[0] for line in section if "Currently at" in line]
+    labs = [line.split(":")[0] for line in section if re.search(": (Currently at|Changed from|Improved from|Stable at) ", line)]
     assert labs == ["Creatinine", "eGFR", "Fasting Glucose", "HbA1c"], "each once, in the same order every time"

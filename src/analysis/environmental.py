@@ -10,6 +10,7 @@ matches AZ, NM, NV, UT, CO).
 """
 
 import logging
+import re
 from pathlib import Path
 from typing import Optional
 
@@ -575,6 +576,14 @@ GEOGRAPHIC_RISKS = [
 
 # ── Environmental Risk Engine ─────────────────────────────
 
+def _is_same_test(one: str, other: str) -> bool:
+    """A short name counts only as a word of its own: "ast" is not part of "fasting glucose"."""
+    short, long = sorted((one, other), key=len)
+    if len(short) > 4:
+        return short in long
+    return re.search(rf"\b{re.escape(short)}\b", long) is not None
+
+
 class EnvironmentalRiskEngine:
     """Analyzes geographic health risks for a patient's location."""
 
@@ -836,7 +845,7 @@ class EnvironmentalRiskEngine:
         for lab in risk.get("relevant_labs", []):
             lab_lower = lab.lower()
             for patient_lab in corpus["labs"]:
-                if lab_lower in patient_lab or patient_lab in lab_lower:
+                if _is_same_test(lab_lower, patient_lab):
                     score += 0.1
                     reasons.append(
                         f"Your lab history includes '{patient_lab}', "

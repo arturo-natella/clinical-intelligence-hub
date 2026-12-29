@@ -196,7 +196,7 @@ entities from this PII-redacted medical document into strict JSON.
 {gap_context}
 
 Extract these categories:
-1. **medications** — name, generic_name, dosage, frequency, route, status (active/discontinued/prn), reason
+1. **medications** — name, generic_name, dosage, frequency, route, status (active/discontinued/prn), reason, start_date, end_date (YYYY-MM-DD, or YYYY-MM or YYYY when the text gives no more)
 2. **labs** — name, loinc_code (only when explicitly present), value (numeric), value_text (non-numeric), unit, flag (High/Low/Normal/Critical), test_date (YYYY-MM-DD)
 3. **diagnoses** — name, date_diagnosed (YYYY-MM-DD), status (Active/Resolved/Chronic/Ruled out)
 4. **procedures** — name, procedure_date (YYYY-MM-DD), outcome

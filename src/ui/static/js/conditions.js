@@ -158,7 +158,7 @@ var Conditions = {
             Conditions.notes = [];
             $("conditions-list").replaceChildren();
             Conditions.render();  // tab labels without counts
-            $("conditions-count").textContent = "Loading conditions and available notes…";
+            $("conditions-count").textContent = "Loading conditions…";
             $("conditions-notes-status").textContent = "";
         }
         $("conditions-list").setAttribute("aria-busy", "true");
@@ -191,7 +191,9 @@ var Conditions = {
             return String(b.note_date || b.date || "").localeCompare(String(a.note_date || a.date || ""));
         });
         Conditions.indexNotes();
-        $("conditions-notes-status").textContent = "Includes all saved record notes, even those without dates. Saved summaries are labeled separately from source excerpts; full original notes may remain in your documents.";
+        $("conditions-notes-status").textContent = Conditions.notes.length
+            ? "Doctor's notes are what your doctors wrote, as found in your records. A condition shows the notes from the same part of the record. The full originals stay in your documents."
+            : "";
         Conditions.loadedFor = Conditions.loadKey(profileId, demo);
         Conditions.ready = true;
         Conditions.render(open);
@@ -222,7 +224,8 @@ var Conditions = {
         $("conditions-tab").textContent = Conditions.ready
             ? "Conditions (" + Conditions.records.length + ")" : "Conditions";
         $("condition-notes-tab").textContent = Conditions.ready
-            ? "Available record notes (" + Conditions.notes.length + ")" : "Available record notes";
+            ? "Doctor's notes (" + Conditions.notes.length + ")" : "Doctor's notes";
+        $("conditions-switch").hidden = !Conditions.notes.length;
         $("conditions-search").placeholder = isNotes
             ? "Search notes by text, doctor, or date"
             : "Search conditions by name, doctor, or code";
@@ -231,7 +234,7 @@ var Conditions = {
         var matches = function(row) { return Conditions.matches(row, words); };
         var all = isNotes ? Conditions.notes : Conditions.records;
         var rows = all.filter(matches);
-        var noun = isNotes ? "record notes" : "condition entries";
+        var noun = isNotes ? "doctor's notes" : "conditions";
         var count = words.length
             ? "Showing " + rows.length + " of " + all.length + " " + noun
             : "Showing all " + all.length + " " + noun;
@@ -244,13 +247,13 @@ var Conditions = {
             var pointer = !other ? "" : isNotes
                 ? other + (other === 1 ? " condition matches" : " conditions match")
                     + ". Select Conditions to see " + (other === 1 ? "it." : "them.")
-                : other + (other === 1 ? " record note matches" : " record notes match")
-                    + ". Select Available record notes to see " + (other === 1 ? "it." : "them.");
+                : other + (other === 1 ? " note matches" : " notes match")
+                    + ". Select Doctor's notes to see " + (other === 1 ? "it." : "them.");
             list.appendChild(Conditions.node("p", "card conditions-muted", pointer
                 ? (isNotes ? "No notes match. " : "No conditions match. ") + pointer
                 : words.length
                 ? "No matches. Clear your search to see the complete list."
-                : (isNotes ? "No record notes have been extracted yet." : "No conditions have been extracted from your records yet.")));
+                : (isNotes ? "No doctor's notes were found in your records yet." : "No conditions have been extracted from your records yet.")));
             if (pointer) count += ". " + pointer;  // read out with the count
         }
         $("conditions-count").textContent = count;
@@ -347,10 +350,10 @@ var Conditions = {
             }
             Conditions.renderedDetails.push({key: key || Conditions.recordKey(record), el: details, summary: summary});
             card.appendChild(details);
-        } else {
+        } else if (Conditions.notes.length) {  // without any notes there is nothing to say about them
             card.appendChild(Conditions.node("p", "conditions-muted condition-no-notes", Conditions.hasPage(record)
-                ? "No saved notes come from the same part of the record as this condition. Browse Available record notes to see all notes."
-                : "This condition's page in the record was not saved, so notes can't be matched to it. Browse Available record notes to see all notes."));
+                ? "No doctor's notes come from the same part of the record."
+                : "The page this condition stands on was not saved, so doctor's notes can't be matched to it."));
         }
         return card;
     },

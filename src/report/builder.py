@@ -23,6 +23,7 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Optional
 
+from src.analysis.flag_questions import question_for_flag
 from src.models import (
     AlertSeverity,
     AnalysisResults,
@@ -32,6 +33,8 @@ from src.models import (
     FindingCategory,
     PatientProfile,
 )
+from src.report.lab_charts import CONVERSATION_STARTER, add_lab_charts
+from src.report.one_axis import add_one_axis, readings_of
 from src.standardization.record_categories import (
     is_flagged,
     lab_flag,
@@ -59,6 +62,7 @@ class ReportBuilder:
 
     def __init__(self):
         self._doc = None
+        self._tracked = []
 
     def generate(self, profile: PatientProfile,
                  output_path: Path,
@@ -85,6 +89,7 @@ class ReportBuilder:
             raise
 
         self._doc = Document()
+        self._tracked = [entry.model_dump() for entry in profile.vitals_log]
         self._setup_styles()
 
         timeline = profile.clinical_timeline
@@ -115,7 +120,7 @@ class ReportBuilder:
         self._section_6_genetics(timeline)
 
         # ── Section 7: Patterns & Flags ──
-        self._section_7_patterns_flags(analysis)
+        self._section_7_patterns_flags(analysis, timeline)
 
         # ── Section 7b: Symptom Landscape ──
         self._section_7b_symptom_landscape(timeline)
@@ -186,6 +191,9 @@ class ReportBuilder:
         meta.add_run(f"Pipeline Version: {profile.pipeline_version}\n")
         meta.add_run(f"Documents Processed: {len(profile.processed_files)}")
 
+        note = self._doc.add_paragraph(CONVERSATION_STARTER)
+        note.alignment = meta.alignment
+
         self._doc.add_page_break()
 
     # ── Section 1: Patient Summary ────────────────────────────
@@ -240,10 +248,15 @@ class ReportBuilder:
         # Collect all dated events
         events = []
 
+        # A dose that ended the day the next began: one change, not a new medicine
+        ended = {((med.name or "").lower(), med.end_date): med for med in timeline.medications if med.end_date}
         for med in timeline.medications:
             if med.start_date:
+                before = ended.get(((med.name or "").lower(), med.start_date))
+                before = None if before is med else before
                 events.append((med.start_date, "Medication",
-                               f"Started {med.name} {med.dosage or ''} {med.frequency or ''}".strip(),
+                               f"{'Changed' if before else 'Started'} {med.name} {med.dosage or ''} {med.frequency or ''}".strip()
+                               + (f", before that {before.dosage}" if before and before.dosage else ""),
                                med.provenance))
 
         for lab in timeline.labs:
@@ -414,6 +427,11 @@ class ReportBuilder:
                 if trend:
                     self._doc.add_paragraph(f"    Trend: {trend}")
 
+        entries = timeline.model_dump(mode="json")
+        readings = readings_of({"vitals_log": self._tracked, "clinical_timeline": entries})
+        shown = add_one_axis(self._doc, entries, level=2, readings=readings)
+        add_lab_charts(self._doc, entries["labs"], level=2, without=shown)
+
         resulted = [lab for lab in newest_first if lab_has_result(lab)]
         listed = [lab for lab in newest_first if not lab_has_result(lab)]
 
@@ -570,7 +588,8 @@ class ReportBuilder:
             symptoms_data = [{"symptom_name": s.symptom_name,
                               "episodes": [{"episode_date": str(ep.episode_date) if ep.episode_date else None,
                                              "intensity": ep.intensity.value if ep.intensity else "mid",
-                                             "description": ep.description or s.symptom_name}
+                                             "description": ep.description or s.symptom_name,
+                                             "linked_medication_id": ep.linked_medication_id}
                                             for ep in s.episodes]}
                              for s in timeline.symptoms]
 
@@ -592,9 +611,11 @@ class ReportBuilder:
 
         self._doc.add_heading("4b. Treatment Response", level=1)
         self._doc.add_paragraph(
-            "This section shows how each medication is performing based on "
-            "your lab results and any symptoms you reported. Discuss these "
-            "findings with your doctor at your next visit."
+            "For each medication you take: the lab values before you started it, "
+            "or before its last change of dose, and now, and the symptoms you "
+            "linked to it. That things happen at the same time doesn't mean one "
+            "led to the other. Discuss these findings with your doctor at your "
+            "next visit."
         )
 
         for resp in responses:
@@ -629,7 +650,7 @@ class ReportBuilder:
             if total_eps == 0:
                 p.add_run(f"No symptoms linked to {med_name}.")
             else:
-                p.add_run(f"{total_eps} episode(s) may be related.")
+                p.add_run(f"{total_eps} symptom {'entry' if total_eps == 1 else 'entries'} linked to {med_name}.")
 
             # Conversation guide
             guide = resp.get("conversation_guide", {})
@@ -719,8 +740,9 @@ class ReportBuilder:
 
     # ── Section 7: Patterns & Flags ───────────────────────────
 
-    def _section_7_patterns_flags(self, analysis: AnalysisResults):
+    def _section_7_patterns_flags(self, analysis: AnalysisResults, timeline: ClinicalTimeline):
         """Clinical flags, drug interactions, and patterns."""
+        labs = [lab.model_dump(mode="json") for lab in timeline.labs]
         self._doc.add_heading("7. Patterns, Flags & Drug Interactions", level=1)
 
         # Drug interactions
@@ -764,6 +786,9 @@ class ReportBuilder:
                     self._doc.add_paragraph(
                         f"    Evidence: {'; '.join(flag.evidence)}"
                     )
+                ask = self._doc.add_paragraph("    ")
+                ask.add_run("Ask your doctor: ").bold = True
+                ask.add_run(question_for_flag(flag.model_dump(mode="json"), {"labs": labs}))
 
         if not analysis.drug_interactions and not analysis.flags:
             self._doc.add_paragraph(

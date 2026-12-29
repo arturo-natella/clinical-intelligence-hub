@@ -333,6 +333,7 @@
             <div class="dash-card span-3">
                 <div class="dash-eyebrow">Lab Trends Over Time</div>
                 <div id="dash-lab-trends" style="min-height:180px; color:var(--text-secondary); font-size:14px;">No trend data</div>
+                <button type="button" class="btn btn-outline conditions-view-all" onclick="Symptoms.openTab('together');">See them with symptoms and medicines&nbsp;→</button>
             </div>
 
             <!-- Conditions — readable preview with access to the full list -->
@@ -527,14 +528,14 @@
         <div class="card conditions-intro">
             <div class="conditions-heading">
                 <div>
-                    <h1 id="conditions-title">Conditions &amp; Notes</h1>
-                    <p class="conditions-muted">Your complete condition list, with full names and details from your records.</p>
+                    <h1 id="conditions-title">Conditions</h1>
+                    <p class="conditions-muted">Every condition named in your records, and where it was found.</p>
                 </div>
                 <button type="button" class="btn btn-outline" onclick="Conditions.load();">Refresh list</button>
             </div>
-            <div class="conditions-switch" role="group" aria-label="Browse conditions or notes">
+            <div class="conditions-switch" id="conditions-switch" role="group" aria-label="Browse conditions or doctor's notes" hidden>
                 <button type="button" class="btn btn-outline" id="conditions-tab" aria-pressed="true" onclick="Conditions.setMode('conditions');">Conditions</button>
-                <button type="button" class="btn btn-outline" id="condition-notes-tab" aria-pressed="false" onclick="Conditions.setMode('notes');">Available record notes</button>
+                <button type="button" class="btn btn-outline" id="condition-notes-tab" aria-pressed="false" onclick="Conditions.setMode('notes');">Doctor's notes</button>
             </div>
             <label for="conditions-search" class="conditions-search-label">Search this list</label>
             <div class="conditions-search-row">
@@ -550,37 +551,20 @@
     <!-- ── Timeline ───────────────────────────────────── -->
     <div id="view-timeline" class="view">
         <div class="card">
-            <div class="card-title" style="display:flex; align-items:center; justify-content:space-between;">
-                <span>Health Timeline</span>
-                <div class="tl-view-toggle">
-                    <button class="tl-view-btn active" data-tl-view="flow" onclick="Timeline.setView('flow')">Flow</button>
-                    <button class="tl-view-btn" data-tl-view="list" onclick="Timeline.setView('list')">List</button>
-                </div>
+            <div class="card-title" style="margin-bottom:4px;">Health Timeline</div>
+            <p class="tl-intro">Everything with a date in your records, newest first. Press a line to see what is behind it.</p>
+            <input type="search" id="timeline-search" class="form-input tl-search" placeholder="Search, for example glucose or headache"
+                   aria-label="Search the timeline" oninput="Timeline.render()">
+            <div class="tl-filters">
+                <button class="btn btn-sm btn-outline timeline-filter active" data-type="all" data-label="All" aria-pressed="true" onclick="Timeline.filter('all')">All</button>
+                <button class="btn btn-sm btn-outline timeline-filter" data-type="lab" data-label="Labs" aria-pressed="false" onclick="Timeline.filter('lab')">Labs</button>
+                <button class="btn btn-sm btn-outline timeline-filter" data-type="symptom" data-label="Symptoms" aria-pressed="false" onclick="Timeline.filter('symptom')">Symptoms</button>
+                <button class="btn btn-sm btn-outline timeline-filter" data-type="medication" data-label="Medicines" aria-pressed="false" onclick="Timeline.filter('medication')">Medicines</button>
+                <button class="btn btn-sm btn-outline timeline-filter" data-type="diagnosis" data-label="Conditions" aria-pressed="false" onclick="Timeline.filter('diagnosis')">Conditions</button>
+                <button class="btn btn-sm btn-outline timeline-filter" data-type="procedure" data-label="Visits" aria-pressed="false" onclick="Timeline.filter('procedure')">Visits</button>
+                <button class="btn btn-sm btn-outline timeline-filter" data-type="imaging" data-label="Imaging" aria-pressed="false" onclick="Timeline.filter('imaging')">Imaging</button>
             </div>
-            <div style="display:flex; gap:8px; margin-bottom:16px; flex-wrap:wrap;">
-                <button class="btn btn-sm btn-outline timeline-filter active" data-type="all" onclick="Timeline.filter('all')">All</button>
-                <button class="btn btn-sm btn-outline timeline-filter" data-type="medication" onclick="Timeline.filter('medication')">Medications</button>
-                <button class="btn btn-sm btn-outline timeline-filter" data-type="lab" onclick="Timeline.filter('lab')">Labs</button>
-                <button class="btn btn-sm btn-outline timeline-filter" data-type="diagnosis" onclick="Timeline.filter('diagnosis')">Diagnoses</button>
-                <button class="btn btn-sm btn-outline timeline-filter" data-type="procedure" onclick="Timeline.filter('procedure')">Procedures</button>
-                <button class="btn btn-sm btn-outline timeline-filter" data-type="imaging" onclick="Timeline.filter('imaging')">Imaging</button>
-                <button class="btn btn-sm btn-outline timeline-filter" data-type="symptom" onclick="Timeline.filter('symptom')">Symptoms</button>
-            </div>
-            <!-- Flowing D3 timeline (default) -->
-            <div id="timeline-flow-container">
-                <div style="color:var(--text-muted); text-align:center; padding:40px;">
-                    Upload and analyze records to see your health timeline.
-                </div>
-            </div>
-            <div id="timeline-detail-panel" class="tl-detail-panel">
-                <div class="tl-detail-empty">Press a dot to see its details, or List above to read everything.</div>
-            </div>
-            <!-- Legacy list view (hidden by default) -->
-            <div id="timeline-list" style="display:none;">
-                <div style="color:var(--text-muted); text-align:center; padding:40px;">
-                    Upload and analyze records to see your health timeline.
-                </div>
-            </div>
+            <div id="timeline-list" class="tl-years"></div>
         </div>
     </div>
 
@@ -589,6 +573,7 @@
         <!-- Sub-tab switcher -->
         <div class="symptom-subtabs">
             <button class="symptom-subtab active" data-subtab="tracker" onclick="Symptoms.switchTab('tracker')">Tracker</button>
+            <button class="symptom-subtab" data-subtab="together" onclick="Symptoms.switchTab('together')">With Labs and Medicines</button>
             <button class="symptom-subtab" data-subtab="patterns" onclick="Symptoms.switchTab('patterns')">Patterns</button>
             <button class="symptom-subtab" data-subtab="analytics" onclick="Symptoms.switchTab('analytics')">Analytics</button>
             <div style="display:flex; gap:8px; margin-left:auto;">
@@ -613,6 +598,29 @@
                     No symptoms tracked yet. Click <strong>+ Track New Symptom</strong> to start building your evidence.
                 </div>
             </div>
+        </div>
+
+        <!-- With labs and medicines: everything on one time axis -->
+        <div class="card symptom-subtab-content" id="symptom-tab-together" style="display:none;">
+            <div class="card-title" style="margin-bottom:4px;">Symptoms with Labs and Medicines</div>
+            <p class="tl-intro">A card for each lab test: the value over time, the medicines that act on it, the symptoms you logged and what your records say happened, all on the same dates. Things that happen at the same time don't have to be connected. What they mean is a question for your doctor.</p>
+            <div class="ax-tools">
+                <div id="one-axis-ranges" class="tl-filters" role="group" aria-label="How far back"></div>
+                <input type="search" id="one-axis-search" class="form-input tl-search" placeholder="Find a test, medicine or symptom"
+                       aria-label="Show only the cards with this test, medicine or symptom" oninput="OneAxis.search()">
+            </div>
+            <p class="ax-key">
+                <span data-ax-key="labs"><i class="ax-key-dot"></i>inside the range</span>
+                <span data-ax-key="labs"><i class="ax-key-dot ax-key-dot--outside"></i>outside the range</span>
+                <span data-ax-key="labs"><i class="ax-key-band"></i>reference range</span>
+                <span data-ax-key="bars"><i class="ax-key-bar"></i>medicine taken; to the edge means no stop in your records</span>
+                <span data-ax-key="seen" hidden><i class="ax-key-seen"></i>a record from around then names the medicine, without saying since when</span>
+                <span><i class="ax-key-felt ax-key-felt--linked"></i>symptom you linked to the medicine above it</span>
+                <span><i class="ax-key-felt"></i>other symptom; the bigger the dot, the stronger</span>
+            </p>
+            <div id="one-axis-chart"></div>
+            <div id="one-axis-below"></div>
+            <p class="ax-note">When you log a symptom, you can say which medicine you think it comes from. It then stands right under that medicine. The first four cards are also in the Word report and in Visit Prep.</p>
         </div>
 
         <!-- Patterns sub-tab -->
@@ -716,6 +724,7 @@
             <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:12px;">
                 <div class="card-title" style="margin-bottom:0;">Lab Results</div>
                 <div style="display:flex; gap:8px;">
+                    <button class="btn btn-sm btn-outline" title="See your lab results, medicines and symptoms on the same dates" onclick="Symptoms.openTab('together');">With symptoms and medicines</button>
                     <button class="btn btn-sm btn-outline" id="trajectory-btn" title="See how your lab values are trending over time" onclick="Trajectories.open();" style="color:var(--accent-bluetron); border-color:var(--accent-bluetron);">Trajectories</button>
                     <button class="btn btn-sm btn-outline" id="cascade-btn" title="See how your abnormal lab values cascade into downstream effects" onclick="BiomarkerCascades.open();">Biomarker Cascades</button>
                 </div>
@@ -795,17 +804,20 @@
     <!-- ── Community Insights ─────────────────────────── -->
     <div id="view-community" class="view">
         <div class="community-warning">
-            These are <strong>unverified community reports</strong> from Reddit discussions.
-            They are NOT clinical data and should NOT be used for treatment decisions.
-            They may be useful as discussion points with your doctor.
+            <strong>Unverified Community Reports.</strong> What people write on Reddit is their own experience.
+            It is NOT clinical data and should NOT be used for treatment decisions.
+            It may be useful as something to discuss with your doctor.
+        </div>
+        <div class="card" id="community-reports" hidden>
+            <div class="card-title">Community Insights</div>
+            <div id="community-list"></div>
         </div>
         <div class="card">
-            <div class="card-title">Community Insights</div>
-            <div id="community-list">
-                <div style="color:var(--text-muted); text-align:center; padding:40px;">
-                    Analyze your records to find relevant community discussions.
-                </div>
-            </div>
+            <div class="card-title">What people write on Reddit</div>
+            <p class="community-text">Press a name to open Reddit's own search in your browser. Reddit then sees the words
+                searched for, and your account if you are signed in there. Nothing else from your records is sent.</p>
+            <div id="community-searches"></div>
+            <p class="community-text">Posts can't be shown inside this app yet: Reddit allows that only for apps it has approved.</p>
         </div>
     </div>
 
@@ -1144,7 +1156,8 @@
 <script src="/js/dashboard_charts.js"></script>
 <script src="/js/crossdisc_graph.js"></script>
 <script src="/js/lab_results.js"></script>
-<script src="/js/timeline_flow.js"></script>
+<script src="/js/timeline.js"></script>
+<script src="/js/one_axis.js"></script>
 <script src="/js/symptom_landscape.js"></script>
 <script src="/js/conditions.js"></script>
 <script src="/app.js"></script>

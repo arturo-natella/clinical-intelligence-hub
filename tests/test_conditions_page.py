@@ -126,7 +126,7 @@ def test_condition_search_matches_the_condition_itself_not_its_notes():
     conditions, message, placeholder, notes, notes_placeholder = shown
     assert (conditions, notes) == (0, 1)
     # The dead end points to where the match is.
-    assert "1 record note matches" in message and "Available record notes" in message
+    assert "1 note matches" in message and "Doctor's notes" in message
     assert "note" not in placeholder.lower() and "note" in notes_placeholder.lower()
 
 
@@ -142,8 +142,8 @@ def test_link_copy_says_how_notes_were_matched():
     linked, unpaged, lonely = texts[1], texts[2], texts[0]
     assert "View notes from the same part of the record (2)" in linked
     assert "A file without page numbers counts as a single page." in linked
-    assert "page in the record was not saved, so notes can't be matched to it" in unpaged
-    assert "No saved notes come from the same part of the record" in lonely
+    assert "was not saved, so doctor's notes can't be matched to it" in unpaged
+    assert "No doctor's notes come from the same part of the record" in lonely
 
 
 def test_reset_clears_counts_from_the_previous_profile():
@@ -155,7 +155,7 @@ def test_reset_clears_counts_from_the_previous_profile():
         data,
     )
     # No count is shown until a list has loaded.
-    assert state == ["Conditions", "Available record notes", "true", "false"]
+    assert state == ["Conditions", "Doctor's notes", "true", "false"]
 
 
 def test_many_notes_on_one_page_render_quickly():
@@ -195,8 +195,8 @@ def test_tabs_show_counts_only_once_the_list_has_loaded():
         data,
     )
     loaded, failed, message = state
-    assert loaded == ["Conditions (1)", "Available record notes (1)"]
-    assert failed == ["Conditions", "Available record notes"]
+    assert loaded == ["Conditions (1)", "Doctor's notes (1)"]
+    assert failed == ["Conditions", "Doctor's notes"]
     assert message.startswith("Could not load conditions")
 
 
@@ -214,7 +214,7 @@ def test_notes_search_points_back_to_matching_conditions():
     assert "1 condition matches" in notes_list and "Select Conditions" in notes_list
     # The pointer is read out with the count, not only shown in the list.
     assert "1 condition matches" in notes_status
-    assert "1 record note matches" in conditions_status
+    assert "1 note matches" in conditions_status
 
 
 def test_search_matches_what_the_cards_show():

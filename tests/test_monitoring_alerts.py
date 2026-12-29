@@ -25,6 +25,7 @@ from test_outbound_privacy import (  # noqa: F401
     GEMINI, NCBI, articles, as_stored, network, run_daily_check, services,
 )
 
+# The services here don't answer about Clopidogrel, and the check says so in an alert of its own
 PERSON = {
     "medications": [
         {"name": "Meclizine", "status": "active"}, {"name": "Clopidogrel", "status": "active"},
@@ -37,8 +38,8 @@ TAKES_MECLIZINE = {"medications": [{"name": "Meclizine", "status": "active"}]}
 # Parts of the addresses that the daily check asks
 RECALLS = "drug/enforcement.json?search=product_description%3A%22Meclizine"
 REACTIONS = "drug/event.json?search=patient.drug.medicinalproduct%3A%22Meclizine"
-GUIDELINES = "data/guideline?chemical=Meclizine"
-ANNOTATIONS = "data/clinicalAnnotation?gene=CYP2C19"
+GUIDELINES = "data/guidelineAnnotation?relatedChemicals.name=meclizine"
+ANNOTATIONS = "data/summaryAnnotation?view=min&location.genes.symbol=CYP2C19"
 TRIALS = "studies?query.cond=Gout"
 VARIANTS, ARTICLES = "esummary.fcgi?db=clinvar", "efetch.fcgi"
 
@@ -77,7 +78,7 @@ def trials(**summaries: str) -> dict:
 
 def annotations(*medicines: str, **summaries: str) -> dict:
     return {"data": [{
-        "id": number, "summary": summary,
+        "id": number, "name": summary,
         "relatedChemicals": [{"name": name} for name in medicines or ["clopidogrel"]],
     } for number, summary in summaries.items()]}
 
@@ -154,8 +155,8 @@ def test_two_checks_leave_each_alert_once(run_daily_check, answers):
     second = run_daily_check(**PERSON)
 
     assert sorted(alert["source"] for alert in first) == [
-        "ClinVar", "ClinicalTrials.gov", "OpenFDA", "OpenFDA FAERS", "PharmGKB", "PharmGKB",
-        "PubMed", "PubMed", "PubMed", "PubMed",
+        "ClinVar", "ClinicalTrials.gov", "Daily check", "OpenFDA", "OpenFDA FAERS", "PharmGKB",
+        "PharmGKB", "PubMed", "PubMed", "PubMed", "PubMed",
     ]
     assert texts(second) == texts(first)
 
@@ -380,7 +381,7 @@ SHARED = {
         {"Clinical trial: Gout", "Clinical trial: Psoriasis"},
     ),
     "annotation": (
-        "data/clinicalAnnotation", annotations("meclizine", "clopidogrel", a1="Invented"),
+        "data/summaryAnnotation", annotations("meclizine", "clopidogrel", a1="Invented"),
         {f"PGx update: {gene} + {medicine}"
          for gene in ("CYP2C19", "CYP2C9") for medicine in ("meclizine", "clopidogrel")},
     ),
@@ -459,7 +460,7 @@ def test_half_an_emoji_in_an_answer_costs_no_alert(run_daily_check, answers):
     """A text that was cut short can end in one. It can't be saved."""
     answers[ANNOTATIONS] = annotations(a1="Invented \ud83d")
 
-    assert len(run_daily_check(**PERSON)) == 10
+    assert len(run_daily_check(**PERSON)) == 11
 
 
 # ── The weekly check of guidelines ──────────────────────────
@@ -570,7 +571,7 @@ def test_the_app_shows_the_alerts_of_the_open_profile(check_as, after_unlock):
     check_as("Invented Second")
     second = after_unlock()
 
-    assert len(first) == 10 and texts(second) == texts(first)
+    assert len(first) == 11 and texts(second) == texts(first)
     assert not {alert["alert_id"] for alert in first} & {alert["alert_id"] for alert in second}
 
 
@@ -594,29 +595,33 @@ def test_alerts_move_with_a_profile_that_the_app_adds_to_another(
     assert [profile["name"] for profile in vault.list_profiles()] == ["Invented Person"]
     assert texts(after) == texts(before)
     assert texts(alert for alert in after if alert["addressed"]) == texts(dismissed)
-    assert len(dismissed) == 2 < len(before)
+    assert len(dismissed) == 3 < len(before)
 
     # The next check knows them all
     assert "No new relevant alerts found" in check_as("Invented Person")
     assert after_unlock() == after
 
 
-def test_each_person_has_a_list_of_entries_left_out(tmp_path):
+@pytest.mark.parametrize("store, title", [
+    (lambda check: check._store_left_out(), "Some entries were not checked"),
+    (lambda check: check._store_not_checked(["ClinVar"]), "Some sources could not be checked"),
+], ids=["entries", "sources"])
+def test_each_person_has_their_own_notices(tmp_path, store, title):
     """What one person set aside is not hidden from the next, though it reads the same."""
-    def left_out_for(person):
+    def notices_for(person):
         check = MonitoringScheduler(tmp_path, "invented")
         check._profile_id = person
         check._search_terms.not_searched.append("An invented entry")
-        check._store_left_out()
+        store(check)
         db = Database(tmp_path / "cih.db")
-        lists = db.get_alerts(person)
-        for alert in lists:
+        notices = db.get_alerts(person)
+        for alert in notices:
             db.mark_alert_addressed(alert["alert_id"])
         db.close()
-        return [(alert["title"], alert["addressed"]) for alert in lists]
+        return [(alert["title"], alert["addressed"]) for alert in notices]
 
-    assert left_out_for("first") == left_out_for("second") == [("Some entries were not checked", 0)]
-    assert left_out_for("first") == [("Some entries were not checked", 1)]
+    assert notices_for("first") == notices_for("second") == [(title, 0)]
+    assert notices_for("first") == [(title, 1)]
 
 
 def test_the_check_reports_only_what_is_new(check_as, answers, dismiss, shown):

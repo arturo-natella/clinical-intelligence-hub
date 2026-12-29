@@ -189,6 +189,7 @@ class DeepResearch:
                         title=connection[:100],
                         description=str(evidence),
                         specialties_involved=specialties if isinstance(specialties, list) else [],
+                        question_for_doctor=question or None,
                         source_pass="pass_3_deep_research",
                     ))
 

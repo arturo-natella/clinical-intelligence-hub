@@ -11,9 +11,11 @@ Results feed into:
 """
 
 import logging
+import re
 from datetime import date, timedelta
 from typing import Optional
 
+from src.analysis.text_match import mentions
 from src.standardization.record_categories import lab_has_result
 
 logger = logging.getLogger("CIH-MissingNegatives")
@@ -230,6 +232,8 @@ class MissingNegativeDetector:
 
         # Build lab history: test_name (lowered) → most recent date
         lab_history = self._build_lab_history(labs)
+        for panel, day in self._panel_days(labs).items():
+            lab_history[panel] = max(day, lab_history.get(panel, day))
 
         # Also check medication list for condition hints
         # (e.g., "levothyroxine" implies hypothyroidism even if not in diagnoses)
@@ -332,6 +336,25 @@ class MissingNegativeDetector:
 
         return history
 
+    def _panel_days(self, labs: list) -> dict:
+        """The newest day most values of a panel were measured on.
+
+        Records list a lipid panel as LDL, HDL and so on, seldom by the panel's name.
+        """
+        by_day = {}
+        for lab in labs:
+            name = (lab.get("name") or "").lower()
+            if not re.search(r"urine|ratio|a1c", name):
+                for day in self._build_lab_history([lab]).values():
+                    by_day.setdefault(day, []).append(name)
+        days = {}
+        for panel, (needed, parts) in _PANEL_PARTS.items():
+            full = [day for day, names in by_day.items()
+                    if sum(any(mentions(n, p) for n in names for p in part) for part in parts) >= needed]
+            if full:
+                days[panel] = max(full)
+        return days
+
     def _match_conditions(self, diagnoses: list, med_names: list) -> dict:
         """Match patient diagnoses against EXPECTED_MONITORING conditions."""
         matched = {}
@@ -375,6 +398,21 @@ class MissingNegativeDetector:
 
 
 # ── Test Name Synonyms ──────────────────────────────────
+
+# How many of a panel's values, measured on one day, show that it was done.
+_METABOLIC = [["glucose"], ["calcium"], ["sodium"], ["potassium"], ["chloride"],
+              ["co2", "carbon dioxide", "bicarbonate"], ["bun", "urea nitrogen"], ["creatinine"]]
+_LIVER = [["alt", "alanine aminotransferase"], ["ast", "aspartate aminotransferase"],
+          ["alp", "alkaline phosphatase"], ["bilirubin"]]
+_PANEL_PARTS = {
+    "lipid panel": (3, [["ldl"], ["hdl"], ["triglyceride"], ["total cholesterol", "cholesterol total"]]),
+    "basic metabolic panel": (6, _METABOLIC),
+    "comprehensive metabolic panel": (10, _METABOLIC + _LIVER + [["albumin"], ["total protein", "protein total"]]),
+    "liver function tests": (2, _LIVER),
+    "cbc": (3, [["hemoglobin", "hgb"], ["hematocrit", "hct"], ["white blood cell", "wbc"],
+                ["red blood cell", "rbc"], ["platelet", "plt"]]),
+    "iron studies": (2, [["ferritin"], ["iron"], ["tibc", "iron binding capacity"], ["transferrin"]]),
+}
 
 _TEST_SYNONYMS = {
     "hba1c": [

@@ -515,7 +515,7 @@ def test_report_flagged_results_state_the_flagged_value_and_the_latest(tmp_path,
         lab("Synthetic antibody screen", value_text="Nonreactive", test_date="2000-03-04"),
         lab("GGT", value=140, unit="U/L", flag="High", reference_low=0.0, reference_high=65.0),
     ]})
-    section = _section(paragraphs, "Flagged Results", "All Lab Results")
+    section = _section(paragraphs, "Flagged Results", "Lab Results Over Time")
     assert section == [
         "Glucose: 310 mg/dL [High] on 2000-02-03  [synthetic-results.pdf, p.1]",
         "    Most recent result: 100 mg/dL [Not flagged] on 2000-03-04",
@@ -1349,3 +1349,18 @@ def test_an_insight_saved_by_an_older_engine_is_computed_again():
     # Computed once with this engine, it is reused.
     again, changed_again = deep_insights.compute_deep_insight(profile, "biomarker_cascades")
     assert again == result and not changed_again
+
+
+@pytest.mark.parametrize("risk_names, patient_has, same", [
+    ("ast", "fasting glucose", False),
+    ("alt", "cobalt", False),
+    ("ast", "ast (sgot)", True),
+    ("alt", "alt", True),
+    ("25-hydroxyvitamin d", "vitamin d", True),
+    ("hemoglobin", "hemoglobin a1c", True),
+])
+def test_a_place_counts_a_lab_test_only_by_its_own_name(risk_names, patient_has, same):
+    """The Environment page called fasting glucose relevant to a risk that lists the liver test AST."""
+    from src.analysis.environmental import _is_same_test
+
+    assert _is_same_test(risk_names, patient_has) is same

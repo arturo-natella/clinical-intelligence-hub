@@ -2,7 +2,16 @@
 
 **Date:** 2026-03-07
 **Requested by:** Dr. feedback session
-**Status:** Proposed
+**Status:** Parts 1 to 4 and the symptoms of part 5 are built as one chart (2026-12-28)
+
+**Where it is:** Symptoms → "With Labs and Medicines", one card per lab test, also reached from the Labs page and from the dashboard's "Lab Trends Over Time". The first four cards are printed in the Word report and in Visit Prep. `src/report/one_axis.py` decides what belongs on a card and draws the printed ones, `src/ui/static/js/one_axis.js` draws the page.
+
+**What differs from this document, on purpose:**
+- Every logged symptom is drawn at its date, whether or not somebody linked it to a medicine. Before, only linked ones were, so a record without links showed medicines alone.
+- No likelihood is named ("VERY HIGH", "25% of patients"). The five checks say what fits and what doesn't, and that only a doctor can say whether one thing caused the other.
+- The lab's own reference range is drawn, no treatment target. There is no forecast.
+- Readings come from the Health Tracker and from the records. No health device is connected.
+- A record that names a medicine without dates gets a ◇ around the day of that record, never a bar. Records read before 2026-12-28 have no medicine dates: the readers weren't asked for them.
 
 ---
 

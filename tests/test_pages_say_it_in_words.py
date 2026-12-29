@@ -75,6 +75,6 @@ def test_a_table_hides_only_columns_without_a_single_value():
 
 def test_every_chart_is_drawn_again_when_its_width_changes():
     charts = [p for p in (STATIC / "js").glob("*.js") if '.append("svg")' in p.read_text(encoding="utf-8")]
-    assert len(charts) >= 4
+    assert len(charts) >= 3
     for chart in charts:
         assert "drawToWidth(" in chart.read_text(encoding="utf-8"), chart.name

@@ -16,6 +16,7 @@ var DashboardCharts = {
     // Meaning, not decoration: how serious
     severity: {
         critical: "#e5484d", high: "#e0814f", moderate: "#d6b04a", low: "#58b888",
+        outside: "#8f96a3",  // outside its range, rated by nobody
     },
 
     colors: {
@@ -291,7 +292,7 @@ var DashboardCharts = {
         this._clear(el);
         var self = this;
         var bar = d3.select(el).append("div").attr("class", "dash-severity-bar").attr("aria-hidden", "true");
-        ["critical", "high", "moderate", "low"].forEach(function(key) {
+        ["critical", "high", "moderate", "low", "outside"].forEach(function(key) {
             if (counts[key]) bar.append("div").attr("style", "flex:" + counts[key] + "; background:" + self.severity[key]);
         });
     },
