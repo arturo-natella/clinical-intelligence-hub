@@ -29,3 +29,10 @@ function parseLocalDate(value) {
     var day = new Date(+plain[1], month, dayOfMonth);
     return day.getMonth() === month && day.getDate() === dayOfMonth ? day : new Date(NaN);
 }
+
+/** The time in a symptom entry as people say it: "21:30" is "9:30 PM". Words like "morning" stay. */
+function clockText(value) {
+    var clock = /^([01]?\d|2[0-3]):([0-5]\d)$/.exec(value || "");
+    if (!clock) return value || "";
+    return (clock[1] % 12 || 12) + ":" + clock[2] + (clock[1] < 12 ? " AM" : " PM");
+}

@@ -294,7 +294,7 @@ var Symptoms = {
 
         // Time column
         var timeCell = document.createElement("td");
-        timeCell.textContent = ep.time_of_day || "\u2014";
+        timeCell.textContent = clockText(ep.time_of_day) || "\u2014";
         row.appendChild(timeCell);
 
         // Intensity column
@@ -1463,7 +1463,7 @@ var Symptoms = {
             var detail = document.createElement("span");
             detail.style.cssText = "font-size:13px; color:var(--text-muted);";
             var parts = [];
-            if (ep.time_of_day) parts.push(ep.time_of_day);
+            if (ep.time_of_day) parts.push(clockText(ep.time_of_day));
             if (ep.duration) parts.push(ep.duration);
             if (ep.triggers) parts.push("trigger: " + ep.triggers);
             detail.textContent = parts.join(" · ");
