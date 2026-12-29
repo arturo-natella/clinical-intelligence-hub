@@ -19,6 +19,7 @@ import re
 from collections import defaultdict
 
 from src.analysis.imaging_findings import normalize_findings
+from src.analysis.text_match import mentions
 from src.local_llm import call_local_text_model, parse_json_array_from_text
 
 
@@ -1692,7 +1693,7 @@ class SnowballEngine:
         """Score how well a condition matches the patient corpus.
 
         Two-tier matching:
-          Tier 1: Fast substring match (always runs)
+          Tier 1: Fast whole-token match (always runs)
           Tier 2: AI synonym-aware match via AIMatcher (when available)
         """
         expected = cond["expected"]
@@ -1708,9 +1709,9 @@ class SnowballEngine:
             pattern_lower = pattern.lower()
             found = False
 
-            # Tier 1: Direct substring match (fast path)
+            # Tier 1: Direct whole-token match (fast path)
             for item in corpus:
-                if pattern_lower in item["text"]:
+                if mentions(item["text"], pattern_lower):
                     found = True
                     matched.append(pattern)
                     matched_findings.append(item)
@@ -1731,9 +1732,9 @@ class SnowballEngine:
         for pattern in rules_out:
             pattern_lower = pattern.lower()
 
-            # Tier 1: substring
+            # Tier 1: whole tokens ("normal EEG" is not in "abnormal EEG")
             for item in corpus:
-                if pattern_lower in item["text"]:
+                if mentions(item["text"], pattern_lower):
                     ruled_out = True
                     break
 
@@ -1753,7 +1754,7 @@ class SnowballEngine:
                 # Check if this counter-evidence relates to this condition
                 claim = item["text"].replace("counter_evidence_against_", "")
                 for term in cond_terms:
-                    if claim in term or term in claim:
+                    if mentions(term, claim) or mentions(claim, term):
                         counter_penalty *= 0.6  # reduce confidence
                         break
 
@@ -1883,7 +1884,7 @@ class SnowballEngine:
 
         for item in corpus:
             for mt in matched_texts:
-                if mt in item["text"]:
+                if mentions(item["text"], mt):
                     node_id = f"finding_{item['original'][:40]}"
                     if node_id not in node_ids:
                         node_ids.add(node_id)
@@ -1924,7 +1925,7 @@ class SnowballEngine:
             for m in cond["matched"]:
                 m_lower = m.lower()
                 for item in corpus:
-                    if m_lower in item["text"]:
+                    if mentions(item["text"], m_lower):
                         finding_id = f"finding_{item['original'][:40]}"
                         if finding_id in node_ids:
                             edges.append({
@@ -2119,7 +2120,7 @@ class SnowballEngine:
                 # Check corpus directly
                 found = False
                 for item in corpus:
-                    if pattern_lower in item["text"] or item["text"] in pattern_lower:
+                    if mentions(item["text"], pattern_lower) or mentions(pattern_lower, item["text"]):
                         found = True
                         verified_matched.append(pattern)
                         verified_findings.append(item)
@@ -2159,7 +2160,7 @@ class SnowballEngine:
                     continue
                 pattern_lower = pattern.lower().strip()
                 for item in corpus:
-                    if pattern_lower in item["text"]:
+                    if mentions(item["text"], pattern_lower):
                         ruled_out = True
                         break
 
