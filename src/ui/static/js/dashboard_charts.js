@@ -95,7 +95,7 @@ var DashboardCharts = {
         series.forEach(function(s, i) {
             s._seriesIndex = i;
             s.points.forEach(function(p) {
-                if (!(p.date instanceof Date)) p.date = new Date(p.date);
+                p.date = parseLocalDate(p.date);
             });
             s.points.sort(function(a, b) { return a.date - b.date; });
         });

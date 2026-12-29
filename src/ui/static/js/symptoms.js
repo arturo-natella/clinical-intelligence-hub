@@ -882,7 +882,7 @@ var Symptoms = {
             card.appendChild(skipLink);
         }
 
-        var today = new Date().toISOString().split("T")[0];
+        var today = localDateText();
         var dateValue = overrideDate || today;
         var isCatchUp = !!overrideDate;
 
@@ -1315,10 +1315,10 @@ var Symptoms = {
     },
 
     _bumpDateBack: function(dateStr) {
-        if (!dateStr) return new Date().toISOString().split("T")[0];
-        var d = new Date(dateStr + "T12:00:00"); // noon to avoid timezone edge cases
+        var d = parseLocalDate(dateStr);
+        if (isNaN(d.getTime())) return localDateText();
         d.setDate(d.getDate() - 1);
-        return d.toISOString().split("T")[0];
+        return localDateText(d);
     },
 
     closeEpisodeModal: function() {

@@ -51,7 +51,7 @@ var Sparkline = {
         for (var i = 0; i < dataPoints.length; i++) {
             var dp = dataPoints[i];
             parsed.push({
-                date: new Date(dp.date),
+                date: parseLocalDate(dp.date),
                 value: +dp.value,
                 ref_low: dp.ref_low != null ? +dp.ref_low : null,
                 ref_high: dp.ref_high != null ? +dp.ref_high : null,

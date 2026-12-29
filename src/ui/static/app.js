@@ -37,24 +37,14 @@ function severityBadge(severity) {
 
 function formatDate(dateStr) {
     if (!dateStr) return "\u2014";
-    try {
-        // Bare YYYY-MM-DD parses as UTC midnight and renders one day early
-        // in western timezones \u2014 pin date-only values to the local calendar day.
-        const dateOnly = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr);
-        let d;
-        if (dateOnly) {
-            const y = +dateOnly[1], m = +dateOnly[2] - 1, day = +dateOnly[3];
-            d = new Date(y, m, day);
-            // The Date constructor rolls impossible dates over (Feb 30 \u2192 Mar 2);
-            // show a malformed extracted date raw rather than fabricating one.
-            if (d.getFullYear() !== y || d.getMonth() !== m || d.getDate() !== day) {
-                return escapeHtml(dateStr);
-            }
-        } else {
-            d = new Date(dateStr);
-        }
-        return d.toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" });
-    } catch (e) { return escapeHtml(dateStr); }
+    const d = parseLocalDate(dateStr);
+    // What is no date is shown as it was read rather than made into one.
+    if (isNaN(d.getTime())) return escapeHtml(dateStr);
+    // A record that names only a year or a month gets no invented day.
+    const parts = /^\d{4}(-\d{2})?$/.exec(String(dateStr).trim());
+    const form = !parts ? { year: "numeric", month: "short", day: "numeric" }
+        : parts[1] ? { year: "numeric", month: "short" } : { year: "numeric" };
+    return d.toLocaleDateString("en-US", form);
 }
 
 function provenanceText(prov) {
@@ -1917,8 +1907,8 @@ var App = {
 
     _monthsAgoLabel: function(laterStr, earlierStr) {
         if (!laterStr || !earlierStr) return "";
-        var later = new Date(laterStr);
-        var earlier = new Date(earlierStr);
+        var later = parseLocalDate(laterStr);
+        var earlier = parseLocalDate(earlierStr);
         if (isNaN(later.getTime()) || isNaN(earlier.getTime())) return "";
         var diffDays = Math.round((later - earlier) / 86400000);
         if (diffDays < 0) return "";
@@ -2822,7 +2812,7 @@ var App = {
                 { label: "Layer", value: source.layer },
                 { label: "Cadence", value: source.cadence },
                 { label: "Endpoint", value: source.endpoint },
-                { label: "Last Updated", value: source.last_updated || "Not synced yet" },
+                { label: "Last Updated", value: source.last_updated ? formatDate(source.last_updated) : "Not synced yet" },
                 { label: "Local Data", value: source.local_path || "Not staged yet" },
             ];
             for (var d = 0; d < detailFields.length; d++) {
@@ -2993,7 +2983,7 @@ var App = {
                 { label: "Geography", value: source.geography },
                 { label: "Cadence", value: source.cadence },
                 { label: "Auth", value: source.auth },
-                { label: "Last Updated", value: source.last_updated || "Not synced yet" },
+                { label: "Last Updated", value: source.last_updated ? formatDate(source.last_updated) : "Not synced yet" },
                 { label: "Endpoint", value: source.endpoint },
                 { label: "Local Data", value: source.local_path || "Not staged yet" },
                 { label: "Snapshot Count", value: source.snapshot_count != null ? String(source.snapshot_count) : "0" },

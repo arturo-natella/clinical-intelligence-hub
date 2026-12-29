@@ -261,7 +261,7 @@ var SymptomLandscape = {
                     var ep = eps[k];
                     if (!ep.episode_date) continue;
                     allEpisodes.push({
-                        date: new Date(ep.episode_date),
+                        date: parseLocalDate(ep.episode_date),
                         intensity: ep.intensity || "mid",
                         description: ep.description,
                         symptomName: s.symptom_name,
@@ -317,8 +317,8 @@ var SymptomLandscape = {
         var allDates = allEpisodes.map(function(e) { return e.date; });
         // Include medication dates
         for (var mi = 0; mi < activeMeds.length; mi++) {
-            if (activeMeds[mi].start_date) allDates.push(new Date(activeMeds[mi].start_date));
-            if (activeMeds[mi].end_date) allDates.push(new Date(activeMeds[mi].end_date));
+            if (activeMeds[mi].start_date) allDates.push(parseLocalDate(activeMeds[mi].start_date));
+            if (activeMeds[mi].end_date) allDates.push(parseLocalDate(activeMeds[mi].end_date));
         }
         var dateExtent = d3.extent(allDates);
         // Pad by 7 days on each side
@@ -353,8 +353,8 @@ var SymptomLandscape = {
 
             for (var m = 0; m < activeMeds.length; m++) {
                 var med = activeMeds[m];
-                var startDate = new Date(med.start_date);
-                var endDate = med.end_date ? new Date(med.end_date) : dateExtent[1];
+                var startDate = parseLocalDate(med.start_date);
+                var endDate = med.end_date ? parseLocalDate(med.end_date) : dateExtent[1];
 
                 var barX = xScale(startDate);
                 var barW = Math.max(4, xScale(endDate) - barX);
@@ -527,8 +527,8 @@ var SymptomLandscape = {
             }
             if (!anyActive) continue;
 
-            var x1 = xScale(new Date(cluster.window_start));
-            var x2 = xScale(new Date(cluster.window_end));
+            var x1 = xScale(parseLocalDate(cluster.window_start));
+            var x2 = xScale(parseLocalDate(cluster.window_end));
             var bandW = Math.max(4, x2 - x1);
 
             g.append("rect")

@@ -63,11 +63,7 @@ var TimelineFlow = (function () {
 
         // Parse dates
         allEvents.forEach(function (e) {
-            if (typeof e.date === "string") {
-                e._date = new Date(e.date);
-            } else {
-                e._date = e.date;
-            }
+            e._date = parseLocalDate(e.date);
         });
 
         // Sort ascending by date
