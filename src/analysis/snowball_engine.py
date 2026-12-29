@@ -1405,6 +1405,11 @@ CATEGORY_COLORS = {
     "other": "#95a5a6",
 }
 
+# Most table-unknown condition terms sent to the local model for synonyms
+# in one analysis. They all go in a single call, strongest candidates
+# first; the top five candidates on the demo profile hold 25 to 36 of them.
+MAX_SYNONYM_TERMS = 40
+
 
 class SnowballEngine:
     """
@@ -1419,6 +1424,9 @@ class SnowballEngine:
         self.condition_db = CONDITION_DB
         self._demographics = demographics or {}
         self._matcher = None
+        # Set when a local-model call gets no answer (Ollama down, model not
+        # installed); the model isn't tried again during this analysis.
+        self._local_model_down = False
 
         # Initialize AI matcher if available
         try:
@@ -1450,6 +1458,11 @@ class SnowballEngine:
             if result["matched_count"] > 0:
                 scored[cond_id] = result
 
+        # Step 2a: Synonyms — one local-model call for the terms that could
+        # still change these scores, then score their conditions again
+        if self._matcher:
+            scored.update(self._rescore_with_model_synonyms(scored, corpus))
+
         # Step 2b: Demographic weighting — adjust confidence by age/sex
         if self._matcher and self._demographics:
             age = self._demographics.get("age")
@@ -1466,7 +1479,7 @@ class SnowballEngine:
                         result["demographic_weight"] = round(weight, 2)
 
         # Step 2c: LLM Discovery — find conditions not in curated DB
-        if self._matcher:
+        if self._matcher and not self._local_model_down:
             discovered = self._discover_conditions(corpus, scored)
             if discovered:
                 # Apply demographic weighting to discovered conditions too
@@ -1780,6 +1793,45 @@ class SnowballEngine:
             "color": CATEGORY_COLORS.get(cond["category"], "#95a5a6"),
         }
 
+    def _rescore_with_model_synonyms(self, scored: dict, corpus: list) -> dict:
+        """Fetch local-model synonyms in one call; re-score what they reach.
+
+        Terms come only from conditions that already match a finding: their
+        missing findings and rule-outs that the synonym table can't resolve,
+        strongest candidates first, at most MAX_SYNONYM_TERMS. A condition
+        with no evidence of its own would rest on a model-made synonym alone,
+        and LLM discovery looks past the curated list anyway. Asking per term
+        instead cost 851 model calls on the demo profile.
+
+        Returns fresh results for the conditions whose terms gained synonyms.
+        """
+        candidates = sorted(
+            scored.values(), key=lambda r: (-r["confidence"], r["id"])
+        )
+        wanted = []
+        for result in candidates:
+            if not result["ruled_out"]:
+                wanted.extend(self.condition_db[result["id"]].get("rules_out", []))
+            wanted.extend(result["missing"])
+
+        terms = self._matcher.unknown_terms(wanted)[:MAX_SYNONYM_TERMS]
+        if not terms:
+            return {}
+        if not self._matcher.expand_terms(terms):
+            self._local_model_down = True
+            return {}
+
+        gained = {term for term in terms if self._matcher.resolve_synonyms(term)}
+        rescored = {}
+        for result in candidates:
+            cond = self.condition_db[result["id"]]
+            patterns = cond["expected"] + cond.get("rules_out", [])
+            if any(p.lower().strip() in gained for p in patterns):
+                rescored[result["id"]] = self._score_condition(
+                    result["id"], cond, corpus
+                )
+        return rescored
+
     def _expand_graph(self, scored: dict) -> dict:
         """
         Expand the graph by adding related conditions that aren't
@@ -1968,7 +2020,12 @@ class SnowballEngine:
                 temperature=0.3,
                 json_mode=True,
             )
-            conditions = parse_json_array_from_text(response or "")
+            if response is None:
+                # No answer (Ollama down, model not installed): the
+                # fallback prompt below would fail the same way.
+                self._local_model_down = True
+                return {}
+            conditions = parse_json_array_from_text(response)
             if isinstance(conditions, list):
                 return self._parse_discovered(conditions, corpus)
 
