@@ -1591,18 +1591,28 @@ var App = {
                 return;
             }
 
+            // What is taken now comes first. A dose that ended the day the next began was changed, not stopped.
+            var past = function(m) { return m.status && m.status !== "active" ? 1 : 0; };
+            var changed = function(m) {
+                return m.end_date && meds.some(function(o) {
+                    return o !== m && o.start_date === m.end_date && (o.name || "").toLowerCase() === (m.name || "").toLowerCase();
+                });
+            };
+            meds = meds.slice().sort(function(a, b) { return past(a) - past(b); });
+
             var html = "";
             for (var i = 0; i < meds.length; i++) {
                 var m = meds[i];
                 var statusBadge = !m.status ? ""
                     : ' <span class="badge ' + (m.status === "active" ? "badge-active" : "badge-info") + '">'
-                        + escapeHtml(m.status) + "</span>";
+                        + escapeHtml(past(m) && changed(m) ? "earlier dose" : m.status) + "</span>";
                 html += "<tr>"
                     + "<td><strong>" + escapeHtml(m.name) + "</strong>" + statusBadge + "</td>"
                     + "<td>" + escapeHtml(m.dosage || "\u2014") + "</td>"
                     + "<td>" + escapeHtml(m.frequency || "\u2014") + "</td>"
                     + "<td>" + escapeHtml(m.reason || "\u2014") + "</td>"
-                    + '<td class="date-cell">' + formatDate(m.start_date) + "</td>"
+                    + '<td class="date-cell">' + formatDate(m.start_date)
+                        + (m.end_date ? "<br>to " + formatDate(m.end_date) : "") + "</td>"
                     + '<td style="font-size:12px; color:var(--text-muted);">' + formatProvenance(m.provenance) + "</td>"
                     + "</tr>";
             }
@@ -3491,11 +3501,13 @@ var App = {
     _renderVisitPrep: function(container, data) {
         var self = this;
 
-        if (data.chart_count) {
+        var tests = function(count) { return count === 1 ? " lab test" : " lab tests"; }, drawn = [];
+        if (data.card_count) drawn.push(data.card_count + tests(data.card_count) + " with the medicines and symptoms of the same time");
+        if (data.chart_count) drawn.push(data.chart_count + (data.card_count ? " more" : "") + tests(data.chart_count) + " over time");
+        if (drawn.length) {
             var charts = document.createElement("p");
             charts.style.cssText = "margin:0 0 16px; color:var(--text-secondary); font-size:14px;";
-            charts.textContent = "The Word file also has a page of charts for your doctor: "
-                + data.chart_count + (data.chart_count === 1 ? " lab test" : " lab tests") + " over time.";
+            charts.textContent = "The Word file also has charts for your doctor: " + drawn.join(", and ") + ".";
             container.appendChild(charts);
         }
 

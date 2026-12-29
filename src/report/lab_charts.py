@@ -27,7 +27,7 @@ _INK, _GRAY, _GRID, _BAND = "#191919", "#666666", "#e7e7e7", "#ececec"
 _INSIDE, _OUTSIDE = "#257de0", "#dc3c3d"
 
 
-def _measured_on(lab):
+def measured_on(lab):
     try:
         return date.fromisoformat(str(lab.get("test_date") or lab.get("date") or lab.get("collected_date"))[:10])
     except ValueError:
@@ -42,14 +42,15 @@ def _is_outside(lab, value) -> bool:
 def series(labs) -> list:
     """Every test measured on three or more days in one unit.
 
-    Tests whose newest result is outside its range come first, then those that changed most.
+    Tests whose newest result is outside its range come first, the farthest outside before
+    the others, then those that changed most.
     """
     groups = {}
     for lab in labs or []:
         groups.setdefault(lab_test_key(lab), []).append(lab)
     found = []
     for entries in groups.values():
-        dated = [(lab, plain_number(lab), _measured_on(lab)) for lab in newest_results(entries)]
+        dated = [(lab, plain_number(lab), measured_on(lab)) for lab in newest_results(entries)]
         dated = [entry for entry in dated if entry[1] is not None and entry[2]]
         dated = [entry for entry in dated if unit_key(entry[0]) == unit_key(dated[0][0])]
         points = sorted({(day, float(value), _is_outside(lab, value)) for lab, value, day in dated})
@@ -63,8 +64,16 @@ def series(labs) -> list:
             "range": range_text(ranged),
         })
     first_last = lambda item: (item["points"][0][1], item["points"][-1][1])
+
+    def beyond(item):
+        """How far the newest result is beyond the edge of its range, as a share of that edge."""
+        value, low, high = item["points"][-1][1], item["low"], item["high"]
+        edge = high if high is not None and value > high else low if low is not None and value < low else None
+        return abs(value - edge) / (abs(edge) or 1) if edge is not None else 0
+
     found.sort(key=lambda item: (
         not item["points"][-1][2],
+        -beyond(item),
         -abs(first_last(item)[1] - first_last(item)[0]) / (abs(first_last(item)[0]) or 1),
         item["name"],
     ))
@@ -78,6 +87,19 @@ def _ticks(low, high) -> list:
     step = next(size * m for m in (1, 2, 2.5, 5, 10) if size * m >= raw)
     first = math.ceil(low / step - 1e-9)
     return [round(step * i, 10) for i in range(first, int(math.floor(high / step + 1e-9)) + 1)]
+
+
+def limits(item) -> tuple:
+    """The lowest and the highest value in the picture, with room for the labels."""
+    values = [value for _, value, _ in item["points"]]
+    low, high = min(values), max(values)
+    edges = [edge for edge in (item["low"], item["high"]) if edge is not None]
+    if edges:  # the edge nearest to the results belongs in the picture, a far one doesn't
+        near = min(edges, key=lambda edge: max(low - edge, edge - high) if edge < low or edge > high
+                   else min(edge - low, high - edge))
+        low, high = min(low, near), max(high, near)
+    room = (high - low) * 0.22 or abs(high) * 0.1 or 1
+    return low - room, high + room
 
 
 def _month(day) -> str:
@@ -96,14 +118,7 @@ def draw(item) -> io.BytesIO:
 
     points = item["points"]
     values = [value for _, value, _ in points]
-    low, high = min(values), max(values)
-    edges = [edge for edge in (item["low"], item["high"]) if edge is not None]
-    if edges:  # the edge nearest to the results belongs in the picture, a far one doesn't
-        near = min(edges, key=lambda edge: max(low - edge, edge - high) if edge < low or edge > high
-                   else min(edge - low, high - edge))
-        low, high = min(low, near), max(high, near)
-    room = (high - low) * 0.22 or abs(high) * 0.1 or 1
-    low, high = low - room, high + room
+    low, high = limits(item)
     first, last = points[0][0], points[-1][0]
     span = (last - first).days or 1
 
@@ -113,7 +128,7 @@ def draw(item) -> io.BytesIO:
     def up(value):
         return y1 - (y1 - y0) * (min(max(value, low), high) - low) / (high - low)
 
-    if edges:
+    if item["low"] is not None or item["high"] is not None:
         top = up(item["high"]) if item["high"] is not None else y0
         bottom = up(item["low"]) if item["low"] is not None else y1
         if bottom > top:
@@ -153,18 +168,18 @@ def _values_line(item, most=6) -> str:
     return text if len(points) <= most else f"Newest {most} of {len(points)}: {text}"
 
 
-def add_lab_charts(doc, labs, level=1) -> int:
-    """Put the charts into a Word document; returns how many there are."""
+def add_lab_charts(doc, labs, level=1, without=()) -> int:
+    """Put the charts into a Word document; returns how many there are. without: tests that have a chart already."""
     from docx.oxml import OxmlElement
     from docx.shared import Inches, Pt, RGBColor
 
-    found = series(labs)
+    found = [item for item in series(labs) if item["name"] not in without]
     if not found:
         return 0
     shown, rest = found[:MAX_CHARTS], found[MAX_CHARTS:]
-    doc.add_heading("Lab Results Over Time", level=level).paragraph_format.page_break_before = True
+    doc.add_heading("Lab Results Over Time", level=level).paragraph_format.page_break_before = not without
     key = doc.add_paragraph().add_run(
-        "Every test measured on three or more days, as it stands in the records. "
+        f"Every {'other ' if without else ''}test measured on three or more days, as it stands in the records. "
         "● outside the reference range   ○ inside it   Gray band: the reference range.")
     key.font.size = Pt(9)
 

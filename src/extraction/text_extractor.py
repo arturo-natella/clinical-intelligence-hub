@@ -314,7 +314,7 @@ class TextExtractor:
         return f"""You are an expert clinical data extractor. Read the following medical record text and extract ALL clinical entities into strict JSON.
 
 Extract these categories:
-1. **medications** — name, generic_name, dosage, frequency, route, status (active/discontinued/prn), reason
+1. **medications** — name, generic_name, dosage, frequency, route, status (active/discontinued/prn), reason, start_date, end_date (YYYY-MM-DD, or YYYY-MM or YYYY when the text gives no more)
 2. **labs** — name, loinc_code (only when explicitly present), value (numeric), value_text (non-numeric), unit, flag (High/Low/Normal/Critical), test_date (YYYY-MM-DD)
 3. **diagnoses** — name, date_diagnosed (YYYY-MM-DD), status (Active/Resolved/Chronic/Ruled out)
 4. **procedures** — name, procedure_date (YYYY-MM-DD), outcome
@@ -482,6 +482,8 @@ Output strictly valid JSON:"""
                         route=med_data.get("route"),
                         status=status,
                         reason=med_data.get("reason"),
+                        start_date=self._medicine_date(med_data.get("start_date")),
+                        end_date=self._medicine_date(med_data.get("end_date")),
                         provenance=provenance,
                     ))
                 except Exception as e:
@@ -617,6 +619,13 @@ Output strictly valid JSON:"""
         except (ValueError, TypeError):
             pass
         return None
+
+    @classmethod
+    def _medicine_date(cls, text):
+        """A medicine's day. Records often give only its month or year: that counts from
+        the first, and the pages show such a day as its month or year."""
+        parts = re.fullmatch(r"(\d{4})(?:-(\d{1,2}))?", str(text or "").strip())
+        return cls._try_parse_date(f"{parts[1]}-{parts[2] or 1}-1" if parts else text)
 
     @staticmethod
     def _repair_truncated_json(text: str) -> Optional[dict]:

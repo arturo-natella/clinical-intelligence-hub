@@ -501,6 +501,7 @@ class VisitPrepGenerator:
             logger.error("python-docx not installed")
             raise
         from src.report.lab_charts import CONVERSATION_STARTER, add_lab_charts
+        from src.report.one_axis import add_one_axis
 
         doc = Document()
 
@@ -586,8 +587,10 @@ class VisitPrepGenerator:
                 row[3].text = lab.get("trend") or "—"
                 row[4].text = lab.get("test_date", "") or "—"
 
-        # Section 3b: every test's course, one page of charts
-        add_lab_charts(doc, sections.get("lab_history"))
+        # Section 3b: labs, medicines and symptoms on one page, then every test's course on the next
+        timeline = sections.get("timeline") or {}
+        shown = add_one_axis(doc, timeline, readings=sections.get("readings") or ())
+        add_lab_charts(doc, timeline.get("labs"), without=shown)
 
         # Section 4: Medication Review
         meds = sections.get("medications", [])

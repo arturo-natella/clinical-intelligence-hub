@@ -81,11 +81,12 @@ def test_the_visit_prep_file_holds_the_charts(monkeypatch, tmp_path):
     answer = client.get("/api/visit-prep/download")
     assert answer.status_code == 200, answer.get_data(as_text=True)[:200]
     doc = Document(io.BytesIO(answer.data))
-    assert len(doc.inline_shapes) == 8
+    assert len(doc.inline_shapes) == 9  # four tests with the medicines and symptoms of the time, five by themselves
     text = _text(doc)
-    assert "Lab Results Over Time" in text and "HbA1c (%)" in text and "Mar 2026: 9.1" in text
+    assert "Lab Values, Medicines and Symptoms Together" in text and "Symptoms that were linked to a medicine." in text
+    assert "Lab Results Over Time" in text and "Triglycerides (mg/dL)" in text and "Jun 2026: 210" in text
     assert not any(word in text.lower() for word in ("projected", "forecast", "spike", "anomaly"))
     xml = zipfile.ZipFile(io.BytesIO(answer.data)).read("word/document.xml").decode()
-    assert 'descr="HbA1c over time.' in xml
+    assert 'descr="HbA1c with medicines and symptoms' in xml and 'descr="Triglycerides over time.' in xml
     page = client.post("/api/visit-prep", json={}).get_json()
-    assert page["chart_count"] == 8 and "lab_history" not in json.dumps(page)
+    assert (page["card_count"], page["chart_count"]) == (4, 5) and "lab_history" not in json.dumps(page)

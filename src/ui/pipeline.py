@@ -39,6 +39,7 @@ from src.models import (
     GeneticVariant,
     LabResult,
     Medication,
+    MedicationStatus,
     PatientProfile,
     ProcessedFile,
     ProcessingStatus,
@@ -1151,6 +1152,36 @@ class Pipeline:
         # Fallback: use the full model dump
         return f"{key}|{item.model_dump_json(exclude={'provenance'})}"
 
+    def _index_key(self, index: dict, item, key: str) -> str:
+        """Where an item belongs. A medicine's course that ended is an entry of its own:
+        beside the one that runs on, because which of two mentions is the newer one is
+        often unknown, and beside another course that ended at another time."""
+        fp = self._fingerprint(item, key)
+        if key == "medications" and item.end_date:
+            fp += "|ended"
+            while fp in index and not self._same_course(index[fp], item):
+                fp += "|again"
+        return fp
+
+    @staticmethod
+    def _same_course(one: Medication, other: Medication) -> bool:
+        """Whether two mentions of a course that ended mean the same one."""
+        overlap = (one.start_date and other.start_date
+                   and one.start_date <= other.end_date and other.start_date <= one.end_date)
+        return bool(overlap or one.end_date == other.end_date)
+
+    @staticmethod
+    def _fill_medicine(stored: Medication, incoming: Medication):
+        """Keep what a second mention of the same course adds: the earliest start, the
+        latest end, and that a later order made the medicine current again."""
+        later = incoming.start_date and stored.start_date and incoming.start_date > stored.start_date
+        if later and incoming.status == MedicationStatus.ACTIVE and not stored.end_date:
+            stored.status = MedicationStatus.ACTIVE
+        if incoming.start_date and not later:
+            stored.start_date = incoming.start_date
+        if incoming.end_date and stored.end_date:
+            stored.end_date = max(incoming.end_date, stored.end_date)
+
     def _loinc(self):
         if self._loinc_db is None:
             from src.standardization.loinc import LOINCDatabase
@@ -1239,7 +1270,7 @@ class Pipeline:
                 try:
                     if key == "labs":
                         self._standardize_lab(existing)
-                    existing_fps.setdefault(self._fingerprint(existing, key), existing)
+                    existing_fps.setdefault(self._index_key(existing_fps, existing, key), existing)
                 except Exception:
                     pass  # If fingerprinting fails, allow the item through
 
@@ -1260,10 +1291,12 @@ class Pipeline:
                     if key == "labs":
                         printed = (parsed.reference_low, parsed.reference_high)
                         parsed = self._standardize_lab(parsed)
-                    fp = self._fingerprint(parsed, key)
+                    fp = self._index_key(existing_fps, parsed, key)
                     if fp in existing_fps:
                         if key == "labs":
                             self._fill_from_duplicate(existing_fps[fp], parsed, printed)
+                        elif key == "medications":
+                            self._fill_medicine(existing_fps[fp], parsed)
                         skipped += 1
                         continue
                     existing_fps[fp] = parsed
