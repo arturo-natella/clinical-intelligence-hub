@@ -56,3 +56,10 @@ def test_one_copy_of_the_statin_gene_variant_is_not_called_poor():
         "medications": [{"name": "Atorvastatin", "status": "active"}]}})
     assert "Poor Transporter" not in str(found)
     assert "Decreased or poor function" in str(found)
+
+
+def test_a_lab_found_under_two_names_is_listed_once_per_medicine(report):
+    """"Glucose" and "fasting glucose" both find Fasting Glucose."""
+    section = report[report.index("Metformin 1000mg"):report.index("Lisinopril 20mg")]
+    labs = [line.split(":")[0] for line in section if "Currently at" in line]
+    assert labs == ["Creatinine", "eGFR", "Fasting Glucose", "HbA1c"], "each once, in the same order every time"
