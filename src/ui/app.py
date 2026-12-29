@@ -1056,8 +1056,14 @@ def exit_demo_data():
 
 # The names the pages and the Word report read, for fields the sample below calls something else.
 _SAMPLE_FIELD_NAMES = {
-    "medications": {"dose": "dosage"},
-    "genetics": {"significance": "clinical_significance", "detail": "implications"},
+    "clinical_timeline": {
+        "medications": {"dose": "dosage"},
+        "labs": {"test_name": "name", "date": "test_date"},
+        "genetics": {"significance": "clinical_significance", "detail": "implications"},
+    },
+    "analysis": {
+        "drug_interactions": {"detail": "description"},
+    },
 }
 # Two of the sample's gene texts say more than the gene test does.
 _SAMPLE_GENE_TEXTS = {
@@ -1073,10 +1079,11 @@ def _sample_to_open() -> dict:
     saved by mistake is recognized by comparing it with that word for word.
     """
     sample = _build_demo_profile()
-    for field, names in _SAMPLE_FIELD_NAMES.items():
-        for item in sample["clinical_timeline"][field]:
-            for old, new in names.items():
-                item[new] = item[old]
+    for part, fields in _SAMPLE_FIELD_NAMES.items():
+        for field, names in fields.items():
+            for item in sample[part][field]:
+                for old, new in names.items():
+                    item[new] = item[old]
     for gene in sample["clinical_timeline"]["genetics"]:
         gene["implications"] = _SAMPLE_GENE_TEXTS.get(gene["gene"], gene["implications"])
     return sample
@@ -2457,15 +2464,23 @@ def _get_latest_labs(labs):
 def _normalize_lab_name(raw: str) -> str:
     """Collapse whitespace, underscores, and casing so that
     'Avg HR', 'AvgHR', 'Avg_HR', 'avg hr' all map to the same key.
-    Returns a human-friendly display form (title-cased, single spaces).
     """
-    import re
     # Insert space before capital letters in camelCase: "AvgHR" -> "Avg HR"
     s = re.sub(r'([a-z])([A-Z])', r'\1 \2', raw)
     # Replace underscores and multiple spaces with single space
     s = re.sub(r'[_\s]+', ' ', s).strip()
-    # Title-case for display
     return s.title() if s else raw
+
+
+def _lab_display_name(raw: str) -> str:
+    """The name as the lab writes it: "eGFR", "HbA1c", "WBC".
+
+    Only a name written without capitals, or a long one in capitals alone, is
+    title-cased.
+    """
+    name = re.sub(r"[_\s]+", " ", raw).strip()
+    plain = name == name.lower() or (name == name.upper() and len(name) > 5)
+    return name.title() if plain else name
 
 
 def _get_lab_trends(labs):
@@ -2478,7 +2493,7 @@ def _get_lab_trends(labs):
         raw_name = lab.get("test_name") or lab.get("name") or "Unknown"
         norm = _normalize_lab_name(raw_name)
         if norm not in display_names:
-            display_names[norm] = norm  # use the normalized title-case form
+            display_names[norm] = _lab_display_name(raw_name)
         date = (
             lab.get("test_date")
             or lab.get("date")
@@ -3368,6 +3383,7 @@ def get_timeline():
         lab_date = _iso_date(_first_value(lab.get("test_date"), lab.get("date")))
         if lab_date:
             flag_text = lab_flag(lab)
+            flag_text = {"H": "High", "L": "Low"}.get(flag_text.upper(), flag_text)
             provider = _first_value(lab.get("ordering_provider"), lab.get("provider"))
             events.append({
                 "date": lab_date,
@@ -3444,14 +3460,11 @@ def get_timeline():
         for ep in symptom.get("episodes", []):
             ep_date = _iso_date(ep.get("episode_date"))
             if ep_date:
-                sev = (ep.get("intensity") or "mid").upper()
-                tod = ep.get("time_of_day") or ""
-                tod_label = f" — {tod}" if tod else ""
                 detail = ep.get("description") or ""
                 events.append({
                     "date": ep_date,
                     "type": "symptom",
-                    "title": f"{symptom.get('symptom_name', 'Symptom')} ({sev}){tod_label}",
+                    "title": symptom.get("symptom_name") or "Symptom",
                     "detail": detail,
                     "symptom_name": symptom.get("symptom_name"),
                     "intensity": ep.get("intensity"),
@@ -4054,20 +4067,28 @@ def symptom_analytics_insights():
 
 # ── Visit Prep ─────────────────────────────────────────────────
 
+def _visit_prep_sections(generator) -> dict:
+    """The sections for the page and the Word file, each question as its text.
+
+    A saved question is a text, or a record that holds the text with its reason.
+    """
+    sections = generator.generate(_profile_data or {})
+    for entry in sections.get("questions", []):
+        if isinstance(entry["question"], dict):
+            entry["question"] = entry["question"].get("question") or ""
+    return sections
+
+
 @app.route("/api/visit-prep", methods=["POST"])
 def visit_prep():
     """Generate visit prep sections as JSON for on-screen display."""
     if not _passphrase:
         return jsonify({"error": "Vault not unlocked"}), 401
 
-    profile = _profile_data or {}
-
     try:
         from src.analysis.visit_prep import VisitPrepGenerator
 
-        generator = VisitPrepGenerator()
-        result = generator.generate(profile)
-        return jsonify(result)
+        return jsonify(_visit_prep_sections(VisitPrepGenerator()))
 
     except Exception as e:
         logger.error("Visit prep failed (error_type=%s)", type(e).__name__)
@@ -4080,13 +4101,11 @@ def visit_prep_download():
     if not _passphrase:
         return jsonify({"error": "Vault not unlocked"}), 401
 
-    profile = _profile_data or {}
-
     try:
         from src.analysis.visit_prep import VisitPrepGenerator
 
         generator = VisitPrepGenerator()
-        sections = generator.generate(profile)
+        sections = _visit_prep_sections(generator)
 
         REPORTS_DIR.mkdir(parents=True, exist_ok=True)
         output_path = REPORTS_DIR / f"visit_prep_{int(time.time())}.docx"

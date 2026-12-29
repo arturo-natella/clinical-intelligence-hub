@@ -1,18 +1,14 @@
 /* ══════════════════════════════════════════════════════════
-   Cross-Disciplinary Node Graph — D3 Force-Directed
+   Cross-Disciplinary Connection Map
 
-   Reframed to follow the Snowball interaction model:
      - Header with quick summary + orientation
-     - Split graph/detail layout
-     - Dedicated legend + partner note
-     - Clearer detail hierarchy when a node is selected
+     - Patterns on the left, the specialties they touch on the right,
+       joined by lines (drawLinkMap)
+     - Details of the pattern that was pressed beside the map
+     - Legend + partner note
    ══════════════════════════════════════════════════════════ */
 
 var CrossDiscGraph = {
-
-    _svg: null,
-    _simulation: null,
-    _activePatternId: null,
 
     // Specialty color palette — 28 specialties, distinct hues
     _specColors: {
@@ -55,7 +51,8 @@ var CrossDiscGraph = {
         "Integrative Medicine":            "#98C8A0",
     },
 
-    _sevRadius: { critical: 32, high: 28, moderate: 22, low: 16, info: 13 },
+    // Size of a pattern's dot in pixels
+    _sevSize: { critical: 32, high: 28, moderate: 22, low: 16, info: 13 },
     _sevColor: {
         critical: "#C84040", high: "#C87850", moderate: "#C8A848",
         low: "#58B888", info: "#7AB0F0",
@@ -105,7 +102,6 @@ var CrossDiscGraph = {
         if (!container) return;
 
         while (container.firstChild) container.removeChild(container.firstChild);
-        this._activePatternId = null;
 
         var connections = this._all;
         if (!connections || connections.length === 0) {
@@ -132,7 +128,7 @@ var CrossDiscGraph = {
 
         var subtitle = document.createElement("div");
         subtitle.className = "crossdisc-subtitle";
-        subtitle.textContent = "Patterns that cut across specialties and adjacent health domains. Click a pattern node to see the evidence, why it matters, and a question to save for your next visit.";
+        subtitle.textContent = "Patterns that cut across specialties and adjacent health domains. Press a pattern to see the evidence, why it matters, and a question to save for your next visit.";
         headerCopy.appendChild(subtitle);
         header.appendChild(headerCopy);
 
@@ -182,15 +178,6 @@ var CrossDiscGraph = {
         var graphPane = document.createElement("div");
         graphPane.className = "crossdisc-graph-pane";
 
-        var graphHint = document.createElement("div");
-        graphHint.className = "crossdisc-graph-hint";
-        graphHint.textContent = "Drag nodes to rearrange the map. Scroll to zoom. Click a pattern to load the detail rail.";
-        graphPane.appendChild(graphHint);
-
-        var graphDiv = document.createElement("div");
-        graphDiv.id = "crossdisc-graph-svg";
-        graphDiv.className = "crossdisc-graph";
-        graphPane.appendChild(graphDiv);
         body.appendChild(graphPane);
 
         var detailDiv = document.createElement("div");
@@ -218,10 +205,7 @@ var CrossDiscGraph = {
 
         container.appendChild(shell);
 
-        // Draw synchronously: the shell is already attached (clientWidth is
-        // measurable), and requestAnimationFrame never fires in background
-        // tabs — which left the pane permanently empty.
-        this._renderD3(graphDiv, this._buildGraphData(connections), connections);
+        this._renderMap(graphPane, connections);
     },
 
     _buildEmptyState: function(titleText, bodyText) {
@@ -362,222 +346,47 @@ var CrossDiscGraph = {
         return Object.keys(seen).sort();
     },
 
-    _buildGraphData: function(connections) {
-        var nodes = [];
-        var edges = [];
-        var specMap = {};
-
-        for (var i = 0; i < connections.length; i++) {
-            var c = connections[i];
-            nodes.push({
-                id: "pattern-" + i,
-                type: "pattern",
-                label: c.title || "Pattern " + (i + 1),
-                severity: c.severity || "moderate",
-                dataIndex: i,
-            });
-        }
-
-        for (var pi = 0; pi < connections.length; pi++) {
-            var specs = connections[pi].specialties || [];
-            for (var si = 0; si < specs.length; si++) {
-                var specName = specs[si];
-                if (!specMap[specName]) {
-                    specMap[specName] = {
-                        id: "spec-" + specName,
-                        type: "specialty",
-                        label: specName,
-                        count: 0,
-                    };
-                    nodes.push(specMap[specName]);
-                }
-                specMap[specName].count += 1;
-                edges.push({
-                    source: "pattern-" + pi,
-                    target: "spec-" + specName,
-                });
-            }
-        }
-
-        return { nodes: nodes, edges: edges };
-    },
-
-    _renderD3: function(container, data, connections) {
+    _renderMap: function(pane, connections) {
         var self = this;
-        var width = container.clientWidth || 500;
-        var height = container.clientHeight || 440;
-
-        if (this._simulation) this._simulation.stop();
-
-        var svg = d3.select(container)
-            .append("svg")
-            .attr("width", width)
-            .attr("height", height)
-            .attr("viewBox", [0, 0, width, height]);
-
-        this._svg = svg;
-
-        var defs = svg.append("defs");
-        Object.keys(self._sevColor).forEach(function(sev) {
-            var grad = defs.append("linearGradient")
-                .attr("id", "crossdisc-sev-" + sev)
-                .attr("x1", "0%").attr("y1", "0%")
-                .attr("x2", "0%").attr("y2", "100%");
-            grad.append("stop")
-                .attr("offset", "0%")
-                .attr("stop-color", self._sevColor[sev] || "#888")
-                .attr("stop-opacity", 0.92);
-            grad.append("stop")
-                .attr("offset", "100%")
-                .attr("stop-color", self._sevColor[sev] || "#888")
-                .attr("stop-opacity", 0.55);
+        var patterns = [], links = [], count = {};
+        connections.forEach(function(c, i) {
+            var severity = String(c.severity || "moderate").toLowerCase();
+            patterns.push({
+                id: "pattern-" + i,
+                name: c.title || c.disease || "Pattern " + (i + 1),
+                color: self._sevColor[severity] || self._sevColor.moderate,
+                size: self._sevSize[severity] || self._sevSize.moderate,
+                press: function() { self._openDetail(c); },
+            });
+            (c.specialties || []).forEach(function(name) {
+                count[name] = (count[name] || 0) + 1;
+                links.push({ from: "pattern-" + i, to: "spec-" + name });
+            });
         });
-
-        var g = svg.append("g");
-
-        svg.call(d3.zoom()
-            .scaleExtent([0.55, 3])
-            .on("zoom", function(event) {
-                g.attr("transform", event.transform);
-            }));
-
-        var simulation = d3.forceSimulation(data.nodes)
-            .force("link", d3.forceLink(data.edges)
-                .id(function(d) { return d.id; })
-                .distance(92))
-            .force("charge", d3.forceManyBody().strength(-240))
-            .force("center", d3.forceCenter(width / 2, height / 2))
-            .force("collision", d3.forceCollide().radius(function(d) {
-                return d.type === "pattern" ? 40 : 24;
-            }));
-
-        this._simulation = simulation;
-
-        var link = g.selectAll(".crossdisc-link")
-            .data(data.edges)
-            .join("line")
-            .attr("class", "crossdisc-link")
-            .attr("stroke", "var(--border-faint)")
-            .attr("stroke-width", 1.5)
-            .attr("stroke-dasharray", "4,3")
-            .attr("stroke-opacity", 0.55);
-
-        var node = g.selectAll(".crossdisc-node")
-            .data(data.nodes)
-            .join("g")
-            .attr("class", function(d) {
-                return "crossdisc-node crossdisc-node--" + d.type;
-            })
-            .style("cursor", function(d) { return d.type === "pattern" ? "pointer" : "default"; })
-            .call(d3.drag()
-                .on("start", function(event, d) {
-                    if (!event.active) simulation.alphaTarget(0.3).restart();
-                    d.fx = d.x;
-                    d.fy = d.y;
-                })
-                .on("drag", function(event, d) {
-                    d.fx = event.x;
-                    d.fy = event.y;
-                })
-                .on("end", function(event, d) {
-                    if (!event.active) simulation.alphaTarget(0);
-                    d.fx = null;
-                    d.fy = null;
-                }));
-
-        var patternNodes = node.filter(function(d) { return d.type === "pattern"; })
-            .attr("tabindex", 0)
-            .attr("role", "button")
-            .attr("aria-label", function(d) { return "Open details for " + d.label; });
-
-        patternNodes.append("circle")
-            .attr("r", function(d) { return self._sevRadius[d.severity] || 22; })
-            .attr("fill", function(d) { return "url(#crossdisc-sev-" + d.severity + ")"; })
-            .attr("stroke", function(d) { return self._sevColor[d.severity] || "#888"; })
-            .attr("stroke-width", 2.5);
-
-        patternNodes.append("text")
-            .attr("class", "crossdisc-pattern-label")
-            .attr("text-anchor", "middle")
-            .attr("dy", "0.35em")
-            .attr("pointer-events", "none")
-            .text(function(d) {
-                return self._shortPatternLabel(d.label);
-            });
-
-        var specialtyNodes = node.filter(function(d) { return d.type === "specialty"; });
-
-        specialtyNodes.append("circle")
-            .attr("r", function(d) { return 10 + (d.count || 1) * 3; })
-            .attr("fill", function(d) { return self._specColors[d.label] || "#7AB0F0"; })
-            .attr("fill-opacity", 0.7)
-            .attr("stroke", function(d) { return self._specColors[d.label] || "#7AB0F0"; })
-            .attr("stroke-width", 1.5);
-
-        specialtyNodes.append("text")
-            .attr("class", "crossdisc-specialty-label")
-            .attr("text-anchor", "middle")
-            .attr("dy", function(d) { return (12 + (d.count || 1) * 3) + 13; })
-            .attr("pointer-events", "none")
-            .text(function(d) { return d.label; });
-
-        function selectPattern(d) {
-            self._activePatternId = d.id;
-            self._showDetail(connections[d.dataIndex]);
-            updateSelection();
-        }
-
-        patternNodes
-            .on("click", function(event, d) {
-                event.stopPropagation();
-                selectPattern(d);
-            })
-            .on("keydown", function(event, d) {
-                if (event.key === "Enter" || event.key === " ") {
-                    event.preventDefault();
-                    selectPattern(d);
-                }
-            });
-
-        function updateSelection() {
-            patternNodes.select("circle")
-                .attr("stroke", function(d) {
-                    return d.id === self._activePatternId
-                        ? "rgba(255,255,255,0.96)"
-                        : (self._sevColor[d.severity] || "#888");
-                })
-                .attr("stroke-width", function(d) {
-                    return d.id === self._activePatternId ? 4 : 2.5;
-                });
-
-            specialtyNodes.select("circle")
-                .attr("stroke-width", 1.5)
-                .attr("fill-opacity", function(d) {
-                    return self._activePatternId ? 0.58 : 0.7;
-                });
-        }
-
-        updateSelection();
-
-        simulation.on("tick", function() {
-            link
-                .attr("x1", function(d) { return d.source.x; })
-                .attr("y1", function(d) { return d.source.y; })
-                .attr("x2", function(d) { return d.target.x; })
-                .attr("y2", function(d) { return d.target.y; });
-
-            node.attr("transform", function(d) {
-                return "translate(" + d.x + "," + d.y + ")";
-            });
+        drawLinkMap(pane, {
+            leftTitle: "Patterns",
+            rightTitle: "Specialties",
+            left: patterns,
+            right: this._getUniqueSpecialties(connections).map(function(name) {
+                return {
+                    id: "spec-" + name,
+                    name: name,
+                    color: self._specColors[name] || "#7AB0F0",
+                    size: Math.min(32, 10 + count[name] * 3),
+                };
+            }),
+            links: links,
+            settle: "right",
         });
     },
 
-    _shortPatternLabel: function(label) {
-        if (!label) return "";
-        var words = label.split(/[\s\-]+/).filter(Boolean);
-        if (words.length === 1) return label.length > 14 ? label.substring(0, 13) + "…" : label;
-        if (words.length === 2) return (words[0] + " " + words[1]).substring(0, 16);
-        return words[0].substring(0, 7) + "…";
+    _openDetail: function(connection) {
+        this._showDetail(connection);
+        // In a narrow window the details stand below the map, out of sight.
+        var panel = document.getElementById("crossdisc-detail");
+        if (panel.offsetTop > panel.previousElementSibling.offsetTop) {
+            panel.scrollIntoView({ block: "start" });
+        }
     },
 
     _renderDetailEmpty: function(panel) {
@@ -590,12 +399,12 @@ var CrossDiscGraph = {
 
         var title = document.createElement("div");
         title.className = "crossdisc-detail-empty-title";
-        title.textContent = "Select a connection";
+        title.textContent = "Choose a pattern";
         empty.appendChild(title);
 
         var copy = document.createElement("div");
         copy.className = "crossdisc-detail-empty-copy";
-        copy.textContent = "Choose a pattern node to review the supporting evidence, the specialties involved, and a question you can save for your next visit.";
+        copy.textContent = "Press a pattern to see the evidence for it, the specialties involved, and a question you can save for your next visit.";
         empty.appendChild(copy);
 
         target.appendChild(empty);
@@ -937,39 +746,23 @@ var CrossDiscGraph = {
     },
 
     _buildLegend: function(connections) {
-        var specialties = this._getUniqueSpecialties(connections);
+        var self = this;
+        var present = {};
+        connections.forEach(function(c) {
+            present[String(c.severity || "moderate").toLowerCase()] = true;
+        });
         var legend = document.createElement("div");
         legend.className = "crossdisc-legend";
+        legend.appendChild(this._legendTitle("Severity"));
 
-        var nodeGroup = document.createElement("div");
-        nodeGroup.className = "crossdisc-legend-group";
-        nodeGroup.appendChild(this._legendTitle("How to read the map"));
-
-        var nodeItems = document.createElement("div");
-        nodeItems.className = "crossdisc-legend-items";
-        nodeItems.appendChild(this._legendItem("Pattern node", "var(--accent-bluetron)"));
-        nodeItems.appendChild(this._legendItem("Specialty node", "var(--text-muted)"));
-        nodeItems.appendChild(this._legendItem("High severity", this._sevColor.high));
-        nodeItems.appendChild(this._legendItem("Moderate", this._sevColor.moderate));
-        nodeItems.appendChild(this._legendItem("Low", this._sevColor.low));
-        nodeGroup.appendChild(nodeItems);
-        legend.appendChild(nodeGroup);
-
-        var specialtyGroup = document.createElement("div");
-        specialtyGroup.className = "crossdisc-legend-group crossdisc-legend-group--wide";
-        specialtyGroup.appendChild(this._legendTitle("Specialties in this map"));
-
-        var specItems = document.createElement("div");
-        specItems.className = "crossdisc-legend-items";
-        for (var i = 0; i < specialties.length; i++) {
-            specItems.appendChild(this._legendItem(
-                specialties[i],
-                this._specColors[specialties[i]] || "#7AB0F0"
-            ));
-        }
-        specialtyGroup.appendChild(specItems);
-        legend.appendChild(specialtyGroup);
-
+        var items = document.createElement("div");
+        items.className = "crossdisc-legend-items";
+        Object.keys(self._sevColor).forEach(function(severity) {
+            if (!present[severity]) return;
+            items.appendChild(self._legendItem(
+                severity.charAt(0).toUpperCase() + severity.slice(1), self._sevColor[severity]));
+        });
+        legend.appendChild(items);
         return legend;
     },
 

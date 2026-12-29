@@ -1457,7 +1457,7 @@ var Symptoms = {
 
             var when = document.createElement("span");
             when.style.cssText = "font-size:13px; color:var(--text-primary); min-width:96px;";
-            when.textContent = ep.date || "Undated";
+            when.textContent = ep.date ? formatDate(ep.date) : "Undated";
             row.appendChild(when);
 
             var detail = document.createElement("span");

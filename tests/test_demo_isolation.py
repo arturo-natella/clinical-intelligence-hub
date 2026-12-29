@@ -159,7 +159,11 @@ def test_sample_patient_fills_the_columns_the_pages_and_the_report_read(monkeypa
         assert client.post("/api/demo-data").status_code == 200
         medicines = client.get("/api/medications").get_json()
         genes = client.get("/api/genetics").get_json()
+        interactions = client.get("/api/interactions").get_json()
+        labs = app_module._profile_data["clinical_timeline"]["labs"]
 
+    assert all(lab["name"] and lab["test_date"] for lab in labs)
+    assert all(i["description"] for i in interactions)
     assert {m["name"]: m["dosage"] for m in medicines}["Metformin"] == "1000mg"
     assert all(m["dosage"] for m in medicines)
     assert all(g["clinical_significance"] and g["implications"] for g in genes)

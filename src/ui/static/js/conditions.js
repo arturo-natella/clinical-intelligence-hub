@@ -286,7 +286,7 @@ var Conditions = {
             Conditions.addField(source, "Source", p.source_file || "Not recorded");
             // Records are stored by the first page of the part of the file they came from.
             Conditions.addField(source, "Section starts on page", p.source_page);
-            Conditions.addField(source, "Extracted", p.date_extracted);
+            Conditions.addField(source, "Extracted", p.date_extracted && formatDate(p.date_extracted));
             Conditions.addField(source, "Extraction confidence", p.confidence == null ? null : formatConfidence(p.confidence));
             if (p.raw_text) {
                 source.appendChild(Conditions.node("div", "condition-note-label", "Saved source excerpt"));
@@ -297,11 +297,15 @@ var Conditions = {
         if (!hasSource) parent.appendChild(Conditions.node("p", "conditions-muted", "Source not recorded."));
     },
 
+    day: function(value) {
+        return value ? formatDate(value) : "Not recorded";
+    },
+
     noteCard: function(note) {
         var card = Conditions.node("article", "condition-note");
         var type = String(note.note_type || "Record note").replace(/_/g, " ");
         card.appendChild(Conditions.node("h3", "condition-note-title", type));
-        Conditions.addField(card, "Date", note.note_date || note.date || "Not recorded");
+        Conditions.addField(card, "Date", Conditions.day(note.note_date || note.date));
         Conditions.addField(card, "Provider", note.provider || "Not recorded");
         Conditions.addField(card, "Facility", note.facility);
         if (note.summary) {
@@ -317,7 +321,7 @@ var Conditions = {
         card.appendChild(Conditions.node("h2", "condition-name", record.name || record.condition || "Unnamed condition"));
         var fields = Conditions.node("div", "condition-fields");
         Conditions.addField(fields, "Status", record.status || "Not recorded");
-        Conditions.addField(fields, "Diagnosis date", record.date_diagnosed || record.date || "Not recorded");
+        Conditions.addField(fields, "Diagnosis date", Conditions.day(record.date_diagnosed || record.date));
         Conditions.addField(fields, "Provider", record.diagnosing_provider || record.provider || "Not recorded");
         Conditions.addField(fields, "ICD-10", record.icd10_code || record.icd10);
         Conditions.addField(fields, "SNOMED CT", record.snomed_code);

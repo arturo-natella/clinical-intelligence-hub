@@ -1,20 +1,17 @@
 /**
- * Snowball Differential Diagnostician - D3 Force Graph
- * =====================================================
+ * Snowball Differential Diagnostician
+ * ===================================
  * Clinical Intelligence Hub
  *
- * Renders a force-directed network graph where:
- *   - Blue nodes  = patient findings
- *   - Colored circles = candidate conditions (colored by organ system)
- *   - Edge thickness = confidence weight
- *   - Click a condition to see matched/missing findings
+ * The patient's findings on the left, the conditions they may point to on
+ * the right (colored by organ system), joined by lines. Pressing a condition
+ * shows its matched and missing findings. The map holds the conditions that
+ * match better than weakly; the ranked list beside it holds every one.
  */
 
 var SnowballDx = {
 
     // State
-    _svg: null,
-    _simulation: null,
     _overlay: null,
     _graphData: null,
     _isOpen: false,
@@ -41,9 +38,6 @@ var SnowballDx = {
             this._overlay.style.display = 'none';
         }
         this._isOpen = false;
-        if (this._simulation) {
-            this._simulation.stop();
-        }
     },
 
     // --- OVERLAY SETUP ---
@@ -74,6 +68,7 @@ var SnowballDx = {
         var closeBtn = document.createElement('button');
         closeBtn.className = 'snowball-close';
         closeBtn.textContent = '\u00D7';
+        closeBtn.setAttribute('aria-label', 'Close');
         closeBtn.onclick = function() { SnowballDx.close(); };
         header.appendChild(closeBtn);
 
@@ -168,157 +163,63 @@ var SnowballDx = {
             });
     },
 
-    // --- D3 GRAPH ---
+    // --- MAP ---
+
+    /**
+     * The conditions drawn: those a finding points to and that match better
+     * than weakly, else the first five a finding points to.
+     */
+    _shown: function(ranked) {
+        var self = this;
+        var tied = ranked.filter(function(c) { return (c.matched || []).length > 0; });
+        var better = tied.filter(function(c) { return self._matchTier(c.confidence).level > 1; });
+        return better.length ? better : tied.slice(0, 5);
+    },
 
     _renderGraph: function(data) {
         var container = document.getElementById('snowball-graph');
         if (!container) return;
         container.textContent = '';
 
-        var width = container.clientWidth || 600;
-        var height = container.clientHeight || 500;
-
-        var svg = d3.select(container)
-            .append('svg')
-            .attr('width', width)
-            .attr('height', height)
-            .attr('viewBox', [0, 0, width, height]);
-
-        this._svg = svg;
-
-        // Zoom
-        var g = svg.append('g');
-        svg.call(d3.zoom()
-            .scaleExtent([0.3, 4])
-            .on('zoom', function(event) {
-                g.attr('transform', event.transform);
-            }));
-
-        // Force simulation
-        var simulation = d3.forceSimulation(data.nodes)
-            .force('link', d3.forceLink(data.edges)
-                .id(function(d) { return d.id; })
-                .distance(function(d) { return d.dashed ? 120 : 80; })
-                .strength(function(d) { return d.dashed ? 0.1 : 0.3; }))
-            .force('charge', d3.forceManyBody().strength(-200))
-            .force('center', d3.forceCenter(width / 2, height / 2))
-            .force('collision', d3.forceCollide().radius(function(d) {
-                return (d.radius || 10) + 5;
-            }));
-
-        this._simulation = simulation;
-
-        // Edges
-        var link = g.append('g')
-            .attr('class', 'snowball-links')
-            .selectAll('line')
-            .data(data.edges)
-            .enter().append('line')
-            .attr('stroke', function(d) { return d.dashed ? '#555' : '#667'; })
-            .attr('stroke-width', function(d) { return Math.max(1, d.weight * 1.5); })
-            .attr('stroke-dasharray', function(d) { return d.dashed ? '4,4' : null; })
-            .attr('stroke-opacity', 0.5);
-
-        // Nodes
         var self = this;
-        var node = g.append('g')
-            .attr('class', 'snowball-nodes')
-            .selectAll('g')
-            .data(data.nodes)
-            .enter().append('g')
-            .attr('class', 'snowball-node')
-            .style('cursor', 'pointer')
-            .call(d3.drag()
-                .on('start', function(event, d) {
-                    if (!event.active) simulation.alphaTarget(0.3).restart();
-                    d.fx = d.x;
-                    d.fy = d.y;
-                })
-                .on('drag', function(event, d) {
-                    d.fx = event.x;
-                    d.fy = event.y;
-                })
-                .on('end', function(event, d) {
-                    if (!event.active) simulation.alphaTarget(0);
-                    d.fx = null;
-                    d.fy = null;
-                }))
-            .on('click', function(event, d) {
-                if (d.type === 'condition') {
-                    self._showDetail(d);
-                }
+        var shown = this._shown(data.ranked_conditions || []);
+        var links = [], linked = {};
+        shown.forEach(function(c) {
+            data.edges.forEach(function(e) {
+                if (e.dashed || e.target !== 'condition_' + c.id) return;
+                linked[e.source] = true;
+                links.push({ from: e.source, to: e.target });
             });
-
-        // Circle for each node
-        node.append('circle')
-            .attr('r', function(d) { return d.radius || 8; })
-            .attr('fill', function(d) {
-                if (d.type === 'finding') return '#3498db';
-                if (d.ruled_out) return '#7f8c8d';
-                if (d.is_expanded) return d.color ? self._lighten(d.color) : '#bdc3c7';
-                return d.color || '#e67e22';
-            })
-            .attr('stroke', function(d) {
-                if (d.type === 'finding') return '#2980b9';
-                if (d.ruled_out) return '#555';
-                return d.color || '#d35400';
-            })
-            .attr('stroke-width', function(d) {
-                return d.type === 'condition' ? 2 : 1;
-            })
-            .attr('opacity', function(d) {
-                if (d.ruled_out) return 0.4;
-                if (d.is_expanded) return 0.6;
-                return 0.9;
-            });
-
-        // Labels
-        node.append('text')
-            .text(function(d) { return d.label; })
-            .attr('dx', function(d) { return (d.radius || 8) + 4; })
-            .attr('dy', 4)
-            .attr('font-size', function(d) {
-                return d.type === 'condition' ? '11px' : '9px';
-            })
-            .attr('fill', '#ccc')
-            .attr('font-weight', function(d) {
-                return d.type === 'condition' ? '600' : '400';
-            });
-
-        // Match tier badge on condition nodes (qualitative, not percentage)
-        node.filter(function(d) { return d.type === 'condition' && d.confidence > 0; })
-            .append('text')
-            .text(function(d) { return self._matchTier(d.confidence).label; })
-            .attr('dy', function(d) { return -(d.radius || 12) - 4; })
-            .attr('text-anchor', 'middle')
-            .attr('font-size', '8px')
-            .attr('fill', function(d) { return self._matchTier(d.confidence).color; })
-            .attr('font-weight', '600');
-
-        // Tick
-        simulation.on('tick', function() {
-            link
-                .attr('x1', function(d) { return d.source.x; })
-                .attr('y1', function(d) { return d.source.y; })
-                .attr('x2', function(d) { return d.target.x; })
-                .attr('y2', function(d) { return d.target.y; });
-
-            node.attr('transform', function(d) {
-                return 'translate(' + d.x + ',' + d.y + ')';
-            });
+        });
+        drawLinkMap(container, {
+            leftTitle: 'In your records',
+            rightTitle: 'Worth asking about',
+            left: data.nodes.filter(function(n) { return linked[n.id]; }).map(function(n) {
+                return { id: n.id, name: n.label, color: '#5a8ffc', size: 12 };
+            }),
+            right: shown.map(function(c) {
+                var tier = self._matchTier(c.confidence);
+                return {
+                    id: 'condition_' + c.id,
+                    name: c.label,
+                    note: tier.label,
+                    color: c.color || '#95a5a6',
+                    size: 10 + tier.level * 4,
+                    press: function() { self._openDetail(c); },
+                };
+            }),
+            links: links,
+            settle: 'left',
         });
     },
 
-    _lighten: function(hex) {
-        var r = parseInt(hex.slice(1, 3), 16);
-        var gg = parseInt(hex.slice(3, 5), 16);
-        var b = parseInt(hex.slice(5, 7), 16);
-        r = Math.min(255, r + 80);
-        gg = Math.min(255, gg + 80);
-        b = Math.min(255, b + 80);
-        return '#' + [r, gg, b].map(function(c) {
-            return c.toString(16).padStart(2, '0');
-        }).join('');
+    _openDetail: function(c) {
+        this._showDetail(c);
+        // In a narrow window the details stand below the map, out of sight.
+        var panel = document.getElementById('snowball-detail');
+        if (panel.offsetTop > panel.previousElementSibling.offsetTop) {
+            panel.scrollIntoView({ block: 'start' });
+        }
     },
 
     // --- MATCH TIER HELPERS ---
@@ -332,8 +233,8 @@ var SnowballDx = {
         var pct = confidence * 100;
         if (pct >= 60) return { label: "Strong match", color: "#e06c8a", level: 4 };
         if (pct >= 40) return { label: "Moderate match", color: "#d4a84b", level: 3 };
-        if (pct >= 20) return { label: "Possible", color: "#3498db", level: 2 };
-        return { label: "Weak match", color: "#7f8c8d", level: 1 };
+        if (pct >= 20) return { label: "Possible", color: "#8fb0ff", level: 2 };
+        return { label: "Weak match", color: "#a3adb0", level: 1 };
     },
 
     /**
@@ -357,6 +258,14 @@ var SnowballDx = {
         // Clear panel
         while (panel.firstChild) panel.removeChild(panel.firstChild);
 
+        var back = document.createElement('button');
+        back.type = 'button';
+        back.className = 'btn btn-sm btn-outline snowball-back';
+        back.textContent = '\u2190 All conditions';
+        var self = this;
+        back.onclick = function() { self._renderRankedList(self._graphData.ranked_conditions || []); };
+        panel.appendChild(back);
+
         var card = document.createElement('div');
         card.className = 'snowball-detail-card';
 
@@ -370,7 +279,7 @@ var SnowballDx = {
         var catEl = document.createElement('div');
         catEl.className = 'snowball-detail-category';
         catEl.style.color = d.color || '#95a5a6';
-        catEl.textContent = (d.category || '').replace('_', ' ');
+        catEl.textContent = (d.category || '').replace(/_/g, ' ');
         card.appendChild(catEl);
 
         // Match tier badge (qualitative, not percentage)
@@ -450,6 +359,7 @@ var SnowballDx = {
         }
 
         panel.appendChild(card);
+        panel.scrollTop = 0;
     },
 
     // --- LEGEND ---
@@ -465,16 +375,17 @@ var SnowballDx = {
         findingItem.className = 'snowball-legend-item';
         var findingDot = document.createElement('span');
         findingDot.className = 'snowball-dot';
-        findingDot.style.background = '#3498db';
+        findingDot.style.background = '#5a8ffc';
         findingItem.appendChild(findingDot);
         findingItem.appendChild(document.createTextNode(' Finding'));
         el.appendChild(findingItem);
 
         // Unique categories
         var seen = {};
-        for (var i = 0; i < data.nodes.length; i++) {
-            var n = data.nodes[i];
-            if (n.type === 'condition' && n.category && !seen[n.category]) {
+        var shown = this._shown(data.ranked_conditions || []);
+        for (var i = 0; i < shown.length; i++) {
+            var n = shown[i];
+            if (n.category && !seen[n.category]) {
                 seen[n.category] = true;
                 var item = document.createElement('span');
                 item.className = 'snowball-legend-item';
@@ -491,7 +402,7 @@ var SnowballDx = {
 
     // --- RANKED LIST ---
 
-    _renderRankedList: function(ranked) {
+    _renderRankedList: function(ranked, all) {
         var panel = document.getElementById('snowball-detail');
         if (!panel || ranked.length === 0) return;
 
@@ -500,7 +411,7 @@ var SnowballDx = {
 
         var title = document.createElement('div');
         title.className = 'snowball-ranked-title';
-        title.textContent = 'Ranked Differentials';
+        title.textContent = 'Best matches first';
         panel.appendChild(title);
 
         var rankedNote = document.createElement('div');
@@ -508,22 +419,22 @@ var SnowballDx = {
         rankedNote.textContent = 'Based on your records, here are conditions worth exploring with your doctor.';
         panel.appendChild(rankedNote);
 
-        var top = ranked.slice(0, 10);
+        var top = all ? ranked : ranked.slice(0, 10);
         var self = this;
         for (var i = 0; i < top.length; i++) {
             (function(c) {
                 var tier = self._matchTier(c.confidence);
-                var pct = Math.round(c.confidence * 100);
 
                 var item = document.createElement('div');
                 item.className = 'snowball-ranked-item';
-                item.onclick = function() { self._showDetail(c); };
+                item.onclick = function() { self._openDetail(c); };
 
                 // Top row: name + tier + why toggle
                 var row = document.createElement('div');
                 row.className = 'snowball-ranked-row';
 
-                var labelSpan = document.createElement('span');
+                var labelSpan = document.createElement('button');
+                labelSpan.type = 'button';
                 labelSpan.className = 'snowball-ranked-label';
                 labelSpan.textContent = c.label;
                 row.appendChild(labelSpan);
@@ -566,6 +477,14 @@ var SnowballDx = {
 
                 panel.appendChild(item);
             })(top[i]);
+        }
+        if (ranked.length > top.length) {
+            var more = document.createElement('button');
+            more.type = 'button';
+            more.className = 'btn btn-sm btn-outline snowball-more';
+            more.textContent = 'Show all ' + ranked.length;
+            more.onclick = function() { self._renderRankedList(ranked, true); };
+            panel.appendChild(more);
         }
     },
 };

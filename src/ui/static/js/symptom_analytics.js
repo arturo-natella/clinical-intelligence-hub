@@ -2,7 +2,7 @@
  * Symptom Analytics — D3.js Visualizations
  *
  * Renders inside the Symptoms view "Analytics" sub-tab:
- *   1. Calendar heatmap  — episode density per day (GitHub-style)
+ *   1. Entries per month — a table of symptoms by month
  *   2. Time-of-day heatmap — 4×7 grid
  *   3. Correlation matrix — symptom co-occurrence
  *   4. Counter-evidence scorecards — bar/donut + verdict
@@ -35,10 +35,12 @@ var SymptomAnalytics = {
         loading.textContent = "Loading analytics...";
         self._container.appendChild(loading);
 
-        fetch("/api/symptom-analytics")
-            .then(function(r) { return r.json(); })
-            .then(function(data) {
-                self._data = data;
+        Promise.all(["/api/symptom-analytics", "/api/symptoms"].map(function(url) {
+            return fetch(url).then(function(r) { return r.json(); });
+        }))
+            .then(function(answers) {
+                self._data = answers[0];
+                self._symptoms = answers[1];
                 self._render();
             })
             .catch(function(err) {
@@ -72,8 +74,8 @@ var SymptomAnalytics = {
         // Counter-evidence scorecards (the most important section)
         self._renderCounterScorecards(c);
 
-        // Calendar heatmap
-        self._renderCalendarHeatmap(c);
+        // Entries per month
+        self._renderMonths(c);
 
         // Time-of-day heatmap
         self._renderTimeHeatmap(c);
@@ -161,7 +163,7 @@ var SymptomAnalytics = {
         var verdictColors = {
             "strongly_contradicts": { bg: "#22c55e33", text: "#22c55e", label: "Contradicts" },
             "inconclusive": { bg: "#eab30833", text: "#eab308", label: "Inconclusive" },
-            "supports_claim": { bg: "#ef444433", text: "#ef4444", label: "Supports" },
+            "supports_claim": { bg: "var(--accent-primary-16)", text: "var(--accent-primary-text)", label: "Supports" },
             "insufficient_data": { bg: "#64748b33", text: "#94a3b8", label: "Need more data" },
             "review_text": { bg: "#64748b33", text: "#94a3b8", label: "Review text" },
         };
@@ -176,7 +178,7 @@ var SymptomAnalytics = {
         // Scale distribution bar chart
         if (sc.measure_type === "scale" && sc.distribution) {
             var barContainer = document.createElement("div");
-            barContainer.style.cssText = "display:flex; align-items:flex-end; gap:4px; height:60px; margin-bottom:8px;";
+            barContainer.style.cssText = "display:flex; align-items:flex-end; gap:4px; min-height:60px; margin-bottom:8px;";
 
             var maxCount = Math.max.apply(null, sc.distribution.map(function(d) { return d.count; }));
             sc.distribution.forEach(function(d) {
@@ -188,11 +190,11 @@ var SymptomAnalytics = {
                 bar.style.cssText = "width:100%; height:" + h + "px; background:var(--accent-primary); border-radius:3px 3px 0 0; min-height:2px;";
 
                 var label = document.createElement("div");
-                label.style.cssText = "font-size:10px; color:var(--text-muted); margin-top:4px;";
+                label.style.cssText = "font-size:13px; color:var(--text-muted); margin-top:4px;";
                 label.textContent = d.level;
 
                 var count = document.createElement("div");
-                count.style.cssText = "font-size:10px; color:var(--text-secondary);";
+                count.style.cssText = "font-size:13px; color:var(--text-secondary);";
                 count.textContent = d.count > 0 ? d.count : "";
 
                 barWrapper.appendChild(count);
@@ -216,11 +218,11 @@ var SymptomAnalytics = {
             pctBar.style.cssText = "display:flex; height:24px; border-radius:12px; overflow:hidden; margin-bottom:8px;";
 
             var yesPart = document.createElement("div");
-            yesPart.style.cssText = "width:" + sc.pct_yes + "%; background:#ef4444; display:flex; align-items:center; justify-content:center; font-size:11px; color:white; font-weight:600;";
+            yesPart.style.cssText = "width:" + sc.pct_yes + "%; background:var(--accent-primary); display:flex; align-items:center; justify-content:center; font-size:13px; color:#0a0a0a; font-weight:600;";
             if (sc.pct_yes >= 15) yesPart.textContent = "Yes " + sc.pct_yes + "%";
 
             var noPart = document.createElement("div");
-            noPart.style.cssText = "width:" + sc.pct_no + "%; background:#22c55e; display:flex; align-items:center; justify-content:center; font-size:11px; color:white; font-weight:600;";
+            noPart.style.cssText = "width:" + sc.pct_no + "%; background:var(--border-loud); display:flex; align-items:center; justify-content:center; font-size:13px; color:var(--text-primary); font-weight:600;";
             if (sc.pct_no >= 15) noPart.textContent = "No " + sc.pct_no + "%";
 
             pctBar.appendChild(yesPart);
@@ -236,7 +238,7 @@ var SymptomAnalytics = {
         // Archived badge
         if (sc.archived) {
             var archived = document.createElement("div");
-            archived.style.cssText = "font-size:11px; color:var(--text-muted); font-style:italic; margin-top:8px;";
+            archived.style.cssText = "font-size:13px; color:var(--text-muted); font-style:italic; margin-top:8px;";
             archived.textContent = "Archived — data included in analytics";
             wrapper.appendChild(archived);
         }
@@ -244,80 +246,82 @@ var SymptomAnalytics = {
         parent.appendChild(wrapper);
     },
 
-    // ── Calendar Heatmap ────────────────────────────────
+    // ── Entries per month ───────────────────────────────
 
-    _renderCalendarHeatmap: function(parent) {
-        var heatmaps = this._data.calendar_heatmap || [];
-        if (heatmaps.length === 0) return;
+    /**
+     * The months to show, "2025-09" to "2025-12": they end with the last entry,
+     * not with today, so a diary with a pause still shows what is in it.
+     */
+    _months: function(symptoms) {
+        var days = [];
+        symptoms.forEach(function(s) {
+            (s.episodes || []).forEach(function(ep) {
+                if (!isNaN(parseLocalDate(ep.episode_date))) days.push(ep.episode_date.slice(0, 7));
+            });
+        });
+        days.sort();
+        var months = [];
+        for (var month = days[days.length - 1]; month && month >= days[0] && months.length < 12;) {
+            months.unshift(month);
+            var before = parseLocalDate(month);
+            before.setMonth(before.getMonth() - 1);
+            month = localDateText(before).slice(0, 7);
+        }
+        return months;
+    },
 
-        var card = this._makeCard("Episode Calendar", parent);
+    _renderMonths: function(parent) {
+        var symptoms = (this._symptoms || []).filter(function(s) { return (s.episodes || []).length; });
+        var months = this._months(symptoms);
+        if (!months.length) return;
+
+        var card = this._makeCard("Entries per Month", parent);
         var sub = document.createElement("div");
-        sub.style.cssText = "font-size:13px; color:var(--text-muted); margin-bottom:16px;";
-        sub.textContent = "Episode frequency over the past 12 months";
+        sub.style.cssText = "font-size:14px; color:var(--text-muted); margin-bottom:16px;";
+        sub.textContent = months.length > 1
+            ? "How often each symptom was logged, " + formatDate(months[0]) + " to " + formatDate(months[months.length - 1])
+            : "How often each symptom was logged in " + formatDate(months[0]);
         card.appendChild(sub);
 
-        heatmaps.forEach(function(hm) {
-            var section = document.createElement("div");
-            section.style.cssText = "margin-bottom:20px;";
+        function cell(tag, className, text) {
+            var el = document.createElement(tag);
+            if (className) el.className = className;
+            el.textContent = text;
+            return el;
+        }
 
-            var label = document.createElement("div");
-            label.style.cssText = "font-size:14px; font-weight:600; color:var(--text-primary); margin-bottom:8px;";
-            label.textContent = hm.symptom_name + " (" + hm.total_episodes + " episodes)";
-            section.appendChild(label);
-
-            // D3 calendar grid
-            var svgContainer = document.createElement("div");
-            svgContainer.style.cssText = "overflow-x:auto;";
-            section.appendChild(svgContainer);
-
-            if (typeof d3 !== "undefined") {
-                var cellSize = 12;
-                var weeks = Math.ceil(hm.days.length / 7) + 1;
-                var width = weeks * (cellSize + 2) + 40;
-                var height = 7 * (cellSize + 2) + 20;
-
-                var svg = d3.select(svgContainer).append("svg")
-                    .attr("width", width)
-                    .attr("height", height);
-
-                var colorScale = d3.scaleLinear()
-                    .domain([0, Math.max(hm.max_count, 1)])
-                    .range(["var(--bg-inset)", "var(--accent-primary)"]);
-
-                // Day labels
-                var dayLabels = ["M", "", "W", "", "F", "", "S"];
-                svg.selectAll(".day-label")
-                    .data(dayLabels)
-                    .enter().append("text")
-                    .attr("x", 10)
-                    .attr("y", function(d, i) { return i * (cellSize + 2) + cellSize + 5; })
-                    .attr("font-size", "9px")
-                    .attr("fill", "var(--text-muted)")
-                    .attr("text-anchor", "middle")
-                    .text(function(d) { return d; });
-
-                // Cells
-                svg.selectAll(".day-cell")
-                    .data(hm.days)
-                    .enter().append("rect")
-                    .attr("class", "day-cell")
-                    .attr("x", function(d, i) { return Math.floor(i / 7) * (cellSize + 2) + 25; })
-                    .attr("y", function(d) { return d.weekday * (cellSize + 2) + 5; })
-                    .attr("width", cellSize)
-                    .attr("height", cellSize)
-                    .attr("rx", 2)
-                    .attr("fill", function(d) { return d.count > 0 ? colorScale(d.count) : "var(--bg-inset)"; })
-                    .attr("stroke", "var(--border-faint)")
-                    .attr("stroke-width", 0.5);
-            } else {
-                var fallback = document.createElement("div");
-                fallback.style.cssText = "color:var(--text-muted); font-size:13px;";
-                fallback.textContent = hm.total_episodes + " episodes in the last year";
-                section.appendChild(fallback);
-            }
-
-            card.appendChild(section);
+        var counts = symptoms.map(function(s) {
+            return months.map(function(month) {
+                return s.episodes.filter(function(ep) { return (ep.episode_date || "").slice(0, 7) === month; }).length;
+            });
         });
+        var most = Math.max.apply(null, [].concat.apply([1], counts));
+
+        var table = document.createElement("table");
+        table.className = "sa-months";
+        var head = table.createTHead().insertRow();
+        head.appendChild(cell("th", "", "Symptom"));
+        months.forEach(function(month, i) {
+            var name = formatDate(month).split(" ");
+            var th = cell("th", "", name[0]);
+            // The year where it changes
+            th.appendChild(cell("span", "sa-year", i === 0 || month.slice(5) === "01" ? name[1] : "\u00a0"));
+            head.appendChild(th);
+        });
+        var body = table.createTBody();
+        symptoms.forEach(function(s, row) {
+            var tr = body.insertRow();
+            tr.appendChild(cell("th", "", s.symptom_name));
+            counts[row].forEach(function(count) {
+                var td = cell("td", "", count || "");
+                if (count) td.style.background = "rgba(90, 143, 252, " + (0.25 + 0.5 * count / most) + ")";
+                tr.appendChild(td);
+            });
+        });
+        var scroller = document.createElement("div");
+        scroller.style.overflowX = "auto";
+        scroller.appendChild(table);
+        card.appendChild(scroller);
     },
 
     // ── Time-of-Day Heatmap ─────────────────────────────
@@ -343,14 +347,14 @@ var SymptomAnalytics = {
 
             // Table grid
             var table = document.createElement("div");
-            table.style.cssText = "display:grid; grid-template-columns:80px repeat(7, 1fr); gap:3px;";
+            table.style.cssText = "display:grid; grid-template-columns:80px repeat(7, minmax(0, 1fr)); gap:3px;";
 
             // Header row
             var corner = document.createElement("div");
             table.appendChild(corner);
             hm.day_names.forEach(function(day) {
                 var th = document.createElement("div");
-                th.style.cssText = "text-align:center; font-size:11px; color:var(--text-muted); padding:4px;";
+                th.style.cssText = "text-align:center; font-size:13px; color:var(--text-muted); padding:4px 0;";
                 th.textContent = day;
                 table.appendChild(th);
             });
@@ -359,7 +363,7 @@ var SymptomAnalytics = {
             var maxVal = hm.max_count || 1;
             hm.time_slots.forEach(function(slot, si) {
                 var rowLabel = document.createElement("div");
-                rowLabel.style.cssText = "font-size:12px; color:var(--text-secondary); padding:4px; display:flex; align-items:center;";
+                rowLabel.style.cssText = "font-size:14px; color:var(--text-secondary); padding:4px 0; display:flex; align-items:center;";
                 rowLabel.textContent = slot.charAt(0).toUpperCase() + slot.slice(1);
                 table.appendChild(rowLabel);
 
@@ -367,8 +371,8 @@ var SymptomAnalytics = {
                     var cell = document.createElement("div");
                     var val = hm.grid[si][di];
                     var intensity = val / maxVal;
-                    var bg = val > 0 ? "rgba(239, 68, 68, " + (0.2 + intensity * 0.6) + ")" : "var(--bg-inset)";
-                    cell.style.cssText = "text-align:center; padding:8px 4px; border-radius:4px; font-size:12px; font-weight:600; background:" + bg + "; color:" + (val > 0 ? "var(--text-primary)" : "var(--text-muted)") + ";";
+                    var bg = val > 0 ? "rgba(90, 143, 252, " + (0.25 + intensity * 0.5) + ")" : "var(--bg-inset)";
+                    cell.style.cssText = "text-align:center; padding:6px 4px; border-radius:4px; font-size:14px; font-weight:600; min-height:32px; background:" + bg + "; color:" + (val > 0 ? "var(--text-primary)" : "var(--text-muted)") + ";";
                     cell.textContent = val > 0 ? val : "";
                     table.appendChild(cell);
                 }
@@ -391,23 +395,24 @@ var SymptomAnalytics = {
         sub.textContent = "Which symptoms flare together (within 1-2 days)";
         card.appendChild(sub);
 
-        // Pairs list
-        (corr.pairs || []).forEach(function(pair) {
+        // Pairs list. Two symptoms that never came together are not listed.
+        var pairs = (corr.pairs || []).filter(function(pair) { return Math.round(pair.jaccard * 100) > 0; });
+        if (!pairs.length) sub.textContent = "No two symptoms were logged within 1-2 days of each other.";
+        pairs.forEach(function(pair) {
             var row = document.createElement("div");
-            row.style.cssText = "display:flex; align-items:center; gap:12px; padding:10px; background:var(--bg-inset); border-radius:8px; margin-bottom:8px;";
+            row.style.cssText = "display:flex; flex-wrap:wrap; align-items:center; gap:2px 12px; padding:10px 14px; background:var(--bg-inset); border-radius:8px; margin-bottom:8px;";
 
             var names = document.createElement("div");
-            names.style.cssText = "font-weight:600; color:var(--text-primary); flex:1;";
+            names.style.cssText = "font-weight:600; color:var(--text-primary); flex:1 1 220px;";
             names.textContent = pair.symptom_a + " ↔ " + pair.symptom_b;
 
             var score = document.createElement("div");
             var pct = Math.round(pair.jaccard * 100);
-            var color = pct > 50 ? "#ef4444" : pct > 30 ? "#eab308" : "#22c55e";
-            score.style.cssText = "font-weight:700; color:" + color + ";";
+            score.style.cssText = "font-weight:600; color:var(--text-primary);";
             score.textContent = pct + "% overlap";
 
             var lag = document.createElement("div");
-            lag.style.cssText = "font-size:12px; color:var(--text-muted);";
+            lag.style.cssText = "font-size:14px; color:var(--text-muted);";
             lag.textContent = pair.avg_lag_days !== null ? "avg " + pair.avg_lag_days + " days apart" : "";
 
             row.appendChild(names);
@@ -420,7 +425,10 @@ var SymptomAnalytics = {
     // ── Trigger Chart ───────────────────────────────────
 
     _renderTriggerChart: function(parent) {
-        var triggers = this._data.trigger_analysis || [];
+        // "None identified" and "unknown" say that there was no trigger
+        var triggers = (this._data.trigger_analysis || []).filter(function(t) {
+            return !/^(none|no|unknown|unclear|n\/?a|not sure)\b/i.test(t.trigger);
+        });
         if (triggers.length === 0) return;
 
         var card = this._makeCard("Top Triggers", parent);
@@ -433,23 +441,23 @@ var SymptomAnalytics = {
 
         triggers.slice(0, 8).forEach(function(t) {
             var row = document.createElement("div");
-            row.style.cssText = "display:flex; align-items:center; gap:12px; margin-bottom:6px;";
+            row.style.cssText = "display:flex; align-items:center; gap:12px; margin-bottom:8px;";
 
             var label = document.createElement("div");
-            label.style.cssText = "width:140px; font-size:13px; color:var(--text-primary); text-align:right; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;";
+            label.style.cssText = "flex:0 0 38%; max-width:240px; font-size:14px; line-height:1.3; color:var(--text-primary);";
             label.textContent = t.trigger;
 
             var barBg = document.createElement("div");
-            barBg.style.cssText = "flex:1; height:20px; background:var(--bg-inset); border-radius:10px; overflow:hidden;";
+            barBg.style.cssText = "flex:1; height:12px; background:var(--bg-inset); border-radius:4px; overflow:hidden;";
 
             var barFill = document.createElement("div");
             var w = Math.max(5, (t.count / maxCount) * 100);
-            barFill.style.cssText = "height:100%; width:" + w + "%; background:var(--accent-primary); border-radius:10px; transition:width 0.3s;";
+            barFill.style.cssText = "height:100%; width:" + w + "%; background:var(--accent-primary); border-radius:0 4px 4px 0;";
 
             barBg.appendChild(barFill);
 
             var count = document.createElement("div");
-            count.style.cssText = "width:30px; font-size:12px; color:var(--text-muted); text-align:right;";
+            count.style.cssText = "width:30px; font-size:14px; color:var(--text-secondary); text-align:right;";
             count.textContent = t.count + "×";
 
             row.appendChild(label);
@@ -536,8 +544,9 @@ var SymptomAnalytics = {
         // Source badge
         if (data.source) {
             var badge = document.createElement("div");
-            badge.style.cssText = "text-align:right; font-size:11px; color:var(--text-muted); margin-top:8px;";
-            badge.textContent = "Source: " + data.source;
+            badge.style.cssText = "text-align:right; font-size:13px; color:var(--text-muted); margin-top:8px;";
+            badge.textContent = data.source === "rule_based"
+                ? "Found by fixed rules on this Mac, without an AI model" : "Found by the AI model on this Mac";
             container.appendChild(badge);
         }
     },
