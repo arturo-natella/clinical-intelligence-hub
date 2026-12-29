@@ -22,6 +22,7 @@ Results feed into:
 """
 
 import logging
+import re
 from typing import Optional
 
 logger = logging.getLogger("CIH-Pharmacogenomics")
@@ -485,6 +486,44 @@ PHENOTYPE_ALIASES = {
 }
 
 
+def _whole_words(alias: str) -> str:
+    """A pattern for the alias standing on its own: "um" is also in "serum"."""
+    before = r"(?<!\w)" if alias[0].isalnum() else ""
+    after = r"(?!\w)" if alias[-1].isalnum() else ""
+    return before + re.escape(alias) + after
+
+
+_TYPE_PATTERNS = {
+    key: re.compile("|".join(map(_whole_words, aliases)))
+    for key, aliases in PHENOTYPE_ALIASES.items()
+}
+_STATED_NORMAL = re.compile(r"\W*(normal|extensive|negative|not detected|non-?carrier)\b")
+_TESTED_NEGATIVE = re.compile(r"\b(not detected|negative for)\b|\bnegative\W*$")
+
+
+def gene_result_types(result: dict) -> list[str]:
+    """The risk types a gene result names (keys of PHENOTYPE_ALIASES).
+
+    None for a normal or negative result. The stated phenotype counts first, then
+    the variant and its significance, then the explaining text. The gene's own
+    types come before all others, which only label the gene on the map.
+    """
+    stated, variant, significance, explained = (
+        (result.get(field) or "").lower().strip()
+        for field in ("phenotype", "variant", "clinical_significance", "implications")
+    )
+    if _STATED_NORMAL.match(stated) or any(map(_TESTED_NEGATIVE.search, (variant, significance))):
+        return []
+
+    own = PGX_INTERACTIONS.get((result.get("gene") or "").strip().upper(), {})
+    for types in (own, _TYPE_PATTERNS):
+        for text in (stated, f"{variant} {significance}", explained):
+            named = [key for key in types if _TYPE_PATTERNS[key].search(text)]
+            if named:
+                return named
+    return []
+
+
 class PharmacogenomicEngine:
     """
     Scans patient's genetic variants + active medications for
@@ -675,28 +714,10 @@ class PharmacogenomicEngine:
             if not gene:
                 continue
 
-            # Build a text blob to match against phenotype aliases
-            phenotype_text = " ".join([
-                (variant.get("phenotype") or ""),
-                (variant.get("variant") or ""),
-                (variant.get("clinical_significance") or ""),
-                (variant.get("implications") or ""),
-            ]).lower().strip()
-
-            if not phenotype_text:
-                continue
-
-            # Try to match against known phenotype aliases
-            for pheno_key, aliases in PHENOTYPE_ALIASES.items():
-                for alias in aliases:
-                    if alias in phenotype_text:
-                        # Build display name
-                        display = variant.get("phenotype") or pheno_key.replace("_", " ").title()
-                        profiles.append((gene, pheno_key, display))
-                        break
-                else:
-                    continue
-                break  # Found a match for this variant
+            types = gene_result_types(variant)
+            if types:
+                display = variant.get("phenotype") or types[0].replace("_", " ").title()
+                profiles.append((gene, types[0], display))
 
         return profiles
 

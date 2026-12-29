@@ -701,6 +701,7 @@ class InteractionTimelineAnalyzer:
         try:
             from src.analysis.diagnostic_engine.pharmacogenomics import (
                 PGX_INTERACTIONS,
+                gene_result_types,
             )
         except ImportError:
             logger.warning("InteractionTimeline: pharmacogenomics module not available")
@@ -715,31 +716,13 @@ class InteractionTimelineAnalyzer:
                     continue
 
                 patient_gene = pgx_map[gene]
+                patient_types = gene_result_types(patient_gene)
 
                 for phenotype_key, profile in profiles.items():
                     affected_drugs = [d.lower() for d in profile["drugs_affected"]]
 
                     if any(_drug_matches(drug_lower, ad) for ad in affected_drugs):
-                        # Check if patient phenotype matches this profile
-                        phenotype_text = " ".join([
-                            patient_gene.get("phenotype", ""),
-                            patient_gene.get("variant", ""),
-                            patient_gene.get("clinical_significance", ""),
-                        ]).lower()
-
-                        # Import phenotype aliases for matching
-                        try:
-                            from src.analysis.diagnostic_engine.pharmacogenomics import (
-                                PHENOTYPE_ALIASES,
-                            )
-                            aliases = PHENOTYPE_ALIASES.get(phenotype_key, [])
-                            matched = any(
-                                alias in phenotype_text for alias in aliases
-                            )
-                        except ImportError:
-                            matched = phenotype_key.replace("_", " ") in phenotype_text
-
-                        if matched:
+                        if phenotype_key in patient_types:
                             flags.append({
                                 "gene": gene,
                                 "drug": drug_name,
