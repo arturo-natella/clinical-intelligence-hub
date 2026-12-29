@@ -1,5 +1,7 @@
 """The Word report of the sample patient, read as a person reads it."""
 
+from datetime import date
+
 import docx
 import pytest
 
@@ -12,7 +14,7 @@ from src.ui import app as ui
 @pytest.fixture(scope="module")
 def report(tmp_path_factory):
     path = tmp_path_factory.mktemp("report") / "sample.docx"
-    profile = PatientProfile.model_validate(ui._prepare_demo_for_model(ui._sample_to_open()))
+    profile = PatientProfile.model_validate(ui._prepare_demo_for_model(ui._sample_to_open(date(2025, 12, 20))))
     ReportBuilder().generate(profile, path)
     document = docx.Document(path)
     lines = [p.text for p in document.paragraphs]

@@ -489,10 +489,12 @@ def _matches_builtin_demo_profile(profile: dict | None) -> bool:
     if not isinstance(profile, dict):
         return False
 
+    # Its days move on with the years, so a copy opened in an earlier year counts too.
+    opened = [_sample_to_open(date(year, 12, 31)) for year in range(2025, date.today().year + 1)]
     return any(
         profile.get("demographics") == sample.get("demographics")
         and profile.get("clinical_timeline") == sample.get("clinical_timeline")
-        for sample in (_build_demo_profile(), _sample_to_open())
+        for sample in (_build_demo_profile(), *opened)
     )
 
 def _merge_pipeline_snapshot(snapshot):
@@ -1072,8 +1074,25 @@ _SAMPLE_GENE_TEXTS = {
 }
 
 
-def _sample_to_open() -> dict:
+def _years_later(value, years: int):
+    """The value with every day, and every month named with its year, moved on by whole years."""
+    if isinstance(value, dict):
+        return {key: _years_later(item, years) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_years_later(item, years) for item in value]
+    if not isinstance(value, str):
+        return value
+    if re.fullmatch(r"20\d\d-\d\d-\d\d(T.*)?", value):
+        return f"{int(value[:4]) + years}{value[4:]}"
+    return re.sub(r"\b((?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]* )(20\d\d)\b",
+                  lambda found: f"{found[1]}{int(found[2]) + years}", value)
+
+
+def _sample_to_open(today: date | None = None) -> dict:
     """The sample patient with every column filled that the pages and the report show.
+
+    Its last entry, written for December 12, 2025, falls on the latest December 12
+    there has been, so the sample always shows recent symptoms and tests.
 
     _build_demo_profile keeps its old names and texts: a sample an older release
     saved by mistake is recognized by comparing it with that word for word.
@@ -1089,6 +1108,11 @@ def _sample_to_open() -> dict:
     # These quote trials and guidelines; the page and the report call them Reddit posts.
     sample["analysis"]["community_insights"] = [
         i for i in sample["analysis"]["community_insights"] if i.get("subreddit")]
+    today = today or date.today()
+    years = max(0, today.year - 2025 - ((today.month, today.day) < (12, 12)))
+    papers = sample["analysis"].pop("literature")
+    sample = _years_later(sample, years)
+    sample["analysis"]["literature"] = papers
     return sample
 
 
