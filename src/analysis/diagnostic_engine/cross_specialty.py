@@ -19,7 +19,9 @@ Results feed into:
 import logging
 from typing import Optional
 
+from src.analysis.crossdisc_merge import dismissal_key
 from src.analysis.diagnostic_engine.evidence_match import (
+    Evidence,
     build_evidence,
     is_specific_symptom,
 )
@@ -190,8 +192,8 @@ SYSTEMIC_DISEASE_TRIADS = {
         "diagnostic_source": (
             "Valent et al., Proposed Diagnostic Algorithm for MCAS "
             "(J Allergy Clin Immunol Pract 2019;7:1125-1133); "
-            "Akin et al., MCAS Consensus Criteria (J Allergy Clin "
-            "Immunol 2010;126:1099-1104)"
+            "Akin et al., Proposed Diagnostic Criteria for MCAS "
+            "(J Allergy Clin Immunol 2010;126:1099-1104)"
         ),
     },
     "POTS (Postural Orthostatic Tachycardia Syndrome)": {
@@ -399,9 +401,9 @@ SYSTEMIC_DISEASE_TRIADS = {
             "hyperthyroid symptoms."
         ),
         "diagnostic_source": (
-            "ATA/AACE Guidelines for Hyperthyroidism and Thyrotoxicosis "
-            "(Thyroid 2016;26:1343-1421); EUGOGO Consensus Statement "
-            "on Graves' Orbitopathy (Eur J Endocrinol 2016;174:G1-G39)"
+            "ATA Guidelines for Hyperthyroidism and Thyrotoxicosis "
+            "(Thyroid 2016;26:1343-1421); ETA/EUGOGO Guidelines for the "
+            "Management of Graves' Orbitopathy (Eur Thyroid J 2016;5:9-26)"
         ),
     },
     "Inflammatory Bowel Disease (IBD)": {
@@ -445,7 +447,8 @@ SYSTEMIC_DISEASE_TRIADS = {
         ),
         "diagnostic_source": (
             "2022 ACR/EULAR Classification Criteria for ANCA-Associated "
-            "Vasculitis (Ann Rheum Dis 2022;81:1616-1625); Revised "
+            "Vasculitis: EGPA, GPA, and MPA (Ann Rheum Dis 2022;81:"
+            "309-314, 315-320, 321-326); Revised "
             "Chapel Hill Consensus Conference Nomenclature (Arthritis "
             "Rheum 2013;65:1-11)"
         ),
@@ -469,8 +472,8 @@ SYSTEMIC_DISEASE_TRIADS = {
         "diagnostic_source": (
             "Fourth International Workshop on Asymptomatic Primary "
             "Hyperparathyroidism (J Clin Endocrinol Metab 2014;99:"
-            "3580-3594); AAES Guidelines for Definitive Management "
-            "(Ann Surg 2016;264:919-929)"
+            "3580-3594); AAES Guidelines for Definitive Management of "
+            "Primary Hyperparathyroidism (JAMA Surg 2016;151:959-968)"
         ),
     },
     "Systemic Sclerosis (Scleroderma)": {
@@ -516,7 +519,7 @@ SYSTEMIC_DISEASE_TRIADS = {
             "depression, and a hematologist sees anemia."
         ),
         "diagnostic_source": (
-            "BMJ Best Practice: Vitamin B12 Deficiency (2024); "
+            "BMJ Best Practice: Vitamin B12 Deficiency; "
             "Langan RC, Goodbred AJ, Vitamin B12 Deficiency: "
             "Recognition and Management (Am Fam Physician 2017;"
             "96:384-389)"
@@ -585,7 +588,7 @@ SYSTEMIC_DISEASE_TRIADS = {
         ),
         "diagnostic_source": (
             "AASM Clinical Practice Guideline for Diagnostic Testing "
-            "for OSA (J Clin Sleep Med 2017;13:479-504); AHA/ACC "
+            "for OSA (J Clin Sleep Med 2017;13:479-504); AHA "
             "Scientific Statement on Sleep Apnea and CV Disease "
             "(Circulation 2021;144:e56-e67)"
         ),
@@ -612,8 +615,8 @@ SYSTEMIC_DISEASE_TRIADS = {
         "diagnostic_source": (
             "Darnell RB, Posner JB, Paraneoplastic Syndromes (NEJM "
             "2003;349:1543-1554); Graus F et al., Updated Diagnostic "
-            "Criteria for Paraneoplastic Neurological Syndromes "
-            "(Neurology 2021;96:e1-e14)"
+            "Criteria for Paraneoplastic Neurologic Syndromes "
+            "(Neurol Neuroimmunol Neuroinflamm 2021;8:e1014)"
         ),
     },
 
@@ -738,7 +741,7 @@ SYSTEMIC_DISEASE_TRIADS = {
         "diagnostic_source": (
             "Endocrine Society Clinical Practice Guideline: "
             "Pheochromocytoma and Paraganglioma (J Clin Endocrinol "
-            "Metab 2014;99:1915-1942; updated 2024)"
+            "Metab 2014;99:1915-1942)"
         ),
     },
 
@@ -808,9 +811,7 @@ SYSTEMIC_DISEASE_TRIADS = {
             "dismissed or misdiagnosed across multiple specialists."
         ),
         "diagnostic_source": (
-            "Budapest Criteria for CRPS (Pain 2010;150:268-274); "
-            "Harden RN et al., Validation of Proposed Diagnostic "
-            "Criteria (Pain Med 2010;11:1257-1268)"
+            "Budapest Criteria for CRPS (Pain 2010;150:268-274)"
         ),
     },
 
@@ -835,7 +836,8 @@ SYSTEMIC_DISEASE_TRIADS = {
         "diagnostic_source": (
             "AGS Beers Criteria for Potentially Inappropriate "
             "Medication Use in Older Adults (J Am Geriatr Soc 2023;"
-            "71:2052-2095); STOPP/START Criteria v3 (Age Ageing 2023)"
+            "71:2052-2081); STOPP/START Criteria v3 (Eur Geriatr Med "
+            "2023;14:625-632)"
         ),
     },
 
@@ -858,8 +860,8 @@ SYSTEMIC_DISEASE_TRIADS = {
             "be celiac disease, Crohn's, or pancreatic insufficiency."
         ),
         "diagnostic_source": (
-            "AGA Clinical Practice Update on Small Intestinal "
-            "Malabsorption (Gastroenterology 2021;160:1163-1174)"
+            "Nikaki K, Gupte GL, Assessment of Intestinal Malabsorption "
+            "(Best Pract Res Clin Gastroenterol 2016;30:225-235)"
         ),
     },
 
@@ -997,7 +999,7 @@ class CrossSpecialtyEngine:
                     "threshold": threshold,
                     "diagnostic_source": profile.get("diagnostic_source", ""),
                     "evidence_source": (
-                        f"Validated systemic disease pattern database "
+                        f"Systemic disease pattern database "
                         f"({len(SYSTEMIC_DISEASE_TRIADS)} clinically documented "
                         f"multi-specialty conditions)"
                     ),
@@ -1098,12 +1100,12 @@ class CrossSpecialtyEngine:
     # ── PubMed Client ──────────────────────────────────────
 
     def _get_pubmed_client(self):
-        """Get PubMed client for citation verification. Returns None on failure."""
+        """Get PubMed client for the article search. Returns None on failure."""
         try:
             from src.validation.pubmed import PubMedClient
             return PubMedClient()
         except Exception:
-            logger.debug("PubMed client unavailable for verification")
+            logger.debug("PubMed client unavailable")
             return None
 
     # ── Local Pattern Discovery ───────────────────────────
@@ -1123,12 +1125,17 @@ class CrossSpecialtyEngine:
         corpus_summary = ", ".join(set(corpus))[:3000]
         already_found = [a["disease"] for a in existing_alerts]
 
+        # The model can't look anything up, so it isn't asked for sources: it
+        # makes them up. Try a new wording on a long record, with its findings
+        # in many orders: some made medgemma:4b answer nothing 1 time in 3.
         prompt = (
             "You are a cross-specialty medical analyst. Below are clinical "
             "findings from a patient's records. Identify any SYSTEMIC diseases "
             "or cross-specialty connections that span multiple specialties \u2014 "
             "conditions where different doctors might each see one piece but "
             "miss the big picture.\n\n"
+            "Work only from these findings, and do not name guidelines, "
+            "studies, journals or organizations.\n\n"
             f"Patient findings: {corpus_summary}\n\n"
             f"Already identified: {', '.join(already_found) or 'none'}\n\n"
             "Return ONLY conditions NOT already identified. For each, provide:\n"
@@ -1137,20 +1144,11 @@ class CrossSpecialtyEngine:
             "- evidence: which patient findings support this (array of strings)\n"
             "- description: plain English explanation written at a 6th grade "
             "reading level. Start with 'Here\u2019s something we found.' and "
-            "explain what it means in simple terms.\n"
-            "- sources: array of specific medical sources you drew from. "
-            "REQUIRED. Must be real, verifiable sources such as:\n"
-            "  * Clinical practice guidelines (ADA, ACC/AHA, CPIC, USPSTF, KDIGO, etc.)\n"
-            "  * Peer-reviewed journals (NEJM, JAMA, Lancet, BMJ, etc.)\n"
-            "  * Medical reference databases (UpToDate, DynaMed)\n"
-            "  * Standard medical criteria (DSM-5, Rome IV, ACR criteria, etc.)\n"
-            "- evidence_strength: 'strong' (RCTs, meta-analyses, major guidelines), "
-            "'moderate' (cohort studies, smaller guidelines), or "
-            "'emerging' (case series, expert opinion)\n\n"
+            "explain what it means in simple terms.\n\n"
             "Return as JSON array. If nothing new found, return [].\n"
             "CRITICAL: Only suggest conditions with genuine clinical basis "
             "in the patient's data. Every suggestion MUST include at least "
-            "one citable medical source. Do NOT speculate or fabricate sources."
+            "one of the patient findings above."
         )
 
         try:
@@ -1170,27 +1168,31 @@ class CrossSpecialtyEngine:
             if not suggestions:
                 return []
             ai_alerts = []
+            told = {dismissal_key(name) for name in already_found}
+            records = Evidence(labs=[], text_entries=corpus)
 
-            # PubMed verification — check if real literature supports
-            # each local-model suggestion (filters to reviews + trials only)
+            # PubMed search: finds review articles on the condition. It checks
+            # neither the suggestion nor whether it fits this patient.
             pubmed = self._get_pubmed_client()
 
             for s in suggestions[:3]:  # Cap at 3 AI-discovered conditions
                 if not isinstance(s, dict):
                     continue
                 disease = s.get("disease", "")
-                if not disease or disease in already_found:
+                # Told about "Lupus (SLE)", it may answer "lupus". That is a
+                # repeat, not a second opinion.
+                if not disease or dismissal_key(disease) in told:
                     continue
 
-                sources = s.get("sources", [])
-                strength = s.get("evidence_strength", "moderate")
-                source_text = (
-                    ", ".join(sources) if sources
-                    else "Local pattern analysis"
-                )
+                # The map shows this list as found in the records, so keep only
+                # what is in them. The model can put a source here as well.
+                listed = s.get("evidence") or []
+                evidence = [
+                    item for item in ([listed] if isinstance(listed, str) else listed)
+                    if records.match_symptom(str(item).strip(" ."))
+                ]
 
-                # ── PubMed Verification ──────────────────────
-                pubmed_verified = False
+                pubmed_verified = False  # True only means the search found articles
                 pubmed_citations = []
                 if pubmed:
                     specialties = s.get("specialties", [])
@@ -1212,7 +1214,7 @@ class CrossSpecialtyEngine:
                             ]
                     except Exception as e:
                         logger.debug(
-                            "PubMed verification failed (error_type=%s)",
+                            "PubMed search failed (error_type=%s)",
                             type(e).__name__,
                         )
 
@@ -1223,13 +1225,11 @@ class CrossSpecialtyEngine:
                     "specialties": s.get("specialties", []),
                     "severity": "moderate",
                     "description": s.get("description", ""),
-                    "matched_symptoms": s.get("evidence", []),
+                    "matched_symptoms": evidence,
                     "matched_labs": [],
-                    "total_hits": len(s.get("evidence", [])),
+                    "total_hits": len(evidence),
                     "total_possible": 0,
                     "threshold": 0,
-                    "evidence_source": source_text,
-                    "evidence_strength": strength,
                     "pubmed_verified": pubmed_verified,
                     "pubmed_citations": pubmed_citations,
                     "recommendation": (

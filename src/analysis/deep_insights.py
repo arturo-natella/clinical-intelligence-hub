@@ -40,7 +40,7 @@ INSIGHT_ENGINE_VERSIONS = {
     "biomarker_cascades": 2,
     "pgx_collisions": 1,
     "trajectories": 2,
-    "cross_specialty": 2,
+    "cross_specialty": 3,
 }
 
 
