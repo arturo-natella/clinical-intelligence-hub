@@ -716,7 +716,10 @@ class PharmacogenomicEngine:
 
             types = gene_result_types(variant)
             if types:
-                display = variant.get("phenotype") or types[0].replace("_", " ").title()
+                # One copy of the SLCO1B1 variant lowers the function, two make it poor; the rule covers both.
+                display = variant.get("phenotype") or (
+                    "Decreased or poor function" if types[0] == "poor_transporter"
+                    else types[0].replace("_", " ").title())
                 profiles.append((gene, types[0], display))
 
         return profiles

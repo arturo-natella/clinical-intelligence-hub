@@ -34,6 +34,10 @@ from src.standardization.record_categories import (
 logger = logging.getLogger("CIH-VisitPrep")
 
 
+def _episodes(count: int) -> str:
+    return f"{count} episode" if count == 1 else f"{count} episodes"
+
+
 class VisitPrepGenerator:
     """Builds a structured visit prep from profile data."""
 
@@ -428,7 +432,7 @@ class VisitPrepGenerator:
                 result["average"] = avg
                 result["summary"] = (
                     f"Average {claim} level {avg}/5 "
-                    f"across {len(nums)} episodes"
+                    f"across {_episodes(len(nums))}"
                 )
                 # Verdict
                 if avg < 2.0:
@@ -453,7 +457,7 @@ class VisitPrepGenerator:
                 result["no_percentage"] = no_pct
                 result["summary"] = (
                     f"{claim}: Yes {yes_count}, No {no_count} "
-                    f"({no_pct}% No across {total} episodes)"
+                    f"({no_pct}% No across {_episodes(total)})"
                 )
                 if no_pct > 70:
                     result["verdict"] = "Strongly contradicts"
@@ -560,7 +564,7 @@ class VisitPrepGenerator:
             for sym in symptoms:
                 p = doc.add_paragraph()
                 run = p.add_run(
-                    f"{sym['name']} — {sym['episode_count']} episodes, "
+                    f"{sym['name']} — {_episodes(sym['episode_count'])}, "
                     f"severity: {sym['dominant_severity'].upper()}"
                 )
                 run.bold = True

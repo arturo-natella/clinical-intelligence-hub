@@ -1086,6 +1086,9 @@ def _sample_to_open() -> dict:
                     item[new] = item[old]
     for gene in sample["clinical_timeline"]["genetics"]:
         gene["implications"] = _SAMPLE_GENE_TEXTS.get(gene["gene"], gene["implications"])
+    # These quote trials and guidelines; the page and the report call them Reddit posts.
+    sample["analysis"]["community_insights"] = [
+        i for i in sample["analysis"]["community_insights"] if i.get("subreddit")]
     return sample
 
 
@@ -3882,7 +3885,7 @@ def _prepare_demo_for_model(data: dict) -> dict:
         raw_cat = flag.get("category", "")
         flag["category"] = flag_category_map.get(raw_cat, "lab_threshold")
         if "description" not in flag:
-            flag["description"] = flag.get("title", "")
+            flag["description"] = flag.get("detail") or flag.get("title", "")
         if isinstance(flag.get("evidence"), list):
             flag["evidence"] = [
                 e.get("value", str(e)) if isinstance(e, dict) else str(e)
@@ -3896,10 +3899,10 @@ def _prepare_demo_for_model(data: dict) -> dict:
         if "source" not in interaction:
             interaction["source"] = interaction.get("evidence_source", "Clinical database")
 
-    # Community insights: add required fields
-    for insight in analysis.get("community_insights", []):
-        if "subreddit" not in insight:
-            insight["subreddit"] = insight.get("source", "r/medicine")
+    # Community insights: the report says patients wrote these on Reddit, so only
+    # what names its subreddit belongs there. Add the other required fields.
+    analysis["community_insights"] = [i for i in analysis.get("community_insights", []) if i.get("subreddit")]
+    for insight in analysis["community_insights"]:
         if "description" not in insight:
             insight["description"] = insight.get("summary", insight.get("title", ""))
         if "upvote_count" not in insight:

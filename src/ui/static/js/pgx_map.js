@@ -82,7 +82,7 @@ var PgxMap = {
             var genesStat = document.createElement("span");
             genesStat.className = "pgx-summary-stat";
             var geneCount = summary.total_genes_tested || 0;
-            genesStat.textContent = geneCount + " gene" + (geneCount === 1 ? "" : "s") + " tested";
+            genesStat.textContent = geneCount + " gene" + (geneCount === 1 ? "" : "s") + " on this map";
             summaryBar.appendChild(genesStat);
 
             if (summary.total_collisions > 0) {
