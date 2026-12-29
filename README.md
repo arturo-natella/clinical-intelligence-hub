@@ -78,7 +78,7 @@ Use the sidebar to switch between views:
 | **Genetics** | Genetic markers with pharmacogenomic significance |
 | **Flags** | All clinical findings sorted by severity (critical/high/moderate/low) with evidence cards |
 | **Cross-Disciplinary** | Force-directed graph showing connections between findings across specialties — what individual doctors miss |
-| **Community** | Reddit community pattern detection (clearly labeled as anecdotal, unverified) |
+| **Community** | Links that open Reddit's own search for each condition and medicine (clearly labeled as unverified). Showing posts in the app needs Reddit's approval |
 | **Alerts** | Monitoring alerts from daily/weekly checks for new research and drug safety updates |
 | **Report** | Generate and download a Word document report with provenance-traced citations |
 

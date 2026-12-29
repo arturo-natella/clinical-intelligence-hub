@@ -33,7 +33,7 @@ const element = () => ({
 });
 const list = element(), card = element();
 const page = vm.createContext({
-    console: {error() {}}, window: {addEventListener() {}}, performance: {now: () => clock},
+    console: {error() {}}, window: {addEventListener() {}, scrollTo() {}}, performance: {now: () => clock},
     EventSource: class { close() {} },
     document: {
         addEventListener() {}, createElement: element, querySelectorAll: () => [],

@@ -632,6 +632,7 @@ var App = {
     _activeView: "dashboard",
 
     navigateTo: function(view) {
+        var another = App._activeView !== view;
         App._activeView = view;
         // Hide all views
         var views = document.querySelectorAll(".view");
@@ -640,6 +641,8 @@ var App = {
         // Show target view
         var target = $("view-" + view);
         if (target) target.classList.add("active");
+        // Another page starts at its top; news about the same page moves nothing
+        if (another) window.scrollTo({ top: 0, behavior: "instant" });
 
         // Update active sidebar item
         var items = document.querySelectorAll(".sidebar-item[data-view]");
@@ -1458,13 +1461,15 @@ var App = {
             // ── Flags — donut by severity + stacked bar ───────
             if (data.flags_by_severity && hasDC) {
                 var sevSegs = [];
-                var sevOrder = ["critical", "high", "moderate", "low"];
+                // A result outside its range has no severity: nobody has rated it
+                var sevCounts = Object.assign({}, data.flags_by_severity, { outside: data.flags_outside_range || 0 });
+                var sevOrder = ["critical", "high", "moderate", "low", "outside"];
                 for (var sv = 0; sv < sevOrder.length; sv++) {
                     var key = sevOrder[sv];
-                    if (data.flags_by_severity[key] > 0) {
+                    if (sevCounts[key] > 0) {
                         sevSegs.push({
-                            label: key.charAt(0).toUpperCase() + key.slice(1),
-                            value: data.flags_by_severity[key],
+                            label: key === "outside" ? "Outside range" : key.charAt(0).toUpperCase() + key.slice(1),
+                            value: sevCounts[key],
                             color: DashboardCharts.severity[key],
                         });
                     }
@@ -1475,7 +1480,7 @@ var App = {
                         centerText: data.flags_count,
                         centerLabel: "flags",
                     });
-                    DashboardCharts.renderSeverityBar("dash-flags-severity-bar", data.flags_by_severity);
+                    DashboardCharts.renderSeverityBar("dash-flags-severity-bar", sevCounts);
                 }
             }
 
@@ -1491,6 +1496,8 @@ var App = {
                     urgencyEl.classList.add("is-critical");
                 } else if (highCount > 0) {
                     urgencyMsg = highCount + " finding" + (highCount > 1 ? "s" : "") + " worth discussing at your next visit.";
+                } else if (data.flags_outside_range > 0) {
+                    urgencyMsg = "Results outside their range are not rated here. Ask your doctor what they mean.";
                 } else if (data.flags_count > 0) {
                     urgencyMsg = "No urgent findings. Review the rest at your convenience.";
                 }
@@ -1550,7 +1557,7 @@ var App = {
                         nameCell.textContent = test.title || test.missing_test || "—";
                         nameCell.style.color = "var(--text-primary)";
                         var statusCell = document.createElement("span");
-                        statusCell.textContent = /overdue/i.test(nameCell.textContent) ? "OVERDUE" : "NOT IN RECORDS";
+                        statusCell.textContent = /overdue/i.test([nameCell.textContent].concat(test.evidence || []).join(" ")) ? "OVERDUE" : "NOT IN RECORDS";
                         statusCell.style.cssText = "font-size:12px; font-weight:600; padding:2px 8px; border-radius:4px; background:rgba(240,197,80,0.15); color:#f0c550;";
                         testRow.appendChild(nameCell); testRow.appendChild(statusCell);
                         overdueEl.appendChild(testRow);
@@ -2415,15 +2422,55 @@ var App = {
 
     // ── Community Insights ────────────────────────────
 
+    loadCommunitySearches: async function() {
+        var box = $("community-searches");
+        if (!box) return;
+        var line = function(className, text) {
+            var el = document.createElement("div");
+            el.className = className;
+            el.textContent = text;
+            box.appendChild(el);
+            return el;
+        };
+        try {
+            box.textContent = "Preparing the searches…";
+            var found = await api("/api/community/searches");
+            box.replaceChildren();
+            [["condition", "Your conditions"], ["medicine", "Your medicines, searched with \"side effects\""]].forEach(function(group) {
+                var links = found.links.filter(function(link) { return link.kind === group[0]; });
+                if (!links.length) return;
+                line("community-group", group[1]);
+                var row = line("community-links", "");
+                links.forEach(function(link) {
+                    var a = document.createElement("a");
+                    a.className = "btn btn-outline btn-sm";
+                    a.href = link.url;
+                    a.target = "_blank";
+                    a.rel = "noopener noreferrer";
+                    a.textContent = link.name + " ↗";
+                    a.setAttribute("aria-label", "Search Reddit for " + link.name + " (opens in your browser)");
+                    row.appendChild(a);
+                });
+            });
+            if (!found.links.length && !found.left_out) {
+                line("community-text", "No current conditions or medicines are in your records yet.");
+            }
+            if (found.left_out) {
+                line("community-text", (found.left_out === 1 ? "1 entry has" : found.left_out + " entries have")
+                    + " no link, because the name may contain a person or a place.");
+            }
+        } catch (e) {
+            box.textContent = "The searches could not be prepared. Open this page again to try once more.";
+        }
+    },
+
     loadCommunity: async function() {
         try {
             var insights = await api("/api/community");
+            App.loadCommunitySearches();
             var container = $("community-list");
-
-            if (!insights.length) {
-                safeSetHtml(container, '<div style="color:var(--text-muted); text-align:center; padding:40px;">No community insights found</div>');
-                return;
-            }
+            $("community-reports").hidden = !insights.length;
+            if (!insights.length) return;
 
             var html = "";
             for (var i = 0; i < insights.length; i++) {
@@ -3953,108 +4000,51 @@ var Tracker = {
 var Timeline = {
     events: [],
     currentFilter: "all",
-    currentView: "flow", // "flow" (D3 swim-lane) or "list" (legacy)
 
     load: async function() {
         try {
             Timeline.events = await api("/api/timeline");
-            for (var i = 0; i < Timeline.events.length; i++) {
-                Timeline.events[i]._timelineKey = Timeline.events[i].event_key || (
-                    (Timeline.events[i].type || "event") + ":" + (Timeline.events[i].date || "") + ":" + i
-                );
-            }
             Timeline.render();
-        } catch (e) { /* no data */ }
-    },
-
-    setView: function(view) {
-        Timeline.currentView = view;
-
-        // Update toggle buttons
-        var btns = document.querySelectorAll(".tl-view-btn");
-        for (var i = 0; i < btns.length; i++) {
-            if (btns[i].dataset.tlView === view) {
-                btns[i].classList.add("active");
-            } else {
-                btns[i].classList.remove("active");
-            }
+        } catch (e) {
+            $("timeline-list").textContent = "The timeline could not be loaded. Open this page again to try once more.";
         }
-
-        // Toggle container visibility
-        var flowEl = $("timeline-flow-container");
-        var detailEl = $("timeline-detail-panel");
-        var listEl = $("timeline-list");
-        if (flowEl) flowEl.style.display = view === "flow" ? "" : "none";
-        if (detailEl) detailEl.style.display = view === "flow" ? "" : "none";
-        if (listEl) listEl.style.display = view === "list" ? "" : "none";
-
-        Timeline.render();
     },
 
     filter: function(type) {
         Timeline.currentFilter = type;
-
-        // Update active button
-        var btns = document.querySelectorAll(".timeline-filter");
-        for (var i = 0; i < btns.length; i++) {
-            if (btns[i].dataset.type === type) {
-                btns[i].classList.add("active");
-            } else {
-                btns[i].classList.remove("active");
-            }
-        }
-
         Timeline.render();
     },
 
-    render: function() {
-        if (Timeline.currentView === "flow") {
-            Timeline._renderFlow();
-        } else {
-            Timeline._renderList();
-        }
-    },
-
-    _renderFlow: function() {
-        if (typeof TimelineFlow !== "undefined" && Timeline.events.length) {
-            TimelineFlow.init(Timeline.events, Timeline.currentFilter);
-        }
-    },
-
-    _renderList: function() {
-        var container = $("timeline-list");
-        var events = Timeline._getFilteredEvents();
-        while (container && container.firstChild) container.removeChild(container.firstChild);
-
-        if (!container) {
-            return;
-        }
-
-        if (!events.length) {
-            var empty = document.createElement("div");
-            empty.style.cssText = "color:var(--text-muted); text-align:center; padding:40px;";
-            empty.textContent = "No events to display.";
-            container.appendChild(empty);
-            return;
-        }
-
-        var list = document.createElement("div");
-        list.className = "timeline-list-view";
-
-        for (var i = 0; i < events.length; i++) {
-            list.appendChild(Timeline._buildListItem(events[i]));
-        }
-        container.appendChild(list);
-    },
-
-    _getFilteredEvents: function() {
-        if (Timeline.currentFilter === "all") {
-            return Timeline.events.slice();
-        }
-
-        return Timeline.events.filter(function(e) {
-            return e.type === Timeline.currentFilter;
+    _found: function() {
+        var words = ($("timeline-search").value || "").toLowerCase().split(/\s+/).filter(Boolean);
+        return Timeline.events.filter(function(event) {
+            var text = [event.title, event.name, event.detail, event.description, event.findings, event.reason,
+                        event.provider, event.facility, event.date].filter(Boolean).join(" ").toLowerCase();
+            return words.every(function(word) { return text.indexOf(word) !== -1; });
         });
+    },
+
+    render: function() {
+        var container = $("timeline-list"), found = Timeline._found();
+        var ofType = function(type) {
+            return type === "all" ? found : found.filter(function(event) { return event.type === type; });
+        };
+        document.querySelectorAll(".timeline-filter").forEach(function(button) {
+            var chosen = button.dataset.type === Timeline.currentFilter;
+            button.textContent = button.dataset.label + " " + ofType(button.dataset.type).length;
+            button.classList.toggle("active", chosen);
+            button.setAttribute("aria-pressed", String(chosen));
+        });
+        var lines = TimelineLines.render(container, ofType(Timeline.currentFilter), {
+            strength: Timeline._strengthAndTime,
+            item: Timeline._buildListItem,
+            details: Timeline._appendListEventDetails,
+        });
+        if (!lines) {
+            container.textContent = Timeline.events.length
+                ? "Nothing matches. Clear the search or choose All."
+                : "Nothing with a date is in your records yet. Add records to see your health timeline.";
+        }
     },
 
     _buildListItem: function(event) {
@@ -4174,13 +4164,13 @@ var Timeline = {
         }
 
         if (event.related_labs && event.related_labs.length) {
-            container.appendChild(Timeline._buildListSectionTitle("Related Labs"));
+            container.appendChild(Timeline._buildListSectionTitle("Labs Around the Same Time"));
             container.appendChild(Timeline._buildTimelineContextList(event.related_labs));
             hasContent = true;
         }
 
         if (event.related_events && event.related_events.length) {
-            container.appendChild(Timeline._buildListSectionTitle("Nearby Context"));
+            container.appendChild(Timeline._buildListSectionTitle("Around the Same Time"));
             container.appendChild(Timeline._buildTimelineContextList(event.related_events));
             hasContent = true;
         }
@@ -4291,42 +4281,17 @@ var Timeline = {
 
     _buildTimelineContextList: function(items) {
         var list = document.createElement("div");
-        list.className = "timeline-context-list";
-
-        for (var i = 0; i < items.length; i++) {
-            var item = items[i];
-            var card = document.createElement("div");
-            card.className = "timeline-context-card";
-
-            var top = document.createElement("div");
-            top.className = "timeline-context-top";
-
-            var title = document.createElement("div");
-            title.className = "timeline-context-title";
-            title.textContent = item.title || "Related entry";
-            top.appendChild(title);
-
-            var date = document.createElement("div");
-            date.className = "timeline-context-date";
+        list.className = "tl-near";
+        items.forEach(function(item) {
+            var row = document.createElement("div");
+            var date = document.createElement("span");
+            date.className = "tl-day";
             date.textContent = formatDate(item.date);
-            top.appendChild(date);
-            card.appendChild(top);
-
-            var type = document.createElement("div");
-            type.className = "timeline-context-meta";
-            type.textContent = (item.type || "event").toUpperCase();
-            card.appendChild(type);
-
-            if (item.detail) {
-                var body = document.createElement("div");
-                body.className = "timeline-context-body";
-                body.textContent = item.detail;
-                card.appendChild(body);
-            }
-
-            list.appendChild(card);
-        }
-
+            var text = document.createElement("span");
+            text.textContent = (item.title || "Related entry") + (item.detail ? ": " + item.detail : "");
+            row.append(date, text);
+            list.appendChild(row);
+        });
         return list;
     },
 

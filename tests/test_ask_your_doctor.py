@@ -149,3 +149,18 @@ def test_opening_the_page_changes_no_record(sample):
     before = copy.deepcopy(profile)
     client.get("/api/flags")
     assert profile == before
+
+
+def test_the_dashboard_counts_what_the_flags_page_lists(monkeypatch):
+    """A lab result outside its range is counted, but as unrated, and adds nothing to the score."""
+    monkeypatch.setattr(ui, "_profile_data", {
+        "analysis": {"flags": [{"title": "Something serious", "severity": "high"}]},
+        "clinical_timeline": {"labs": [
+            {"name": "Glucose", "value": 180, "unit": "mg/dL", "flag": "High", "test_date": "2026-01-02",
+             "reference_low": 70, "reference_high": 100}]}})
+    client = ui.app.test_client()
+    listed, board = client.get("/api/flags").get_json(), client.get("/api/dashboard").get_json()
+    assert len(listed) == board["flags_count"] >= 2
+    assert board["flags_outside_range"] == 1
+    assert sum(board["flags_by_severity"].values()) == board["flags_count"] - 1
+    assert board["risk_score"] == 15
