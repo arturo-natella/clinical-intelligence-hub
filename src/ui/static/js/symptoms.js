@@ -457,7 +457,7 @@ var Symptoms = {
         var existing = (this._data || []).filter(function(s) { return !s.archived; });
         if (existing.length > 0) {
             var subExisting = document.createElement("p");
-            subExisting.style.cssText = "font-size:13px; color:var(--text-muted); margin:0 0 10px 0;";
+            subExisting.style.cssText = "font-size:14px; color:var(--text-secondary); margin:0 0 10px 0;";
             subExisting.textContent = "Quick log to an existing symptom:";
             card.appendChild(subExisting);
 
@@ -499,8 +499,9 @@ var Symptoms = {
         }
 
         // New symptom input with search filtering
-        var newLabel = document.createElement("p");
-        newLabel.style.cssText = "font-size:13px; color:var(--text-muted); margin:0 0 8px 0;";
+        var newLabel = document.createElement("label");
+        newLabel.htmlFor = "wizard-symptom-name";
+        newLabel.style.cssText = "display:block; font-size:14px; color:var(--text-secondary); margin:0 0 8px 0;";
         newLabel.textContent = existing.length > 0
             ? "Track something new:"
             : "What symptom do you want to track?";
@@ -652,6 +653,7 @@ var Symptoms = {
 
         var lbl = document.createElement("label");
         lbl.className = "form-label";
+        lbl.htmlFor = "wizard-doctor-claim";
         lbl.textContent = "What do they say causes it?";
         inputSection.appendChild(lbl);
 
@@ -906,6 +908,7 @@ var Symptoms = {
         timeGroup.className = "form-group";
         var timeLbl = document.createElement("label");
         timeLbl.className = "form-label";
+        timeLbl.htmlFor = "ep-time";
         timeLbl.textContent = "Time of Day";
         timeGroup.appendChild(timeLbl);
         var timeSelect = document.createElement("select");
@@ -930,6 +933,7 @@ var Symptoms = {
         sevGroup.className = "form-group";
         var sevLbl = document.createElement("label");
         sevLbl.className = "form-label";
+        sevLbl.htmlFor = "ep-intensity";
         sevLbl.textContent = "Intensity";
         sevGroup.appendChild(sevLbl);
         var sevSelect = document.createElement("select");
@@ -960,6 +964,7 @@ var Symptoms = {
         endGroup.className = "form-group";
         var endLbl = document.createElement("label");
         endLbl.className = "form-label";
+        endLbl.htmlFor = "ep-end-date";
         endLbl.textContent = "When did it end?";
         endGroup.appendChild(endLbl);
         var endDateInput = document.createElement("input");
@@ -969,7 +974,6 @@ var Symptoms = {
         endGroup.appendChild(endDateInput);
         var ongoingWrap = document.createElement("label");
         ongoingWrap.className = "form-checkbox-label";
-        ongoingWrap.style.cssText = "display:flex; align-items:center; gap:6px; margin-top:6px; cursor:pointer;";
         var ongoingCheck = document.createElement("input");
         ongoingCheck.type = "checkbox";
         ongoingCheck.id = "ep-still-ongoing";
@@ -979,8 +983,6 @@ var Symptoms = {
         };
         ongoingWrap.appendChild(ongoingCheck);
         var ongoingText = document.createElement("span");
-        ongoingText.className = "form-hint";
-        ongoingText.style.margin = "0";
         ongoingText.textContent = "Still ongoing";
         ongoingWrap.appendChild(ongoingText);
         endGroup.appendChild(ongoingWrap);
@@ -997,6 +999,7 @@ var Symptoms = {
         descGroup.className = "form-group";
         var descLbl = document.createElement("label");
         descLbl.className = "form-label";
+        descLbl.htmlFor = "ep-description";
         descLbl.textContent = "What happened?";
         descGroup.appendChild(descLbl);
         var descArea = document.createElement("textarea");
@@ -1015,6 +1018,7 @@ var Symptoms = {
         resolveGroup.className = "form-group";
         var resolveLbl = document.createElement("label");
         resolveLbl.className = "form-label";
+        resolveLbl.htmlFor = "ep-resolution-notes";
         resolveLbl.textContent = "What helped?";
         resolveGroup.appendChild(resolveLbl);
         var resolveArea = document.createElement("textarea");
@@ -1039,6 +1043,7 @@ var Symptoms = {
         medGroup.className = "form-group";
         var medLbl = document.createElement("label");
         medLbl.className = "form-label";
+        medLbl.htmlFor = "ep-linked-medication";
         medLbl.textContent = "Associate with medication (optional)";
         medGroup.appendChild(medLbl);
 
@@ -1138,6 +1143,7 @@ var Symptoms = {
         group.className = "form-group";
         var lbl = document.createElement("label");
         lbl.className = "form-label";
+        lbl.htmlFor = id;
         lbl.textContent = labelText;
         group.appendChild(lbl);
         var input = document.createElement("input");
@@ -1159,20 +1165,21 @@ var Symptoms = {
     _buildCounterInput: function(counter) {
         var div = document.createElement("div");
         div.className = "episode-counter-prompt";
+        var fieldId = "ep-counter-" + counter.counter_id;
 
         var lbl = document.createElement("label");
         lbl.className = "form-label";
+        lbl.htmlFor = fieldId;
         lbl.textContent = (counter.measure_label || counter.doctor_claim);
-
-        var skip = document.createElement("span");
-        skip.className = "counter-skip-link";
-        skip.textContent = " (skip)";
-        lbl.appendChild(skip);
         div.appendChild(lbl);
 
         if (counter.measure_type === "scale") {
+            var row = document.createElement("div");
+            row.className = "counter-scale-row";
+
             var range = document.createElement("input");
             range.type = "range";
+            range.id = fieldId;
             range.min = "1";
             range.max = "5";
             range.value = "3";
@@ -1181,15 +1188,31 @@ var Symptoms = {
 
             var valSpan = document.createElement("span");
             valSpan.className = "counter-scale-value";
-            valSpan.textContent = "3";
+            valSpan.textContent = "3 of 5";
+            range.oninput = function() { valSpan.textContent = this.value + " of 5"; };
 
-            range.oninput = function() { valSpan.textContent = this.value; };
+            // A slider always has a value, so leaving it alone is an answer.
+            // Skipping has to be said, or 3 is saved for nobody's 3.
+            var skip = document.createElement("button");
+            skip.type = "button";
+            skip.className = "btn btn-outline btn-sm counter-skip";
+            skip.textContent = "Skip";
+            skip.setAttribute("aria-pressed", "false");
+            skip.onclick = function() {
+                range.disabled = !range.disabled;
+                skip.textContent = range.disabled ? "Answer" : "Skip";
+                skip.setAttribute("aria-pressed", range.disabled ? "true" : "false");
+                valSpan.textContent = range.disabled ? "Skipped" : range.value + " of 5";
+            };
 
-            div.appendChild(range);
-            div.appendChild(valSpan);
+            row.appendChild(range);
+            row.appendChild(valSpan);
+            row.appendChild(skip);
+            div.appendChild(row);
 
         } else if (counter.measure_type === "yes_no") {
             var sel = document.createElement("select");
+            sel.id = fieldId;
             sel.className = "form-input counter-yesno-input";
             sel.dataset.cid = counter.counter_id;
             var opts = [["", "\u2014 Skip \u2014"], ["yes", "Yes"], ["no", "No"]];
@@ -1204,9 +1227,10 @@ var Symptoms = {
         } else {
             var txt = document.createElement("input");
             txt.type = "text";
+            txt.id = fieldId;
             txt.className = "form-input counter-text-input";
             txt.dataset.cid = counter.counter_id;
-            txt.placeholder = "Notes...";
+            txt.placeholder = "Leave empty to skip";
             div.appendChild(txt);
         }
 
@@ -1241,7 +1265,8 @@ var Symptoms = {
         // Collect counter values
         var scales = document.querySelectorAll(".counter-scale-input");
         for (var i = 0; i < scales.length; i++) {
-            body.counter_values[scales[i].dataset.cid] = parseInt(scales[i].value);
+            if (scales[i].disabled) continue;  // skipped
+            body.counter_values[scales[i].dataset.cid] = parseInt(scales[i].value, 10);
         }
 
         var yesnos = document.querySelectorAll(".counter-yesno-input");
@@ -1492,6 +1517,7 @@ var Symptoms = {
         input.type = "text";
         input.id = "counter-claim-input";
         input.className = "form-input";
+        input.setAttribute("aria-label", h3.textContent);
         input.placeholder = "e.g. stress, anxiety, posture";
         card.appendChild(input);
 

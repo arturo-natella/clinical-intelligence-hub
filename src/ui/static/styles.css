@@ -18,6 +18,9 @@
 /* ── Design Tokens (Amaru Dark) ─────────────────────────── */
 
 :root {
+    /* Native controls (date pickers, checkboxes, lists, scrollbars) draw dark */
+    color-scheme: dark;
+
     /* Background */
     --bg-primary: #0a0a0a;
     --bg-secondary: #141414;
@@ -295,6 +298,7 @@ a, button, input, textarea, select {
     transition: all 0.15s ease;
     display: inline-flex;
     align-items: center;
+    justify-content: center;
     gap: 8px;
 }
 
@@ -788,6 +792,11 @@ a, button, input, textarea, select {
     align-items: center;
     justify-content: center;
     z-index: 1000;
+    /* A dialog taller than the window scrolls: with the auto margin below it
+       starts at the top edge, so its title and its buttons stay in reach. */
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 16px 0;
 }
 
 .modal {
@@ -797,6 +806,7 @@ a, button, input, textarea, select {
     padding: 32px;
     max-width: 400px;
     width: 90%;
+    margin: auto;
     box-shadow: var(--shadow);
 }
 
@@ -807,24 +817,83 @@ a, button, input, textarea, select {
     text-align: center;
 }
 
+.modal > input {
+    margin-bottom: 16px;
+}
+
+/* ── Fields ─────────────────────────────────────────────
+   One look for every field, wherever it stands: in a grid, below one,
+   in a dialog or on a page. */
+
+.form-input,
+.modal input[type="text"],
 .modal input[type="password"],
-.modal input[type="text"] {
+.modal input[type="email"] {
     width: 100%;
-    padding: 12px 16px;
+    min-height: 46px;
+    padding: 10px 14px;
     border-radius: var(--radius-sm);
     border: 1px solid var(--border-muted);
-    background: var(--bg-card);
+    background-color: var(--bg-card);
     color: var(--text-primary);
     font-family: inherit;
     font-size: 16px;
-    margin-bottom: 16px;
-    outline: none;
+    line-height: 1.5;
     transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
-.modal input:focus {
-    border-color: var(--heat);
-    box-shadow: 0 0 0 3px var(--heat-8);
+.form-input::placeholder,
+.modal input::placeholder { color: var(--text-muted); }
+
+.form-input:focus,
+.modal input[type="text"]:focus,
+.modal input[type="password"]:focus,
+.modal input[type="email"]:focus {
+    outline: none;
+    border-color: var(--accent-primary);
+    box-shadow: 0 0 0 3px var(--accent-primary-25);
+}
+
+.form-input:disabled { opacity: 0.5; cursor: not-allowed; }
+
+.form-textarea {
+    min-height: 84px;
+    resize: vertical;
+}
+
+/* The native arrow of a list sits on the border; this one has room. */
+select.form-input {
+    appearance: none;
+    padding-right: 40px;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' fill='none' stroke='%23b8b8b8' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1 1.5l5 5 5-5'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 14px center;
+}
+
+.form-group {
+    display: flex;
+    flex-direction: column;
+    text-align: left;
+}
+
+.form-grid + .form-group,
+.form-group + .form-group { margin-top: 18px; }
+.form-grid > .form-group { margin-top: 0; }
+
+.form-label {
+    display: block;
+    margin-bottom: 6px;
+    font-size: 15px;
+    font-weight: 500;
+    color: var(--text-primary);
+}
+
+input[type="checkbox"],
+input[type="radio"] {
+    width: 18px;
+    height: 18px;
+    flex-shrink: 0;
+    accent-color: var(--accent-primary);
 }
 
 .modal-error {
@@ -2410,11 +2479,6 @@ a, button, input, textarea, select {
     padding: 8px 0;
 }
 
-/* Prevent center-alignment from bleeding into form fields */
-.wizard-card .form-group {
-    text-align: left;
-}
-
 .wizard-card h3 {
     font-size: 18px;
     color: var(--text-primary);
@@ -2453,46 +2517,37 @@ a, button, input, textarea, select {
     text-align: left;
 }
 
-.form-grid .form-group {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-}
-
 .form-grid .form-group.full-width {
     grid-column: 1 / -1;
 }
 
-.form-grid label {
-    font-size: 13px;
-    font-weight: 500;
-    color: var(--text-secondary);
+/* Choices in the symptom and counter wizards */
+.wizard-choice-group {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 10px;
 }
 
-.form-grid input,
-.form-grid select,
-.form-grid textarea {
-    padding: 10px 12px;
-    border-radius: 8px;
+.wizard-measure-options {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.wizard-measure-option {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 46px;
+    padding: 10px 14px;
     border: 1px solid var(--border-muted);
-    background: var(--bg-card);
-    color: var(--text-primary);
-    font-size: 14px;
-    font-family: 'Inter', sans-serif;
+    border-radius: var(--radius-sm);
+    font-size: 15px;
+    text-align: left;
+    cursor: pointer;
 }
-
-.form-grid input:focus,
-.form-grid select:focus,
-.form-grid textarea:focus {
-    outline: none;
-    border-color: var(--accent-amethyst);
-    box-shadow: 0 0 0 3px rgba(160, 122, 255, 0.12);
-}
-
-.form-textarea {
-    min-height: 72px;
-    resize: vertical;
-}
+.wizard-measure-option:hover { border-color: var(--border-loud); background: var(--bg-glass); }
 
 /* Counter input prompt during episode logging */
 .episode-counter-prompt {
@@ -2503,30 +2558,31 @@ a, button, input, textarea, select {
     margin-top: 16px;
 }
 
-.episode-counter-prompt label {
-    font-size: 13px;
-    font-weight: 500;
+.episode-counters-section { text-align: left; }
+
+.episode-counter-prompt .form-label {
     color: var(--accent-amethyst);
     margin-bottom: 8px;
-    display: block;
+}
+
+.counter-scale-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
 }
 
 .counter-scale-input {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-}
-
-.counter-scale-input input[type="range"] {
     flex: 1;
+    min-width: 0;
+    height: 32px;
     accent-color: var(--accent-amethyst);
 }
+.counter-scale-input:disabled { opacity: 0.35; }
 
-.counter-scale-input .scale-value {
-    font-size: 16px;
+.counter-scale-value {
+    min-width: 64px;
+    font-size: 15px;
     font-weight: 600;
-    color: var(--accent-amethyst);
-    min-width: 24px;
     text-align: center;
 }
 
@@ -2593,24 +2649,21 @@ a, button, input, textarea, select {
 /* Date hint in episode form */
 .form-hint {
     display: block;
-    font-size: 12px;
+    margin-top: 6px;
+    font-size: 13px;
     color: var(--text-muted);
-    margin-top: 4px;
     font-style: italic;
 }
 
 .form-checkbox-label {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 10px;
+    min-height: 32px;
     margin-top: 6px;
     cursor: pointer;
-    font-size: 13px;
-    color: var(--text-secondary);
-}
-
-.form-checkbox-label input[type="checkbox"] {
-    accent-color: var(--accent-bluetron);
+    font-size: 15px;
+    color: var(--text-primary);
 }
 
 /* Skip-for-now link in wizard → episode transition */

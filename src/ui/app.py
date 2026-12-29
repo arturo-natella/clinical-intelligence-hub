@@ -1172,7 +1172,7 @@ def _build_demo_profile():
                  ],
                  "counter_definitions": [
                      {"counter_id": "cnt-tf-1", "doctor_claim": "Gabapentin should control neuropathy pain",
-                      "measure_type": "scale", "measure_label": "Pain level (1-10)",
+                      "measure_type": "scale", "measure_label": "Pain level",
                       "date_added": "2024-01-15", "date_archived": None, "archived": False},
                  ]},
                 {"symptom_id": "sym-fatigue", "symptom_name": "Fatigue",
@@ -1189,7 +1189,7 @@ def _build_demo_profile():
                  ],
                  "counter_definitions": [
                      {"counter_id": "cnt-fat-1", "doctor_claim": "Blood sugar control will reduce fatigue",
-                      "measure_type": "scale", "measure_label": "Energy level (1-10)",
+                      "measure_type": "scale", "measure_label": "Energy level",
                       "date_added": "2025-10-01", "date_archived": None, "archived": False},
                  ]},
                 {"symptom_id": "sym-blurred-vision", "symptom_name": "Blurred vision",
