@@ -380,11 +380,13 @@ class Database:
         """
         Get the alerts of this person, addressed or not, and the older ones that don't say
         whose they are. With two queries, an alert could slip through between.
+
+        The daily check's own come first: they say what the others can't show.
         """
         conn = self._get_conn()
         rows = conn.execute(
             "SELECT * FROM monitoring_alerts WHERE profile_id = ? OR profile_id IS NULL "
-            "ORDER BY date_detected DESC",
+            "ORDER BY source = 'Daily check' DESC, date_detected DESC",
             (profile_id,)
         ).fetchall()
         return [dict(r) for r in rows]

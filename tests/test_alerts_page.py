@@ -17,6 +17,7 @@ import pytest
 
 import src.ui.app as app_module
 from src.database import Database
+from src.monitoring.api_monitors.pubmed_monitor import PubMedMonitor
 
 # As much of a browser as one list needs. Every line it reads is a step, and it answers with
 # what the page shows then and what it has asked the server for.
@@ -37,7 +38,8 @@ const page = vm.createContext({
     EventSource: class { close() {} },
     document: {
         addEventListener() {}, createElement: element, querySelectorAll: () => [],
-        getElementById: (id) => id === 'alerts-list' ? list : id.endsWith('-card') ? card : null,
+        getElementById: (id) =>
+            id === 'alerts-list' ? list : /-card$|^sweep-/.test(id) ? card : null,
     },
     fetch: (path, options) => new Promise((answer) => {
         requests.push({path, ...options});
@@ -311,6 +313,56 @@ def test_an_alert_that_has_just_appeared_is_not_set_aside_unseen(page, daily_che
     assert page.press("Set aside", after=0.9) == both
 
 
+def test_the_end_of_a_sweep_does_not_put_another_alert_under_a_press(
+    page, daily_check, monkeypatch
+):
+    """What it says above the list isn't as high as what stood there while it searched."""
+    monkeypatch.setattr(PubMedMonitor, "check_from_dict", fail)
+    daily_check("A trial")
+    daily_check("A recall")
+    both = page.open()
+    page.step(run="App.sweepNow()", answered=False)
+    page.answer(after=5)
+
+    assert page.press("Set aside", after=0.9) == both
+    assert page.press("Set aside") == ["1 set aside — show", "A trial", "Set aside"]
+
+
+def test_nothing_else_can_be_pressed_until_an_alert_is_saved_when_a_sweep_ends_meanwhile(
+    page, daily_check, monkeypatch
+):
+    monkeypatch.setattr(PubMedMonitor, "check_from_dict", fail)
+    daily_check("A trial")
+    daily_check("A recall")
+    page.open()
+    page.step(run="App.sweepNow()", answered=False)
+    saving = page.press("Set aside", answered=False)
+    page.answer(answered=False)
+
+    assert page.press("Set aside", answered=False) == saving == [
+        "A recall", "(Setting aside…)", "A trial", "Set aside",
+    ]
+    assert page.answer() == ["1 set aside — show", "A trial", "Set aside"]
+
+
+def test_a_save_that_fails_right_after_a_sweep_does_not_make_the_moved_list_ready(
+    page, daily_check, monkeypatch
+):
+    monkeypatch.setattr(PubMedMonitor, "check_from_dict", fail)
+    monkeypatch.setattr(Database, "mark_alert_addressed", fail)
+    daily_check("A trial")
+    daily_check("A recall")
+    page.open()
+    page.step(run="App.sweepNow()", answered=False)
+    page.press("Set aside", answered=False)
+    page.answer(answered=False)
+    failed = page.answer()
+
+    assert page.press("Set aside", after=0.9, answered=False) == failed == [
+        "A recall", "Couldn't save — try again", "A trial", "Set aside",
+    ]
+
+
 def test_an_older_save_that_fails_does_not_make_a_new_list_ready_too_early(
     page, daily_check, monkeypatch
 ):
@@ -442,6 +494,23 @@ def test_the_list_of_entries_left_out_is_set_aside_until_it_changes(page, tmp_pa
     leave_out("")
     assert page.press("Set aside") == []
     assert "No alerts." in page.html
+
+
+def test_what_the_daily_check_missed_stands_above_the_alerts(page, daily_check, tmp_path):
+    """It says what the list can't show. Below dozens of alerts nobody would read it."""
+    daily_check("A trial")
+    db = Database(tmp_path / "cih.db")
+    db.replace_alert("invented-id", "Daily check", "Not checked", "Invented.", "", "info")
+    db.close()
+    with sqlite3.connect(tmp_path / "cih.db") as changes:
+        changes.execute(
+            "UPDATE monitoring_alerts SET date_detected = '2026-11-30' WHERE alert_id = 'invented-id'"
+        )
+    daily_check("A recall")
+
+    assert page.open() == [
+        "Not checked", "Set aside", "A recall", "Set aside", "A trial", "Set aside",
+    ]
 
 
 def test_the_server_must_be_told_which_news_the_person_saw(client, daily_check):

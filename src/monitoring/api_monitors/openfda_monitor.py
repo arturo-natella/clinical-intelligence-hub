@@ -11,6 +11,7 @@ import logging
 from datetime import date, timedelta
 
 from src.models import AlertSeverity, MonitoringAlert, PatientProfile
+from src.monitoring.api_monitors import as_recorded
 from src.monitoring.search_terms import SearchTerms
 
 logger = logging.getLogger("CIH-Monitor-OpenFDA")
@@ -45,6 +46,7 @@ class OpenFDAMonitor:
             from src.validation.openfda import OpenFDAClient
             client = OpenFDAClient(api_key=self._api_key)
         except Exception as e:
+            self._search_terms.failed["OpenFDA"] += 1
             logger.error(
                 "OpenFDA client init failed (error_type=%s)",
                 type(e).__name__,
@@ -81,8 +83,8 @@ class OpenFDAMonitor:
                                 f"Status: {recall.get('status', 'Unknown')}."
                             ),
                             relevance_explanation=(
-                                f"Patient is currently taking {med.name} "
-                                f"({med.dosage} {med.frequency})."
+                                "Patient is currently taking "
+                                f"{as_recorded(med.name, details=(med.dosage, med.frequency))}."
                             ),
                             severity=severity,
                             # Different recalls often read the same, and the products of one
@@ -94,6 +96,7 @@ class OpenFDAMonitor:
                             state=recall.get("status"),
                         ))
             except Exception as e:
+                self._search_terms.failed["OpenFDA"] += 1
                 logger.debug(
                     "OpenFDA recall check failed (error_type=%s)",
                     type(e).__name__,
@@ -122,10 +125,12 @@ class OpenFDAMonitor:
                             state="",  # The number of reports grows all the time
                         ))
             except Exception as e:
+                self._search_terms.failed["OpenFDA"] += 1
                 logger.debug(
                     "OpenFDA adverse-events check failed (error_type=%s)",
                     type(e).__name__,
                 )
 
+        self._search_terms.failed["OpenFDA"] += client.failed
         logger.info(f"OpenFDA monitor found {len(alerts)} alerts")
         return alerts
