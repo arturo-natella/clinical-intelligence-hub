@@ -1472,12 +1472,6 @@ a, button, input, textarea, select {
     line-height: 1;
 }
 
-.crossdisc-meta-chip.is-verified {
-    border-color: rgba(92, 212, 127, 0.35);
-    background: rgba(92, 212, 127, 0.10);
-    color: var(--accent-forest);
-}
-
 .crossdisc-meta-chip.is-ai {
     border-color: rgba(240, 197, 80, 0.35);
     background: rgba(240, 197, 80, 0.10);
@@ -1574,12 +1568,6 @@ a, button, input, textarea, select {
     font-size: 11px;
     font-weight: 600;
     line-height: 1;
-}
-
-.crossdisc-source-status.is-verified {
-    color: var(--accent-forest);
-    border-color: rgba(92, 212, 127, 0.35);
-    background: rgba(92, 212, 127, 0.10);
 }
 
 .crossdisc-source-status.is-unverified {

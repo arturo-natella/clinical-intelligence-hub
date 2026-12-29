@@ -145,11 +145,6 @@ var CrossDiscGraph = {
         if (questionsReady > 0) {
             summary.appendChild(this._summaryChip(questionsReady + " visit question" + (questionsReady === 1 ? "" : "s")));
         }
-
-        var verifiedCount = all.filter(function(c) { return !!c.pubmed_verified; }).length;
-        if (verifiedCount > 0) {
-            summary.appendChild(this._summaryChip(verifiedCount + " PubMed-verified"));
-        }
         header.appendChild(summary);
         shell.appendChild(header);
 
@@ -653,8 +648,8 @@ var CrossDiscGraph = {
 
         if (connection.type === "ai_discovered_correlation") {
             var aiChip = document.createElement("span");
-            aiChip.className = "crossdisc-meta-chip " + (connection.pubmed_verified ? "is-verified" : "is-ai");
-            aiChip.textContent = connection.pubmed_verified ? "PubMed verified" : "AI suggested";
+            aiChip.className = "crossdisc-meta-chip is-ai";
+            aiChip.textContent = "AI suggested";
             badges.appendChild(aiChip);
         } else if (connection.total_hits && connection.total_possible) {
             var indicatorChip = document.createElement("span");
@@ -805,28 +800,26 @@ var CrossDiscGraph = {
 
         if (sourceType === "ai_discovered_correlation") {
             var status = document.createElement("div");
-            status.className = "crossdisc-source-status " + (connection.pubmed_verified ? "is-verified" : "is-unverified");
-            status.textContent = connection.pubmed_verified ? "PubMed verified" : "AI suggestion only";
+            status.className = "crossdisc-source-status is-unverified";
+            status.textContent = "AI suggestion only";
             box.appendChild(status);
 
             var aiLead = document.createElement("div");
             aiLead.className = "crossdisc-source-copy";
-            aiLead.textContent = "Your local AI model (running on this Mac) identified this pattern from your records and surfaced supporting rationale where available.";
+            aiLead.textContent = "Your local AI model (running on this Mac) suggested this pattern from your records. It can't look anything up, and nobody has checked its suggestion.";
             box.appendChild(aiLead);
-
-            if (evidenceSource) {
-                var cites = document.createElement("div");
-                cites.className = "crossdisc-source-copy";
-                cites.textContent = "The local model cites: " + evidenceSource;
-                box.appendChild(cites);
-            }
 
             var pmCitations = connection.pubmed_citations || [];
             if (pmCitations.length > 0) {
                 var pmLabel = document.createElement("div");
                 pmLabel.className = "crossdisc-source-label";
-                pmLabel.textContent = "Supporting literature";
+                pmLabel.textContent = "PubMed search results for this condition";
                 box.appendChild(pmLabel);
+
+                var pmNote = document.createElement("div");
+                pmNote.className = "crossdisc-source-copy";
+                pmNote.textContent = "Found by searching for the condition's name. Nobody has checked whether they apply to you.";
+                box.appendChild(pmNote);
 
                 var citeItems = [];
                 for (var ci = 0; ci < pmCitations.length; ci++) {
