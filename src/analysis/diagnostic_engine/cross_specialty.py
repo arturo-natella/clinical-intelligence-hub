@@ -918,7 +918,7 @@ SYSTEMIC_DISEASE_TRIADS = {
         "description": (
             "Iron deficiency causes anemia and fatigue, but also heart symptoms like "
             "palpitations and breathlessness. It often signals hidden GI blood loss — "
-            "connecting your blood work to your digestive health."
+            "connecting blood work to digestive health."
         ),
         "diagnostic_source": (
             "British Society of Gastroenterology Guidelines for the Management of Iron Deficiency Anaemia in "
@@ -993,7 +993,7 @@ SYSTEMIC_DISEASE_TRIADS = {
             "Sometimes a cancer causes symptoms far from the tumor itself — nerve damage, skin changes, or "
             "hormone imbalances. The nerve damage comes from the immune system's response to the tumor, and "
             "hormone imbalances come from hormones the tumor itself makes. These clues from different "
-            "specialists can point to an undiagnosed cancer."
+            "specialists are, seen together, a reason to ask whether a cancer should be looked for."
         ),
         "diagnostic_source": (
             "Graus F et al., Updated Diagnostic Criteria for Paraneoplastic Neurologic Syndromes "
@@ -1017,7 +1017,7 @@ SYSTEMIC_DISEASE_TRIADS = {
         "description": (
             "A genetic connective tissue disorder affecting the heart, eyes, and skeleton. "
             "An eye doctor notices a shifted lens, a cardiologist finds an enlarged aorta, "
-            "and an orthopedist sees unusual height — together, they point to Marfan syndrome."
+            "and an orthopedist sees unusual height — seen together, they are a reason to ask about Marfan syndrome."
         ),
         "diagnostic_source": (
             "Revised Ghent Nosology for Marfan Syndrome (J Med Genet 2010;47:476-485); "
@@ -1233,7 +1233,7 @@ SYSTEMIC_DISEASE_TRIADS = {
     "Malabsorption Syndrome": {
         "specialties": ["Gastroenterology", "Nutrition", "Hematology", "Endocrinology"],
         "description": (
-            "When your gut can't properly absorb nutrients, the effects ripple through your whole body "
+            "When the gut can't properly absorb nutrients, the effects ripple through the whole body "
             "— weak bones, nerve damage, anemia, and bleeding problems. The underlying cause could be "
             "celiac disease, Crohn's, or pancreatic insufficiency."
         ),

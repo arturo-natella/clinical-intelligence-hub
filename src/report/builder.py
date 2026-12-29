@@ -1095,7 +1095,10 @@ class ReportBuilder:
             "analysis is enabled — a cross-disciplinary review spanning 29 "
             "medical specialties and 7 adjacent health domains. Individual "
             "specialists may not see these patterns because they only review "
-            "data within their specialty."
+            "data within their specialty. Nothing in this section is a "
+            "diagnosis. Each entry lists things in your records that line up "
+            "with a topic, and a question to start a conversation with your "
+            "doctor."
         )
 
         connections = self._merged_cross_disciplinary(analysis)
@@ -1123,7 +1126,7 @@ class ReportBuilder:
 
                 self._doc.add_paragraph(f"    {connection.get('description', '')}")
                 self._doc.add_paragraph(
-                    f"    Specialties: {', '.join(connection.get('specialties', []))}"
+                    f"    Who to ask: {', '.join(connection.get('specialties', []))}"
                 )
 
                 # The person's own lines, so the reader and the doctor can check the alert.

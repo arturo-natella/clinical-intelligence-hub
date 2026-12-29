@@ -75,7 +75,7 @@ def in_node(script):
 
 
 def on_the_map(findings) -> dict:
-    """The map's words before a press and for each finding, its dots, and the colors that mean a severity."""
+    """The map's words before a press and for each finding, its two columns, its dots, and the colors that mean a severity."""
     return in_node(PAGE + PAGE_WORDS + MAP_JS.read_text() + f"""
 let drawn;
 function drawLinkMap(pane, map) {{ drawn = map; }}  // js/link_map.js, draws the dots and lines
@@ -83,6 +83,7 @@ const findings = {json.dumps(list(findings))};
 CrossDiscGraph.render("map", findings);
 const shown = {{
     "": page.textContent,
+    columns: [drawn.leftTitle, drawn.rightTitle],
     dots: drawn.left.map((dot) => [dot.name, dot.color, dot.size]),
     "severity colors": Object.values(CrossDiscGraph._sevColor),
 }};
@@ -226,7 +227,8 @@ def test_one_specialty_is_not_called_specialties():
 
     details = on_the_map(review.values())["Medicine review"]
 
-    assert details.startswith("Medicine review\n1 specialty\nBecause of\nMedicines you take now (5): Aa, Bb, Cc, Dd, Ee\n")
+    assert details.startswith("Medicine review\n1 specialty\n")
+    assert "\nBecause of\nMedicines you take now (5): Aa, Bb, Cc, Dd, Ee\n" in details
 
 
 def test_the_map_names_the_source_and_a_newer_edition():
@@ -247,6 +249,78 @@ def test_the_map_says_how_surely_the_page_was_read(asked):
 
     assert "Record source: labs.pdf, p.2\nPage read with 98% certainty" in details
     assert "confidence" not in details
+
+
+# ── Who to ask, and about what ──────────────────────────────
+# The map is a conversation starter. It says who it may help to talk to, about what, and what in the
+# records brings it up. Nothing on it reads as a diagnosis, or as one thing causing another.
+
+STARTER = "A conversation starter for your doctor, not a diagnosis."
+
+
+def test_the_map_says_what_a_line_means():
+    shown = on_the_map(found_for(low_iron()).values())
+
+    assert shown["columns"] == ["What to ask about", "Who to ask"]
+    assert "Each line shows who it may help to talk to, and about what." in shown[""]
+    assert "That is a reason to ask, not a diagnosis." in shown[""]
+    assert "1 topic\n4 specialties\n1 visit question\n" in shown[""]
+
+
+def test_one_specialty_on_the_whole_map_is_not_called_specialties():
+    review = found_for(person(medications=medicines("Aa", "Bb", "Cc", "Dd", "Ee")))
+
+    assert "1 topic\n1 specialty\n" in on_the_map(review.values())[""]
+
+
+def test_a_finding_opens_with_what_it_is_and_is_not():
+    details = on_the_map(found_for(low_iron()).values())["Iron Deficiency"]
+
+    assert details.startswith(f"Iron Deficiency\n4 specialties\n{STARTER}\nBecause of\n{LINE}\n")
+
+
+def test_a_finding_ends_by_leaving_the_meaning_to_the_doctor():
+    details = on_the_map(found_for(low_iron()).values())["Iron Deficiency"]
+
+    assert details.endswith(
+        "These things line up in your records. Whether one has to do with the other, and whether it "
+        "changes testing, monitoring, or treatment, is for your doctor to decide."
+    )
+    assert "pattern worth exploring" not in details
+
+
+def test_the_map_names_who_to_ask():
+    details = on_the_map(found_for(low_iron()).values())["Iron Deficiency"]
+
+    assert "\nWho to ask\nIt may help to talk about this with:\n" in details
+    assert "The connection" not in details and "do not always communicate" not in details
+
+
+def test_one_specialty_is_named_the_same_way():
+    review = found_for(person(medications=medicines("Aa", "Bb", "Cc", "Dd", "Ee")))
+
+    details = on_the_map(review.values())["Medicine review"]
+
+    assert "\nWho to ask\nIt may help to talk about this with:\nClinical Pharmacology\n" in details
+    assert "broader implications" not in details
+
+
+def test_a_finding_of_the_cloud_analysis_is_framed_the_same_way():
+    details = on_the_map([CLOUD])[CLOUD["title"]]
+
+    assert f"\n{STARTER}\n" in details
+    assert "\nWho to ask\nIt may help to talk about this with:\n" in details
+
+
+def test_no_description_speaks_as_if_the_reader_had_the_illness():
+    """A description tells about an illness. "Your gut can't absorb" or "they point to" reads as a verdict."""
+    about_the_reader = re.compile(r"\byou(r)?\b|\bpoints? to\b", re.I)
+    advice = {"Medicine review"}  # "Ask your doctor or pharmacist", "on your own"
+
+    spoken = {name: entry["description"] for name, entry in SYSTEMIC_DISEASE_TRIADS.items()
+              if name not in advice and about_the_reader.search(entry["description"])}
+
+    assert spoken == {}
 
 
 # ── The Flags page ──────────────────────────────────────────
@@ -301,6 +375,26 @@ def test_several_lines_are_printed_one_after_the_other(tmp_path):
     assert len(because) > 1
 
     assert "Because of: " + "; ".join(because) in in_the_report(patient, MS, tmp_path)
+
+
+def test_the_report_says_who_to_ask(tmp_path):
+    finding = in_the_report(low_iron(), "Iron Deficiency", tmp_path)
+
+    assert [line for line in finding if line.startswith("Who to ask: ")]
+    assert not [line for line in finding if line.startswith("Specialties: ")]
+
+
+def test_the_reports_section_says_it_is_no_diagnosis(tmp_path):
+    patient = low_iron()
+    found_for(patient)
+
+    report = report_lines(patient, tmp_path)
+    opening = report[report.index("8. Cross-Disciplinary Insights") + 1]
+
+    assert opening.endswith(
+        "Nothing in this section is a diagnosis. Each entry lists things in your records that line up "
+        "with a topic, and a question to start a conversation with your doctor."
+    )
 
 
 def test_the_report_calls_no_source_diagnostic_criteria(tmp_path, monkeypatch):

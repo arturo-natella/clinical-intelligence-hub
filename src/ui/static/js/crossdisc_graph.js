@@ -141,14 +141,14 @@ var CrossDiscGraph = {
 
         var subtitle = document.createElement("div");
         subtitle.className = "crossdisc-subtitle";
-        subtitle.textContent = "Patterns that cut across specialties and adjacent health domains. Press a pattern to see the evidence, why it matters, and a question to save for your next visit.";
+        subtitle.textContent = "Each line shows who it may help to talk to, and about what. A topic is listed when things in your records line up with it. That is a reason to ask, not a diagnosis. Press a topic to see what lines up and a question for your next visit.";
         headerCopy.appendChild(subtitle);
         header.appendChild(headerCopy);
 
         var summary = document.createElement("div");
         summary.className = "crossdisc-summary";
-        summary.appendChild(this._summaryChip(all.length + " pattern" + (all.length === 1 ? "" : "s")));
-        summary.appendChild(this._summaryChip(specialties.length + " specialties"));
+        summary.appendChild(this._summaryChip(all.length + " topic" + (all.length === 1 ? "" : "s")));
+        summary.appendChild(this._summaryChip(specialties.length + (specialties.length === 1 ? " specialty" : " specialties")));
 
         var questionsReady = all.filter(function(c) { return !!c.question_for_doctor; }).length;
         if (questionsReady > 0) {
@@ -163,12 +163,12 @@ var CrossDiscGraph = {
             var none = document.createElement("div");
             none.className = "crossdisc-filter-empty";
             var noneText = document.createElement("div");
-            noneText.textContent = "All patterns are hidden by the current filters.";
+            noneText.textContent = "All topics are hidden by the current filters.";
             none.appendChild(noneText);
             var reset = document.createElement("button");
             reset.type = "button";
             reset.className = "btn btn-sm btn-outline";
-            reset.textContent = "Show all patterns";
+            reset.textContent = "Show all topics";
             reset.onclick = function() {
                 self._sevActive = null;
                 self._specActive = null;
@@ -372,8 +372,8 @@ var CrossDiscGraph = {
             });
         });
         drawLinkMap(pane, {
-            leftTitle: "Patterns",
-            rightTitle: "Specialties",
+            leftTitle: "What to ask about",
+            rightTitle: "Who to ask",
             left: patterns,
             right: this._getUniqueSpecialties(connections).map(function(name) {
                 return {
@@ -481,6 +481,12 @@ var CrossDiscGraph = {
 
         card.appendChild(badges);
 
+        // Said first, so that nothing below it is read as a verdict.
+        var starter = document.createElement("div");
+        starter.className = "crossdisc-disclaimer";
+        starter.textContent = "A conversation starter for your doctor, not a diagnosis.";
+        card.appendChild(starter);
+
         var dataPoints = connection.patient_data_points || connection.matched_symptoms || [];
         if (dataPoints.length > 0) {
             // An alert of the pattern table rests on these lines of the person's own record.
@@ -507,13 +513,11 @@ var CrossDiscGraph = {
 
         var specs = connection.specialties || [];
         if (specs.length > 0) {
-            card.appendChild(this._sectionLabel("The connection"));
+            card.appendChild(this._sectionLabel("Who to ask"));
 
             var connNote = document.createElement("div");
             connNote.className = "crossdisc-note";
-            connNote.textContent = specs.length > 1
-                ? "These findings span specialties that do not always communicate directly:"
-                : "This pattern is anchored in one specialty but has broader implications:";
+            connNote.textContent = "It may help to talk about this with:";
             card.appendChild(connNote);
 
             card.appendChild(this._buildSpecialtyRow(specs));
@@ -561,7 +565,7 @@ var CrossDiscGraph = {
 
         var disclaimer = document.createElement("div");
         disclaimer.className = "crossdisc-disclaimer";
-        disclaimer.textContent = "This is a pattern worth exploring, not a diagnosis. Your doctor can decide whether it changes testing, monitoring, or treatment.";
+        disclaimer.textContent = "These things line up in your records. Whether one has to do with the other, and whether it changes testing, monitoring, or treatment, is for your doctor to decide.";
         card.appendChild(disclaimer);
 
         panel.appendChild(card);
