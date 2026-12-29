@@ -37,6 +37,7 @@ BASE_DIR = Path(__file__).resolve().parent.parent.parent
 if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
 
+from src.analysis.flag_questions import gaps_by_test, lab_flags, question_for_flag, question_for_gap
 from src.models import is_negated_status
 from src.standardization.record_categories import (
     is_flagged,
@@ -2364,14 +2365,19 @@ def _normalize_flag(flag):
     return normalized
 
 
-@app.route("/api/flags")
-def get_flags():
-    """Get clinical flags and patterns, including missing negative gaps."""
-    if not _profile_data:
-        return jsonify([])
+def _with_question(flag, timeline, asked):
+    """The flag with its question for the doctor, and whether the visit prep holds it."""
+    question = question_for_flag(flag, timeline)
+    return {**flag, "question_for_doctor": question, "in_visit_prep": question in asked}
 
+
+def _all_flags():
+    """Everything the Flags page lists: what the analysis found, results outside their range,
+    tests that are missing, risks where the person lives, and marks on images."""
     analysis = _profile_data.get("analysis", {})
+    timeline = _profile_data.get("clinical_timeline") or {}
     flags = list(analysis.get("flags", []))
+    flags.extend(lab_flags(timeline, flags))
 
     # Append missing-negative monitoring gaps as moderate flags
     try:
@@ -2380,20 +2386,21 @@ def get_flags():
         detector = MissingNegativeDetector()
         gaps = detector.analyze(_profile_data)
 
-        for gap in gaps:
+        for gap in gaps_by_test(gaps):
             status_label = (
-                "Never tested" if gap["status"] == "never_tested"
+                "Not found in your records" if gap["status"] == "never_tested"
                 else f"Overdue by ~{gap.get('months_overdue', '?')} months"
             )
             flags.append({
                 "severity": gap["severity"],
                 "category": "Monitoring Gap",
-                "title": f"{gap['missing_test']} — {gap['condition']}",
+                "title": f"{gap['missing_test']} — {', '.join(gap['conditions'])}",
                 "description": gap["recommendation"],
                 "evidence": [
                     f"Status: {status_label}",
                     f"Expected: {gap['expected_frequency']}",
                 ],
+                "question_for_doctor": question_for_gap(gap),
             })
     except Exception as e:
         logger.debug(
@@ -2431,7 +2438,6 @@ def get_flags():
     try:
         from src.analysis.imaging_findings import normalize_findings
 
-        timeline = _profile_data.get("clinical_timeline", {})
         for study in timeline.get("imaging", []):
             for finding in normalize_findings(study.get("findings")):
                 radiomic = finding.get("radiomic_features") or {}
@@ -2452,10 +2458,23 @@ def get_flags():
             "Radiomic flag extraction failed (error_type=%s)",
             type(e).__name__,
         )
+    return flags
 
+
+@app.route("/api/flags")
+def get_flags():
+    """Get clinical flags and patterns, including missing negative gaps."""
+    if not _profile_data:
+        return jsonify([])
+
+    from src.analysis.visit_prep import VisitPrepGenerator
+
+    timeline = _profile_data.get("clinical_timeline") or {}
+    flags = _all_flags()
     source_index = _record_source_index(_profile_data)
+    asked = VisitPrepGenerator().asked(_profile_data)
     return jsonify([
-        _enrich_finding_metadata(_normalize_flag(flag), source_index)
+        _enrich_finding_metadata(_with_question(_normalize_flag(flag), timeline, asked), source_index)
         for flag in flags
     ])
 
@@ -2574,6 +2593,14 @@ def _count_visit_prep_items():
 
 
 _SEVERITY_ORDER = {"critical": 0, "high": 1, "moderate": 2, "low": 3, "info": 4}
+
+
+def _count_severities(flags):
+    counts = {"critical": 0, "high": 0, "moderate": 0, "low": 0}
+    for flag in flags:
+        severity = str(flag.get("severity") or "low").lower()
+        counts[severity if severity in counts else "low"] += 1
+    return counts
 
 
 def _compose_dashboard_narrative(analysis, severity_counts, flags,
@@ -2711,18 +2738,14 @@ def get_dashboard():
         symptoms_list.append({"name": name, "episodes": ep_count})
     symptoms_list.sort(key=lambda x: x["episodes"], reverse=True)
 
-    # Flags — with severity breakdown for stacked bar
-    flags = list(analysis.get("flags", []))
-    severity_counts = {"critical": 0, "high": 0, "moderate": 0, "low": 0}
-    for f in flags:
-        sev = (f.get("severity") or "low").lower()
-        if sev in severity_counts:
-            severity_counts[sev] += 1
-        else:
-            severity_counts["low"] += 1
+    # Flags: the same ones the Flags page lists, so that both say one number. A result
+    # that is only outside its range has no severity and is counted on its own.
+    flags = _all_flags()
+    outside_range = [f for f in flags if f.get("severity_label") == "Outside range"]
+    severity_counts = _count_severities(f for f in flags if f not in outside_range)
     flags_list = [{"title": f.get("title") or f.get("flag") or "—",
                    "severity": (f.get("severity") or "low").lower(),
-                   "detail": f.get("detail") or f.get("explanation") or ""}
+                   "detail": f.get("detail") or f.get("explanation") or f.get("description") or ""}
                   for f in flags[:20]]
 
     # Missing negatives / monitoring gaps
@@ -2741,9 +2764,10 @@ def get_dashboard():
                         "severity": (c.get("severity") or "info").lower()}
                        for c in cross_spec[:10]]
 
-    # Risk score — computed from flag severities
-    risk_score = (severity_counts["critical"] * 25 + severity_counts["high"] * 15
-                  + severity_counts["moderate"] * 8 + severity_counts["low"] * 3)
+    # Risk score — computed from the severities the analysis gave
+    rated = _count_severities(analysis.get("flags", []))
+    risk_score = (rated["critical"] * 25 + rated["high"] * 15
+                  + rated["moderate"] * 8 + rated["low"] * 3)
     risk_score = min(risk_score, 100)
 
     return jsonify({
@@ -2760,6 +2784,7 @@ def get_dashboard():
         "symptoms_list": symptoms_list,
         "flags_count": len(flags),
         "flags_by_severity": severity_counts,
+        "flags_outside_range": len(outside_range),
         "flags_list": flags_list,
         "missing_tests": missing,
         "pgx_collisions": len(pgx_alerts),
@@ -3007,6 +3032,24 @@ def get_community():
         _normalize_community(item)
         for item in analysis.get("community_insights", [])
     ])
+
+
+@app.route("/api/community/searches")
+def get_community_searches():
+    """Links to Reddit's own search for what the person has and takes now."""
+    from src.analysis.community_insights import reddit_links
+    from src.monitoring.search_terms import SearchTerms
+
+    timeline = (_profile_data or {}).get("clinical_timeline", {})
+    over = ("resolved", "discontinued", "stopped", "completed")
+    current = lambda item: str(item.get("status") or "").strip().lower() not in over
+    return jsonify(reddit_links(
+        [m.get("name") for m in timeline.get("medications", []) if m.get("name") and current(m)],
+        [name for dx in timeline.get("diagnoses", [])
+         if (name := dx.get("name") or dx.get("condition")) and current(dx)
+         and not is_negated_status(dx.get("status"), name)],
+        SearchTerms(),
+    ))
 
 
 @app.route("/api/literature")
@@ -3393,14 +3436,17 @@ def get_timeline():
         return related
 
     for med in timeline.get("medications", []):
-        med_date = _iso_date(med.get("start_date"))
-        if med_date:
+        ended = str(med.get("status") or "").lower() in ("discontinued", "stopped", "completed")
+        for word, med_date in (("Started", _iso_date(med.get("start_date"))),
+                               ("Stopped", _iso_date(med.get("end_date")) if ended else None)):
+            if not med_date:
+                continue
             dose_text = _first_value(med.get("dosage"), med.get("dose"))
             provider = _first_value(med.get("prescriber"), med.get("provider"))
             events.append({
                 "date": med_date,
                 "type": "medication",
-                "title": f"Started {_first_value(med.get('name'), 'Medication')}",
+                "title": f"{word} {_first_value(med.get('name'), 'Medication')}",
                 "detail": " ".join(part for part in [dose_text or "", med.get("frequency", "")] if part).strip(),
                 "name": med.get("name"),
                 "dosage": dose_text,
@@ -4122,7 +4168,11 @@ def visit_prep():
     try:
         from src.analysis.visit_prep import VisitPrepGenerator
 
-        return jsonify(_visit_prep_sections(VisitPrepGenerator()))
+        from src.report.lab_charts import MAX_CHARTS, series
+
+        sections = _visit_prep_sections(VisitPrepGenerator())
+        labs = ((_profile_data or {}).get("clinical_timeline") or {}).get("labs")
+        return jsonify({**sections, "chart_count": min(len(series(labs)), MAX_CHARTS)})
 
     except Exception as e:
         logger.error("Visit prep failed (error_type=%s)", type(e).__name__)
@@ -4142,6 +4192,7 @@ def visit_prep_download():
         sections = _visit_prep_sections(generator)
 
         REPORTS_DIR.mkdir(parents=True, exist_ok=True)
+        sections["lab_history"] = ((_profile_data or {}).get("clinical_timeline") or {}).get("labs") or []
         output_path = REPORTS_DIR / f"visit_prep_{int(time.time())}.docx"
         generator.generate_docx(sections, output_path)
 

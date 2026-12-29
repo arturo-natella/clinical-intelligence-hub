@@ -23,6 +23,7 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Optional
 
+from src.analysis.flag_questions import question_for_flag
 from src.models import (
     AlertSeverity,
     AnalysisResults,
@@ -32,6 +33,7 @@ from src.models import (
     FindingCategory,
     PatientProfile,
 )
+from src.report.lab_charts import CONVERSATION_STARTER, add_lab_charts
 from src.standardization.record_categories import (
     is_flagged,
     lab_flag,
@@ -115,7 +117,7 @@ class ReportBuilder:
         self._section_6_genetics(timeline)
 
         # ── Section 7: Patterns & Flags ──
-        self._section_7_patterns_flags(analysis)
+        self._section_7_patterns_flags(analysis, timeline)
 
         # ── Section 7b: Symptom Landscape ──
         self._section_7b_symptom_landscape(timeline)
@@ -185,6 +187,9 @@ class ReportBuilder:
         meta.add_run(f"Generated: {datetime.now().strftime('%B %d, %Y at %I:%M %p')}\n")
         meta.add_run(f"Pipeline Version: {profile.pipeline_version}\n")
         meta.add_run(f"Documents Processed: {len(profile.processed_files)}")
+
+        note = self._doc.add_paragraph(CONVERSATION_STARTER)
+        note.alignment = meta.alignment
 
         self._doc.add_page_break()
 
@@ -413,6 +418,8 @@ class ReportBuilder:
                 trend = self._lab_trend(resulted)
                 if trend:
                     self._doc.add_paragraph(f"    Trend: {trend}")
+
+        add_lab_charts(self._doc, [lab.model_dump(mode="json") for lab in timeline.labs], level=2)
 
         resulted = [lab for lab in newest_first if lab_has_result(lab)]
         listed = [lab for lab in newest_first if not lab_has_result(lab)]
@@ -719,8 +726,9 @@ class ReportBuilder:
 
     # ── Section 7: Patterns & Flags ───────────────────────────
 
-    def _section_7_patterns_flags(self, analysis: AnalysisResults):
+    def _section_7_patterns_flags(self, analysis: AnalysisResults, timeline: ClinicalTimeline):
         """Clinical flags, drug interactions, and patterns."""
+        labs = [lab.model_dump(mode="json") for lab in timeline.labs]
         self._doc.add_heading("7. Patterns, Flags & Drug Interactions", level=1)
 
         # Drug interactions
@@ -764,6 +772,9 @@ class ReportBuilder:
                     self._doc.add_paragraph(
                         f"    Evidence: {'; '.join(flag.evidence)}"
                     )
+                ask = self._doc.add_paragraph("    ")
+                ask.add_run("Ask your doctor: ").bold = True
+                ask.add_run(question_for_flag(flag.model_dump(mode="json"), {"labs": labs}))
 
         if not analysis.drug_interactions and not analysis.flags:
             self._doc.add_paragraph(

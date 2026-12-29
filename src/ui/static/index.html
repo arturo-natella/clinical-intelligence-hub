@@ -527,14 +527,14 @@
         <div class="card conditions-intro">
             <div class="conditions-heading">
                 <div>
-                    <h1 id="conditions-title">Conditions &amp; Notes</h1>
-                    <p class="conditions-muted">Your complete condition list, with full names and details from your records.</p>
+                    <h1 id="conditions-title">Conditions</h1>
+                    <p class="conditions-muted">Every condition named in your records, and where it was found.</p>
                 </div>
                 <button type="button" class="btn btn-outline" onclick="Conditions.load();">Refresh list</button>
             </div>
-            <div class="conditions-switch" role="group" aria-label="Browse conditions or notes">
+            <div class="conditions-switch" id="conditions-switch" role="group" aria-label="Browse conditions or doctor's notes" hidden>
                 <button type="button" class="btn btn-outline" id="conditions-tab" aria-pressed="true" onclick="Conditions.setMode('conditions');">Conditions</button>
-                <button type="button" class="btn btn-outline" id="condition-notes-tab" aria-pressed="false" onclick="Conditions.setMode('notes');">Available record notes</button>
+                <button type="button" class="btn btn-outline" id="condition-notes-tab" aria-pressed="false" onclick="Conditions.setMode('notes');">Doctor's notes</button>
             </div>
             <label for="conditions-search" class="conditions-search-label">Search this list</label>
             <div class="conditions-search-row">
@@ -550,37 +550,20 @@
     <!-- ── Timeline ───────────────────────────────────── -->
     <div id="view-timeline" class="view">
         <div class="card">
-            <div class="card-title" style="display:flex; align-items:center; justify-content:space-between;">
-                <span>Health Timeline</span>
-                <div class="tl-view-toggle">
-                    <button class="tl-view-btn active" data-tl-view="flow" onclick="Timeline.setView('flow')">Flow</button>
-                    <button class="tl-view-btn" data-tl-view="list" onclick="Timeline.setView('list')">List</button>
-                </div>
+            <div class="card-title" style="margin-bottom:4px;">Health Timeline</div>
+            <p class="tl-intro">Everything with a date in your records, newest first. Press a line to see what is behind it.</p>
+            <input type="search" id="timeline-search" class="tl-search" placeholder="Search, for example glucose or headache"
+                   aria-label="Search the timeline" oninput="Timeline.render()">
+            <div class="tl-filters">
+                <button class="btn btn-sm btn-outline timeline-filter active" data-type="all" data-label="All" aria-pressed="true" onclick="Timeline.filter('all')">All</button>
+                <button class="btn btn-sm btn-outline timeline-filter" data-type="lab" data-label="Labs" aria-pressed="false" onclick="Timeline.filter('lab')">Labs</button>
+                <button class="btn btn-sm btn-outline timeline-filter" data-type="symptom" data-label="Symptoms" aria-pressed="false" onclick="Timeline.filter('symptom')">Symptoms</button>
+                <button class="btn btn-sm btn-outline timeline-filter" data-type="medication" data-label="Medicines" aria-pressed="false" onclick="Timeline.filter('medication')">Medicines</button>
+                <button class="btn btn-sm btn-outline timeline-filter" data-type="diagnosis" data-label="Conditions" aria-pressed="false" onclick="Timeline.filter('diagnosis')">Conditions</button>
+                <button class="btn btn-sm btn-outline timeline-filter" data-type="procedure" data-label="Visits" aria-pressed="false" onclick="Timeline.filter('procedure')">Visits</button>
+                <button class="btn btn-sm btn-outline timeline-filter" data-type="imaging" data-label="Imaging" aria-pressed="false" onclick="Timeline.filter('imaging')">Imaging</button>
             </div>
-            <div style="display:flex; gap:8px; margin-bottom:16px; flex-wrap:wrap;">
-                <button class="btn btn-sm btn-outline timeline-filter active" data-type="all" onclick="Timeline.filter('all')">All</button>
-                <button class="btn btn-sm btn-outline timeline-filter" data-type="medication" onclick="Timeline.filter('medication')">Medications</button>
-                <button class="btn btn-sm btn-outline timeline-filter" data-type="lab" onclick="Timeline.filter('lab')">Labs</button>
-                <button class="btn btn-sm btn-outline timeline-filter" data-type="diagnosis" onclick="Timeline.filter('diagnosis')">Diagnoses</button>
-                <button class="btn btn-sm btn-outline timeline-filter" data-type="procedure" onclick="Timeline.filter('procedure')">Procedures</button>
-                <button class="btn btn-sm btn-outline timeline-filter" data-type="imaging" onclick="Timeline.filter('imaging')">Imaging</button>
-                <button class="btn btn-sm btn-outline timeline-filter" data-type="symptom" onclick="Timeline.filter('symptom')">Symptoms</button>
-            </div>
-            <!-- Flowing D3 timeline (default) -->
-            <div id="timeline-flow-container">
-                <div style="color:var(--text-muted); text-align:center; padding:40px;">
-                    Upload and analyze records to see your health timeline.
-                </div>
-            </div>
-            <div id="timeline-detail-panel" class="tl-detail-panel">
-                <div class="tl-detail-empty">Press a dot to see its details, or List above to read everything.</div>
-            </div>
-            <!-- Legacy list view (hidden by default) -->
-            <div id="timeline-list" style="display:none;">
-                <div style="color:var(--text-muted); text-align:center; padding:40px;">
-                    Upload and analyze records to see your health timeline.
-                </div>
-            </div>
+            <div id="timeline-list" class="tl-years"></div>
         </div>
     </div>
 
@@ -795,17 +778,20 @@
     <!-- ── Community Insights ─────────────────────────── -->
     <div id="view-community" class="view">
         <div class="community-warning">
-            These are <strong>unverified community reports</strong> from Reddit discussions.
-            They are NOT clinical data and should NOT be used for treatment decisions.
-            They may be useful as discussion points with your doctor.
+            <strong>Unverified Community Reports.</strong> What people write on Reddit is their own experience.
+            It is NOT clinical data and should NOT be used for treatment decisions.
+            It may be useful as something to discuss with your doctor.
+        </div>
+        <div class="card" id="community-reports" hidden>
+            <div class="card-title">Community Insights</div>
+            <div id="community-list"></div>
         </div>
         <div class="card">
-            <div class="card-title">Community Insights</div>
-            <div id="community-list">
-                <div style="color:var(--text-muted); text-align:center; padding:40px;">
-                    Analyze your records to find relevant community discussions.
-                </div>
-            </div>
+            <div class="card-title">What people write on Reddit</div>
+            <p class="community-text">Press a name to open Reddit's own search in your browser. Reddit then sees the words
+                searched for, and your account if you are signed in there. Nothing else from your records is sent.</p>
+            <div id="community-searches"></div>
+            <p class="community-text">Posts can't be shown inside this app yet: Reddit allows that only for apps it has approved.</p>
         </div>
     </div>
 
@@ -1144,7 +1130,7 @@
 <script src="/js/dashboard_charts.js"></script>
 <script src="/js/crossdisc_graph.js"></script>
 <script src="/js/lab_results.js"></script>
-<script src="/js/timeline_flow.js"></script>
+<script src="/js/timeline.js"></script>
 <script src="/js/symptom_landscape.js"></script>
 <script src="/js/conditions.js"></script>
 <script src="/app.js"></script>

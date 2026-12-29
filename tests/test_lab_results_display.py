@@ -515,7 +515,7 @@ def test_report_flagged_results_state_the_flagged_value_and_the_latest(tmp_path,
         lab("Synthetic antibody screen", value_text="Nonreactive", test_date="2000-03-04"),
         lab("GGT", value=140, unit="U/L", flag="High", reference_low=0.0, reference_high=65.0),
     ]})
-    section = _section(paragraphs, "Flagged Results", "All Lab Results")
+    section = _section(paragraphs, "Flagged Results", "Lab Results Over Time")
     assert section == [
         "Glucose: 310 mg/dL [High] on 2000-02-03  [synthetic-results.pdf, p.1]",
         "    Most recent result: 100 mg/dL [Not flagged] on 2000-03-04",

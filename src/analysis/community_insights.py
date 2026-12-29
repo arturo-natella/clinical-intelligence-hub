@@ -22,6 +22,7 @@ mapping for biological mechanism explanations.
 import json
 import logging
 from typing import Optional
+from urllib.parse import urlencode
 
 from src.models import CommunityInsight
 from src.analysis.gemini_config import (
@@ -32,6 +33,31 @@ from src.analysis.gemini_config import (
 
 logger = logging.getLogger("CIH-Community")
 MODEL_ID = GEMINI_MODEL_ID
+
+# Reddit answers only apps it has approved and turns every other request away (403, seen on
+# 2026-12-28). Asking anyway sends names from the record out for nothing, so the analysis asks
+# nothing until this app has Reddit's approval and a key. The page links to its search instead.
+REDDIT_APPROVED = False
+
+
+def reddit_links(medicines: list[str], conditions: list[str], terms) -> dict:
+    """Reddit's own search for each name, to be opened by the person in their browser.
+
+    `terms` is a SearchTerms: only the medical part of a name goes into a link, and an entry
+    that may name a person or a place gets none. Those are counted in `left_out`.
+    """
+    links, left_out = [], 0
+    for kind, entries, ask in (("condition", conditions, ""), ("medicine", medicines, " side effects")):
+        seen = set()
+        for entry in entries:
+            name = terms.clean(entry)
+            if not name:
+                left_out += 1
+            elif name.lower() not in seen:
+                seen.add(name.lower())
+                links.append({"kind": kind, "name": name,
+                              "url": "https://www.reddit.com/search/?" + urlencode({"q": name + ask})})
+    return {"links": links, "left_out": left_out}
 
 
 class CommunityInsights:
@@ -67,6 +93,9 @@ class CommunityInsights:
             List of CommunityInsight (each labeled as unverified)
         """
         insights = []
+        if not REDDIT_APPROVED:
+            logger.info("Reddit was not asked: it has not approved this app")
+            return insights
 
         # Build search terms from profile
         search_terms = self._build_search_terms(medications, diagnoses, symptoms)
@@ -161,8 +190,8 @@ class CommunityInsights:
         """
         Search Reddit for posts matching the query.
 
-        Uses Reddit's public JSON API (no auth required for read-only).
-        Falls back gracefully if Reddit is unavailable.
+        Written for Reddit's open JSON pages, which it has closed: once it approves this app,
+        this has to sign in with the key it gives out (see REDDIT_APPROVED).
         """
         import urllib.request
         import urllib.parse
