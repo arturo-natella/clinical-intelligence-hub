@@ -168,7 +168,7 @@ var SymptomAnalytics = {
             "review_text": { bg: "#64748b33", text: "#94a3b8", label: "Review text" },
         };
         var vc = verdictColors[sc.verdict] || verdictColors["insufficient_data"];
-        badge.style.cssText = "padding:4px 12px; border-radius:12px; font-size:12px; font-weight:600; background:" + vc.bg + "; color:" + vc.text + ";";
+        badge.style.cssText = "flex-shrink:0; white-space:nowrap; padding:4px 12px; border-radius:12px; font-size:12px; font-weight:600; background:" + vc.bg + "; color:" + vc.text + ";";
         badge.textContent = vc.label;
 
         header.appendChild(title);
@@ -314,7 +314,7 @@ var SymptomAnalytics = {
             tr.appendChild(cell("th", "", s.symptom_name));
             counts[row].forEach(function(count) {
                 var td = cell("td", "", count || "");
-                if (count) td.style.background = "rgba(90, 143, 252, " + (0.25 + 0.5 * count / most) + ")";
+                if (count) td.style.background = "rgba(90, 143, 252, " + (0.25 + 0.42 * count / most) + ")";
                 tr.appendChild(td);
             });
         });
@@ -371,7 +371,7 @@ var SymptomAnalytics = {
                     var cell = document.createElement("div");
                     var val = hm.grid[si][di];
                     var intensity = val / maxVal;
-                    var bg = val > 0 ? "rgba(90, 143, 252, " + (0.25 + intensity * 0.5) + ")" : "var(--bg-inset)";
+                    var bg = val > 0 ? "rgba(90, 143, 252, " + (0.25 + intensity * 0.42) + ")" : "var(--bg-inset)";
                     cell.style.cssText = "text-align:center; padding:6px 4px; border-radius:4px; font-size:14px; font-weight:600; min-height:32px; background:" + bg + "; color:" + (val > 0 ? "var(--text-primary)" : "var(--text-muted)") + ";";
                     cell.textContent = val > 0 ? val : "";
                     table.appendChild(cell);

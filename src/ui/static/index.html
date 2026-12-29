@@ -591,9 +591,10 @@
             <button class="symptom-subtab active" data-subtab="tracker" onclick="Symptoms.switchTab('tracker')">Tracker</button>
             <button class="symptom-subtab" data-subtab="patterns" onclick="Symptoms.switchTab('patterns')">Patterns</button>
             <button class="symptom-subtab" data-subtab="analytics" onclick="Symptoms.switchTab('analytics')">Analytics</button>
-            <div style="flex:1;"></div>
-            <button class="btn btn-secondary btn-sm" onclick="App.prepareForVisit();">📋 Visit Prep</button>
-            <button class="btn btn-primary btn-sm" onclick="Symptoms.openAddSymptom();">+ Track New Symptom</button>
+            <div style="display:flex; gap:8px; margin-left:auto;">
+                <button class="btn btn-secondary btn-sm" onclick="App.prepareForVisit();">📋 Visit Prep</button>
+                <button class="btn btn-primary btn-sm" onclick="Symptoms.openAddSymptom();">+ Track New Symptom</button>
+            </div>
         </div>
 
         <!-- Tracker sub-tab -->

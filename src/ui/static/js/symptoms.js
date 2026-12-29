@@ -143,7 +143,7 @@ var Symptoms = {
 
         var badge = document.createElement("span");
         badge.className = "badge badge-info";
-        badge.textContent = (symptom.episode_count || 0) + " episodes";
+        badge.textContent = Symptoms._episodes(symptom.episode_count || 0);
 
         var actions = document.createElement("div");
         actions.className = "symptom-card-actions";
@@ -355,6 +355,10 @@ var Symptoms = {
         return row;
     },
 
+    _episodes: function(count) {
+        return count + (count === 1 ? " episode" : " episodes");
+    },
+
     // ── Counter Stat Display ─────────────────────────────
 
     _renderCounterStat: function(stat, symptomId) {
@@ -561,7 +565,7 @@ var Symptoms = {
                         hint.appendChild(icon);
 
                         var msg = document.createElement("span");
-                        msg.textContent = "Found archived: \"" + m.symptom_name + "\" (" + m.episode_count + " episodes). ";
+                        msg.textContent = "Found archived: \"" + m.symptom_name + "\" (" + Symptoms._episodes(m.episode_count) + "). ";
                         hint.appendChild(msg);
 
                         var restoreBtn = document.createElement("button");
@@ -1390,7 +1394,7 @@ var Symptoms = {
             sevSection.style.cssText = "margin-bottom:18px;";
             var sevLine = document.createElement("div");
             sevLine.style.cssText = "font-size:14px; color:var(--text-primary); margin-bottom:4px;";
-            sevLine.textContent = severity.total + " episodes logged — "
+            sevLine.textContent = Symptoms._episodes(severity.total) + " logged — "
                 + severity.high + " strong, " + severity.mid + " moderate, "
                 + severity.low + " mild.";
             sevSection.appendChild(sevLine);

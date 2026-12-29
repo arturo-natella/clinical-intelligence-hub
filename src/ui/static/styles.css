@@ -2467,6 +2467,7 @@ div.map-item.is-lit { background: var(--accent-primary-12); }
 
 .symptom-card-actions {
     display: flex;
+    flex-wrap: wrap;
     gap: 8px;
 }
 
@@ -2841,6 +2842,7 @@ div.map-item.is-lit { background: var(--accent-primary-12); }
 /* ── Symptom Sub-tabs ──────────────────────────────────── */
 .symptom-subtabs {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 8px;
     margin-bottom: 12px;
