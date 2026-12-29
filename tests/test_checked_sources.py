@@ -81,7 +81,7 @@ def on_the_map(findings):
     if not shutil.which("node"):
         pytest.skip("Node unavailable")
     script = PAGE + MAP_JS.read_text() + f"""
-CrossDiscGraph._renderD3 = () => {{}};  // draws the dots and lines
+function drawLinkMap() {{}}  // js/link_map.js, draws the names and lines
 const findings = {json.dumps(findings)};
 CrossDiscGraph.render("map", findings);
 const shown = {{ "": page.textContent }};
@@ -300,7 +300,7 @@ def test_the_pattern_table_is_not_called_validated(sample_patient, tmp_path):
     findings = app_module.app.test_client().get("/api/cross-disciplinary").get_json()
     report = report_lines(sample_patient, tmp_path)
     start = report.index("8. Cross-Disciplinary Insights")
-    section = report[start:report.index("Community Reports (Unverified)", start)]
+    section = report[start:report.index("8b. Deep Clinical Insight Maps", start)]
 
     assert "Identified by: Pattern database" in section
     assert "validated" not in json.dumps(section).lower()

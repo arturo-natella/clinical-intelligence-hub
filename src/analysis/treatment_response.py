@@ -72,7 +72,7 @@ class TreatmentResponseAnalyzer:
                     generic = med.get("generic_name", "")
                     mapping_key = _find_mapping_key(med_name) or _find_mapping_key(generic)
                     if mapping_key:
-                        matched_labs = list(MED_LAB_EFFECTS.get(mapping_key, set()))
+                        matched_labs = sorted(MED_LAB_EFFECTS.get(mapping_key, ()))
                         med_lab_mappings.append({
                             "medication": med,
                             "matched_lab_keys": matched_labs,
@@ -279,12 +279,15 @@ class TreatmentResponseAnalyzer:
         - Rate: linear regression on all values during medication period
         """
         results = []
+        seen = []
 
         for lab_key in matched_lab_keys:
             # Gather all lab values for this test
             lab_points = self._get_lab_points(lab_key, all_labs)
-            if not lab_points:
+            # "Glucose" and "fasting glucose" can both find the same results: say them once.
+            if not lab_points or lab_points in seen:
                 continue
+            seen.append(lab_points)
 
             # Partition into before-med and during-med
             baseline_point = None

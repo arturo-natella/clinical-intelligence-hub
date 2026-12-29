@@ -485,14 +485,16 @@ def static_files(filename):
 # ── Vault / Session ───────────────────────────────────────────
 
 def _matches_builtin_demo_profile(profile: dict | None) -> bool:
-    """Identify only the exact legacy sample fixture previously saved by mistake."""
+    """Identify only the exact sample patient: as an older release saved it, or as it opens today."""
     if not isinstance(profile, dict):
         return False
 
-    sample = _build_demo_profile()
-    return (
+    # Its days move on with the years, so a copy opened in an earlier year counts too.
+    opened = [_sample_to_open(date(year, 12, 31)) for year in range(2025, date.today().year + 1)]
+    return any(
         profile.get("demographics") == sample.get("demographics")
         and profile.get("clinical_timeline") == sample.get("clinical_timeline")
+        for sample in (_build_demo_profile(), *opened)
     )
 
 def _merge_pipeline_snapshot(snapshot):
@@ -984,7 +986,7 @@ def load_demo_data():
 
         _profile_data_before_demo = deepcopy(_profile_data)
 
-    _profile_data = _build_demo_profile()
+    _profile_data = _sample_to_open()
     _demo_mode = True
     _demo_was_persisted = False
     return jsonify({
@@ -1052,6 +1054,66 @@ def exit_demo_data():
         "has_profile": _profile_data is not None,
         "demo_mode": False,
     })
+
+
+# The names the pages and the Word report read, for fields the sample below calls something else.
+_SAMPLE_FIELD_NAMES = {
+    "clinical_timeline": {
+        "medications": {"dose": "dosage"},
+        "labs": {"test_name": "name", "date": "test_date"},
+        "genetics": {"significance": "clinical_significance", "detail": "implications"},
+    },
+    "analysis": {
+        "drug_interactions": {"detail": "description"},
+    },
+}
+# Two of the sample's gene texts say more than the gene test does.
+_SAMPLE_GENE_TEXTS = {
+    "ACE": "One copy of each form (I/D). ACE activity is usually in the middle range. Whether that changes the right dose of an ACE inhibitor isn't settled.",
+    "MTHFR": "One copy of C677T. Folate is processed slightly more slowly. By itself this usually needs no treatment.",
+}
+
+
+def _years_later(value, years: int):
+    """The value with every day, and every month named with its year, moved on by whole years."""
+    if isinstance(value, dict):
+        return {key: _years_later(item, years) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_years_later(item, years) for item in value]
+    if not isinstance(value, str):
+        return value
+    if re.fullmatch(r"20\d\d-\d\d-\d\d(T.*)?", value):
+        return f"{int(value[:4]) + years}{value[4:]}"
+    return re.sub(r"\b((?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]* )(20\d\d)\b",
+                  lambda found: f"{found[1]}{int(found[2]) + years}", value)
+
+
+def _sample_to_open(today: date | None = None) -> dict:
+    """The sample patient with every column filled that the pages and the report show.
+
+    Its last entry, written for December 12, 2025, falls on the latest December 12
+    there has been, so the sample always shows recent symptoms and tests.
+
+    _build_demo_profile keeps its old names and texts: a sample an older release
+    saved by mistake is recognized by comparing it with that word for word.
+    """
+    sample = _build_demo_profile()
+    for part, fields in _SAMPLE_FIELD_NAMES.items():
+        for field, names in fields.items():
+            for item in sample[part][field]:
+                for old, new in names.items():
+                    item[new] = item[old]
+    for gene in sample["clinical_timeline"]["genetics"]:
+        gene["implications"] = _SAMPLE_GENE_TEXTS.get(gene["gene"], gene["implications"])
+    # These quote trials and guidelines; the page and the report call them Reddit posts.
+    sample["analysis"]["community_insights"] = [
+        i for i in sample["analysis"]["community_insights"] if i.get("subreddit")]
+    today = today or date.today()
+    years = max(0, today.year - 2025 - ((today.month, today.day) < (12, 12)))
+    papers = sample["analysis"].pop("literature")
+    sample = _years_later(sample, years)
+    sample["analysis"]["literature"] = papers
+    return sample
 
 
 def _build_demo_profile():
@@ -1144,7 +1206,7 @@ def _build_demo_profile():
                  ],
                  "counter_definitions": [
                      {"counter_id": "cnt-tf-1", "doctor_claim": "Gabapentin should control neuropathy pain",
-                      "measure_type": "scale", "measure_label": "Pain level (1-10)",
+                      "measure_type": "scale", "measure_label": "Pain level",
                       "date_added": "2024-01-15", "date_archived": None, "archived": False},
                  ]},
                 {"symptom_id": "sym-fatigue", "symptom_name": "Fatigue",
@@ -1161,7 +1223,7 @@ def _build_demo_profile():
                  ],
                  "counter_definitions": [
                      {"counter_id": "cnt-fat-1", "doctor_claim": "Blood sugar control will reduce fatigue",
-                      "measure_type": "scale", "measure_label": "Energy level (1-10)",
+                      "measure_type": "scale", "measure_label": "Energy level",
                       "date_added": "2025-10-01", "date_archived": None, "archived": False},
                  ]},
                 {"symptom_id": "sym-blurred-vision", "symptom_name": "Blurred vision",
@@ -2435,15 +2497,23 @@ def _get_latest_labs(labs):
 def _normalize_lab_name(raw: str) -> str:
     """Collapse whitespace, underscores, and casing so that
     'Avg HR', 'AvgHR', 'Avg_HR', 'avg hr' all map to the same key.
-    Returns a human-friendly display form (title-cased, single spaces).
     """
-    import re
     # Insert space before capital letters in camelCase: "AvgHR" -> "Avg HR"
     s = re.sub(r'([a-z])([A-Z])', r'\1 \2', raw)
     # Replace underscores and multiple spaces with single space
     s = re.sub(r'[_\s]+', ' ', s).strip()
-    # Title-case for display
     return s.title() if s else raw
+
+
+def _lab_display_name(raw: str) -> str:
+    """The name as the lab writes it: "eGFR", "HbA1c", "WBC".
+
+    Only a name written without capitals, or a long one in capitals alone, is
+    title-cased.
+    """
+    name = re.sub(r"[_\s]+", " ", raw).strip()
+    plain = name == name.lower() or (name == name.upper() and len(name) > 5)
+    return name.title() if plain else name
 
 
 def _get_lab_trends(labs):
@@ -2456,7 +2526,7 @@ def _get_lab_trends(labs):
         raw_name = lab.get("test_name") or lab.get("name") or "Unknown"
         norm = _normalize_lab_name(raw_name)
         if norm not in display_names:
-            display_names[norm] = norm  # use the normalized title-case form
+            display_names[norm] = _lab_display_name(raw_name)
         date = (
             lab.get("test_date")
             or lab.get("date")
@@ -3346,6 +3416,7 @@ def get_timeline():
         lab_date = _iso_date(_first_value(lab.get("test_date"), lab.get("date")))
         if lab_date:
             flag_text = lab_flag(lab)
+            flag_text = {"H": "High", "L": "Low"}.get(flag_text.upper(), flag_text)
             provider = _first_value(lab.get("ordering_provider"), lab.get("provider"))
             events.append({
                 "date": lab_date,
@@ -3422,14 +3493,11 @@ def get_timeline():
         for ep in symptom.get("episodes", []):
             ep_date = _iso_date(ep.get("episode_date"))
             if ep_date:
-                sev = (ep.get("intensity") or "mid").upper()
-                tod = ep.get("time_of_day") or ""
-                tod_label = f" — {tod}" if tod else ""
                 detail = ep.get("description") or ""
                 events.append({
                     "date": ep_date,
                     "type": "symptom",
-                    "title": f"{symptom.get('symptom_name', 'Symptom')} ({sev}){tod_label}",
+                    "title": symptom.get("symptom_name") or "Symptom",
                     "detail": detail,
                     "symptom_name": symptom.get("symptom_name"),
                     "intensity": ep.get("intensity"),
@@ -3847,7 +3915,7 @@ def _prepare_demo_for_model(data: dict) -> dict:
         raw_cat = flag.get("category", "")
         flag["category"] = flag_category_map.get(raw_cat, "lab_threshold")
         if "description" not in flag:
-            flag["description"] = flag.get("title", "")
+            flag["description"] = flag.get("detail") or flag.get("title", "")
         if isinstance(flag.get("evidence"), list):
             flag["evidence"] = [
                 e.get("value", str(e)) if isinstance(e, dict) else str(e)
@@ -3861,10 +3929,10 @@ def _prepare_demo_for_model(data: dict) -> dict:
         if "source" not in interaction:
             interaction["source"] = interaction.get("evidence_source", "Clinical database")
 
-    # Community insights: add required fields
-    for insight in analysis.get("community_insights", []):
-        if "subreddit" not in insight:
-            insight["subreddit"] = insight.get("source", "r/medicine")
+    # Community insights: the report says patients wrote these on Reddit, so only
+    # what names its subreddit belongs there. Add the other required fields.
+    analysis["community_insights"] = [i for i in analysis.get("community_insights", []) if i.get("subreddit")]
+    for insight in analysis["community_insights"]:
         if "description" not in insight:
             insight["description"] = insight.get("summary", insight.get("title", ""))
         if "upvote_count" not in insight:
@@ -4032,20 +4100,28 @@ def symptom_analytics_insights():
 
 # ── Visit Prep ─────────────────────────────────────────────────
 
+def _visit_prep_sections(generator) -> dict:
+    """The sections for the page and the Word file, each question as its text.
+
+    A saved question is a text, or a record that holds the text with its reason.
+    """
+    sections = generator.generate(_profile_data or {})
+    for entry in sections.get("questions", []):
+        if isinstance(entry["question"], dict):
+            entry["question"] = entry["question"].get("question") or ""
+    return sections
+
+
 @app.route("/api/visit-prep", methods=["POST"])
 def visit_prep():
     """Generate visit prep sections as JSON for on-screen display."""
     if not _passphrase:
         return jsonify({"error": "Vault not unlocked"}), 401
 
-    profile = _profile_data or {}
-
     try:
         from src.analysis.visit_prep import VisitPrepGenerator
 
-        generator = VisitPrepGenerator()
-        result = generator.generate(profile)
-        return jsonify(result)
+        return jsonify(_visit_prep_sections(VisitPrepGenerator()))
 
     except Exception as e:
         logger.error("Visit prep failed (error_type=%s)", type(e).__name__)
@@ -4058,13 +4134,11 @@ def visit_prep_download():
     if not _passphrase:
         return jsonify({"error": "Vault not unlocked"}), 401
 
-    profile = _profile_data or {}
-
     try:
         from src.analysis.visit_prep import VisitPrepGenerator
 
         generator = VisitPrepGenerator()
-        sections = generator.generate(profile)
+        sections = _visit_prep_sections(generator)
 
         REPORTS_DIR.mkdir(parents=True, exist_ok=True)
         output_path = REPORTS_DIR / f"visit_prep_{int(time.time())}.docx"

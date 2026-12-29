@@ -19,6 +19,7 @@ import re
 from collections import defaultdict
 
 from src.analysis.imaging_findings import normalize_findings
+from src.analysis.text_match import mentions
 from src.local_llm import call_local_text_model, parse_json_array_from_text
 
 
@@ -1405,6 +1406,11 @@ CATEGORY_COLORS = {
     "other": "#95a5a6",
 }
 
+# Most table-unknown condition terms sent to the local model for synonyms
+# in one analysis. They all go in a single call, strongest candidates
+# first; the top five candidates on the demo profile hold 25 to 36 of them.
+MAX_SYNONYM_TERMS = 40
+
 
 class SnowballEngine:
     """
@@ -1419,6 +1425,9 @@ class SnowballEngine:
         self.condition_db = CONDITION_DB
         self._demographics = demographics or {}
         self._matcher = None
+        # Set when a local-model call gets no answer (Ollama down, model not
+        # installed); the model isn't tried again during this analysis.
+        self._local_model_down = False
 
         # Initialize AI matcher if available
         try:
@@ -1450,6 +1459,11 @@ class SnowballEngine:
             if result["matched_count"] > 0:
                 scored[cond_id] = result
 
+        # Step 2a: Synonyms — one local-model call for the terms that could
+        # still change these scores, then score their conditions again
+        if self._matcher:
+            scored.update(self._rescore_with_model_synonyms(scored, corpus))
+
         # Step 2b: Demographic weighting — adjust confidence by age/sex
         if self._matcher and self._demographics:
             age = self._demographics.get("age")
@@ -1466,7 +1480,7 @@ class SnowballEngine:
                         result["demographic_weight"] = round(weight, 2)
 
         # Step 2c: LLM Discovery — find conditions not in curated DB
-        if self._matcher:
+        if self._matcher and not self._local_model_down:
             discovered = self._discover_conditions(corpus, scored)
             if discovered:
                 # Apply demographic weighting to discovered conditions too
@@ -1679,7 +1693,7 @@ class SnowballEngine:
         """Score how well a condition matches the patient corpus.
 
         Two-tier matching:
-          Tier 1: Fast substring match (always runs)
+          Tier 1: Fast whole-token match (always runs)
           Tier 2: AI synonym-aware match via AIMatcher (when available)
         """
         expected = cond["expected"]
@@ -1695,9 +1709,9 @@ class SnowballEngine:
             pattern_lower = pattern.lower()
             found = False
 
-            # Tier 1: Direct substring match (fast path)
+            # Tier 1: Direct whole-token match (fast path)
             for item in corpus:
-                if pattern_lower in item["text"]:
+                if mentions(item["text"], pattern_lower):
                     found = True
                     matched.append(pattern)
                     matched_findings.append(item)
@@ -1718,9 +1732,9 @@ class SnowballEngine:
         for pattern in rules_out:
             pattern_lower = pattern.lower()
 
-            # Tier 1: substring
+            # Tier 1: whole tokens ("normal EEG" is not in "abnormal EEG")
             for item in corpus:
-                if pattern_lower in item["text"]:
+                if mentions(item["text"], pattern_lower):
                     ruled_out = True
                     break
 
@@ -1740,7 +1754,7 @@ class SnowballEngine:
                 # Check if this counter-evidence relates to this condition
                 claim = item["text"].replace("counter_evidence_against_", "")
                 for term in cond_terms:
-                    if claim in term or term in claim:
+                    if mentions(term, claim) or mentions(claim, term):
                         counter_penalty *= 0.6  # reduce confidence
                         break
 
@@ -1779,6 +1793,45 @@ class SnowballEngine:
             "related": cond.get("related", []),
             "color": CATEGORY_COLORS.get(cond["category"], "#95a5a6"),
         }
+
+    def _rescore_with_model_synonyms(self, scored: dict, corpus: list) -> dict:
+        """Fetch local-model synonyms in one call; re-score what they reach.
+
+        Terms come only from conditions that already match a finding: their
+        missing findings and rule-outs that the synonym table can't resolve,
+        strongest candidates first, at most MAX_SYNONYM_TERMS. A condition
+        with no evidence of its own would rest on a model-made synonym alone,
+        and LLM discovery looks past the curated list anyway. Asking per term
+        instead cost 851 model calls on the demo profile.
+
+        Returns fresh results for the conditions whose terms gained synonyms.
+        """
+        candidates = sorted(
+            scored.values(), key=lambda r: (-r["confidence"], r["id"])
+        )
+        wanted = []
+        for result in candidates:
+            if not result["ruled_out"]:
+                wanted.extend(self.condition_db[result["id"]].get("rules_out", []))
+            wanted.extend(result["missing"])
+
+        terms = self._matcher.unknown_terms(wanted)[:MAX_SYNONYM_TERMS]
+        if not terms:
+            return {}
+        if not self._matcher.expand_terms(terms):
+            self._local_model_down = True
+            return {}
+
+        gained = {term for term in terms if self._matcher.resolve_synonyms(term)}
+        rescored = {}
+        for result in candidates:
+            cond = self.condition_db[result["id"]]
+            patterns = cond["expected"] + cond.get("rules_out", [])
+            if any(p.lower().strip() in gained for p in patterns):
+                rescored[result["id"]] = self._score_condition(
+                    result["id"], cond, corpus
+                )
+        return rescored
 
     def _expand_graph(self, scored: dict) -> dict:
         """
@@ -1831,7 +1884,7 @@ class SnowballEngine:
 
         for item in corpus:
             for mt in matched_texts:
-                if mt in item["text"]:
+                if mentions(item["text"], mt):
                     node_id = f"finding_{item['original'][:40]}"
                     if node_id not in node_ids:
                         node_ids.add(node_id)
@@ -1872,7 +1925,7 @@ class SnowballEngine:
             for m in cond["matched"]:
                 m_lower = m.lower()
                 for item in corpus:
-                    if m_lower in item["text"]:
+                    if mentions(item["text"], m_lower):
                         finding_id = f"finding_{item['original'][:40]}"
                         if finding_id in node_ids:
                             edges.append({
@@ -1968,7 +2021,12 @@ class SnowballEngine:
                 temperature=0.3,
                 json_mode=True,
             )
-            conditions = parse_json_array_from_text(response or "")
+            if response is None:
+                # No answer (Ollama down, model not installed): the
+                # fallback prompt below would fail the same way.
+                self._local_model_down = True
+                return {}
+            conditions = parse_json_array_from_text(response)
             if isinstance(conditions, list):
                 return self._parse_discovered(conditions, corpus)
 
@@ -2062,7 +2120,7 @@ class SnowballEngine:
                 # Check corpus directly
                 found = False
                 for item in corpus:
-                    if pattern_lower in item["text"] or item["text"] in pattern_lower:
+                    if mentions(item["text"], pattern_lower) or mentions(pattern_lower, item["text"]):
                         found = True
                         verified_matched.append(pattern)
                         verified_findings.append(item)
@@ -2102,7 +2160,7 @@ class SnowballEngine:
                     continue
                 pattern_lower = pattern.lower().strip()
                 for item in corpus:
-                    if pattern_lower in item["text"]:
+                    if mentions(item["text"], pattern_lower):
                         ruled_out = True
                         break
 

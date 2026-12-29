@@ -12,7 +12,7 @@
  *   - Hover tooltips with event details
  *   - Filter integration (show/hide lanes)
  *   - Date range brushing (mini-map)
- *   - Responsive: auto-sizes to container
+ *   - Follows the width of its container (drawToWidth)
  *
  * XSS: All user content rendered via D3 text nodes (textContent)
  * or escaped with _esc() before DOM insertion.
@@ -25,7 +25,7 @@ var TimelineFlow = (function () {
     var LANES = [
         { type: "medication", label: "Medications", color: "#5a8ffc" },
         { type: "diagnosis",  label: "Diagnoses",   color: "#a07aff" },
-        { type: "lab",        label: "Labs",         color: "#dc2626" },
+        { type: "lab",        label: "Labs",         color: "#1fa7a0" },
         { type: "procedure",  label: "Procedures",   color: "#f0c550" },
         { type: "imaging",    label: "Imaging",      color: "#5cd47f" },
         { type: "symptom",    label: "Symptoms",     color: "#e06c8a" },
@@ -35,13 +35,14 @@ var TimelineFlow = (function () {
     LANES.forEach(function (l, i) { LANE_MAP[l.type] = i; });
 
     // ── Layout constants ───────────────────────────────────
-    var MARGIN   = { top: 40, right: 30, bottom: 60, left: 120 };
-    var LANE_H   = 48;  // px per swim lane
-    var NODE_R   = 6;   // event node radius
+    var MARGIN   = { top: 16, right: 30, bottom: 44, left: 120 };
+    var LANE_H   = 64;  // px per swim lane: a dot with a label above and below
+    var NODE_R   = 7;   // event node radius
     var MINI_H   = 40;  // mini-map (brush) height
     var MINI_GAP = 12;
-    var LABEL_GAP = 18; // minimum px gap between visible labels in a lane
-    var LABEL_CHAR_W = 6.5; // rough text width estimate used for label culling
+    var LABEL_GAP = 12; // minimum px gap between visible labels in a lane
+    var measure = document.createElement("canvas").getContext("2d");
+    measure.font = "13px Inter, sans-serif"; // as the labels are drawn
 
     // ── State ──────────────────────────────────────────────
     var allEvents = [];
@@ -63,11 +64,7 @@ var TimelineFlow = (function () {
 
         // Parse dates
         allEvents.forEach(function (e) {
-            if (typeof e.date === "string") {
-                e._date = new Date(e.date);
-            } else {
-                e._date = e.date;
-            }
+            e._date = parseLocalDate(e.date);
         });
 
         // Sort ascending by date
@@ -77,7 +74,8 @@ var TimelineFlow = (function () {
         });
 
         _applyFilter();
-        _buildChart();
+        container = document.getElementById("timeline-flow-container");
+        if (container) drawToWidth(container, _buildChart);
     }
 
     function filter(type) {
@@ -86,11 +84,6 @@ var TimelineFlow = (function () {
         _applyFilter();
         _render();
         _renderDetailEmpty();
-    }
-
-    function resize() {
-        if (!container || !allEvents.length) return;
-        _buildChart();
     }
 
     // ── Internal ───────────────────────────────────────────
@@ -105,10 +98,8 @@ var TimelineFlow = (function () {
         }
     }
 
-    function _buildChart() {
-        container = document.getElementById("timeline-flow-container");
+    function _buildChart(chartWidth) {
         detailPanelEl = document.getElementById("timeline-detail-panel");
-        if (!container) return;
 
         // Clear previous
         while (container.firstChild) container.removeChild(container.firstChild);
@@ -122,11 +113,11 @@ var TimelineFlow = (function () {
             return;
         }
 
+        selectedClusterKey = null;
         _renderDetailEmpty();
 
         // Dimensions
-        var rect = container.getBoundingClientRect();
-        width = rect.width || 800;
+        width = chartWidth;
         var visibleLanes = _getVisibleLanes();
         var chartH = MARGIN.top + visibleLanes.length * LANE_H + MARGIN.bottom;
         height = chartH + MINI_GAP + MINI_H + 10;
@@ -198,9 +189,9 @@ var TimelineFlow = (function () {
 
             labelG.append("text")
                 .attr("x", 28)
-                .attr("y", i * LANE_H + LANE_H / 2 + 4)
+                .attr("y", i * LANE_H + LANE_H / 2 + 5)
                 .attr("fill", "var(--text-secondary)")
-                .style("font-size", "12px")
+                .style("font-size", "14px")
                 .style("font-weight", "500")
                 .text(lane.label);
         });
@@ -327,7 +318,23 @@ var TimelineFlow = (function () {
         // Enter
         var enter = nodes.enter()
             .append("g")
-            .attr("class", "tl-node");
+            .attr("class", "tl-node")
+            .attr("tabindex", 0)
+            .attr("role", "button")
+            .on("keydown", function (event, d) {
+                if (event.key !== "Enter" && event.key !== " ") return;
+                event.preventDefault();
+                _toggleSelection(d);
+                _renderNodes();
+            })
+            // On the name as well as on the dot
+            .style("cursor", "pointer")
+            .on("click", function (event, d) {
+                tooltipEl.style.opacity = "0";
+                _toggleSelection(d);
+                _renderNodes();
+                event.stopPropagation();
+            });
 
         enter.append("circle")
             .attr("fill", function (d) {
@@ -335,29 +342,29 @@ var TimelineFlow = (function () {
                 return lane ? lane.color : "#888";
             })
             .attr("stroke", "var(--bg-primary)")
-            .attr("stroke-width", 2)
-            .style("cursor", "pointer");
+            .attr("stroke-width", 2);
 
         enter.append("text")
             .attr("class", "tl-node-count")
             .attr("text-anchor", "middle")
-            .attr("dy", 4)
-            .style("font-size", "9px")
+            .attr("dy", 4.5)
+            .style("font-size", "12px")
             .style("font-weight", "700")
             .style("pointer-events", "none");
 
         enter.append("text")
             .attr("class", "tl-node-label")
-            .attr("dy", -12)
             .attr("text-anchor", "middle")
             .attr("fill", "var(--text-secondary)")
-            .style("font-size", "10px")
-            .style("pointer-events", "none");
+            .style("font-size", "13px");
 
         // Merge enter + update
         var merged = enter.merge(nodes);
 
-        merged.attr("transform", function (d) {
+        merged.attr("aria-label", function (d) {
+            return _getLabelText(d) + ", " + _formatDateRange(d._dateStart, d._dateEnd);
+        })
+        .attr("transform", function (d) {
             var x = d._x;
             var y = yScale(d.type);
             if (y === undefined) y = 0;
@@ -399,12 +406,6 @@ var TimelineFlow = (function () {
                     .attr("stroke-width", d._clusterKey === selectedClusterKey ? 3 : 2);
 
                 tooltipEl.style.opacity = "0";
-            })
-            .on("click", function (event, d) {
-                tooltipEl.style.opacity = "0";
-                _toggleSelection(d);
-                _renderNodes();
-                event.stopPropagation();
             });
 
         merged.select(".tl-node-count")
@@ -417,9 +418,13 @@ var TimelineFlow = (function () {
 
         // D3 .text() uses textContent (safe, no XSS)
         merged.select(".tl-node-label")
+            .attr("dx", function (d) {
+                var layout = labelLayout[d._clusterKey];
+                return layout ? layout.dx : 0;
+            })
             .attr("dy", function (d) {
                 var layout = labelLayout[d._clusterKey];
-                return layout ? layout.dy : -12;
+                return layout ? layout.dy : 0;
             })
             .style("display", function (d) {
                 return labelLayout[d._clusterKey] ? null : "none";
@@ -430,17 +435,23 @@ var TimelineFlow = (function () {
             });
     }
 
+    // As many dates as stand beside each other without touching.
+    function _tickCount() {
+        return Math.max(2, Math.floor((width - MARGIN.left - MARGIN.right) / 110));
+    }
+
     function _renderAxis(visibleLanes) {
         var axisG = mainG.select(".tl-x-axis");
         var xAxis = d3.axisBottom(xScale)
-            .ticks(Math.max(4, Math.floor((width - MARGIN.left - MARGIN.right) / 120)))
+            .ticks(_tickCount())
             .tickFormat(d3.timeFormat("%b %Y"));
 
         axisG.attr("transform", "translate(0," + (visibleLanes.length * LANE_H) + ")")
             .call(xAxis)
             .selectAll("text")
             .attr("fill", "var(--text-muted)")
-            .style("font-size", "11px");
+            .style("font-family", "inherit")
+            .style("font-size", "13px");
 
         axisG.selectAll("line").attr("stroke", "var(--border-faint)");
         axisG.select(".domain").attr("stroke", "var(--border-faint)");
@@ -450,9 +461,7 @@ var TimelineFlow = (function () {
         var gridG = mainG.select(".tl-grid");
         gridG.selectAll("*").remove();
 
-        var ticks = xScale.ticks(
-            Math.max(4, Math.floor((width - MARGIN.left - MARGIN.right) / 120))
-        );
+        var ticks = xScale.ticks(_tickCount());
         var laneH = visibleLanes.length * LANE_H;
 
         ticks.forEach(function (t) {
@@ -500,20 +509,20 @@ var TimelineFlow = (function () {
             wrapper.appendChild(clusterTitleDiv);
 
             var clusterDateDiv = document.createElement("div");
-            clusterDateDiv.style.cssText = "color:var(--text-muted); font-size:11px; margin-bottom:6px;";
+            clusterDateDiv.style.cssText = "color:var(--text-muted); font-size:13px; margin-bottom:6px;";
             clusterDateDiv.textContent = _formatDateRange(d._dateStart, d._dateEnd);
             wrapper.appendChild(clusterDateDiv);
 
             d._events.slice(0, 4).forEach(function (eventItem) {
                 var eventDiv = document.createElement("div");
-                eventDiv.style.cssText = "font-size:12px; color:var(--text-secondary); margin-top:3px;";
+                eventDiv.style.cssText = "font-size:13px; color:var(--text-secondary); margin-top:3px;";
                 eventDiv.textContent = "\u2022 " + (eventItem.title || "");
                 wrapper.appendChild(eventDiv);
             });
 
             if (d._events.length > 4) {
                 var moreDiv = document.createElement("div");
-                moreDiv.style.cssText = "font-size:11px; color:var(--text-muted); margin-top:4px;";
+                moreDiv.style.cssText = "font-size:13px; color:var(--text-muted); margin-top:4px;";
                 moreDiv.textContent = "+" + (d._events.length - 4) + " more";
                 wrapper.appendChild(moreDiv);
             }
@@ -524,13 +533,13 @@ var TimelineFlow = (function () {
             wrapper.appendChild(titleDiv);
 
             var dateDiv = document.createElement("div");
-            dateDiv.style.cssText = "color:var(--text-muted); font-size:11px; margin-bottom:4px;";
+            dateDiv.style.cssText = "color:var(--text-muted); font-size:13px; margin-bottom:4px;";
             dateDiv.textContent = _formatDate(d._date);
             wrapper.appendChild(dateDiv);
 
             if (d.detail) {
                 var detailDiv = document.createElement("div");
-                detailDiv.style.cssText = "font-size:12px; color:var(--text-secondary);";
+                detailDiv.style.cssText = "font-size:13px; color:var(--text-secondary);";
                 detailDiv.textContent = d.detail;
                 wrapper.appendChild(detailDiv);
             }
@@ -571,7 +580,7 @@ var TimelineFlow = (function () {
 
         var empty = document.createElement("div");
         empty.className = "tl-detail-empty";
-        empty.textContent = message || "Click a bubble to see the details for that event.";
+        empty.textContent = message || "Press a dot to see its details, or List above to read everything.";
         detailPanelEl.appendChild(empty);
     }
 
@@ -813,9 +822,6 @@ var TimelineFlow = (function () {
     function _buildLabelLayout(displayItems, chartW) {
         var byLane = {};
         var layout = {};
-        var maxPerLane = currentFilter === "all"
-            ? Math.max(3, Math.floor(chartW / 320))
-            : Math.max(6, Math.floor(chartW / 180));
 
         displayItems.forEach(function (item) {
             var laneItems = byLane[item.type];
@@ -834,24 +840,26 @@ var TimelineFlow = (function () {
         Object.keys(byLane).forEach(function (laneType) {
             var laneItems = byLane[laneType]
                 .sort(function (a, b) { return a.x - b.x; });
-            var lastRight = -Infinity;
-            var shown = 0;
+            // Above the dots, and below them where there is no room above.
+            var rows = [{ below: false, right: -Infinity }, { below: true, right: -Infinity }];
 
             laneItems.forEach(function (item) {
-                if (!item.text || shown >= maxPerLane) return;
+                if (!item.text) return;
 
-                var estWidth = Math.max(36, item.text.length * LABEL_CHAR_W);
-                var left = item.x - estWidth / 2;
-                var right = item.x + estWidth / 2;
+                var half = measure.measureText(item.text).width / 2 + 3;
+                var middle = Math.min(Math.max(item.x, half), chartW - half);
+                var row = rows.filter(function (r) {
+                    return middle - half >= r.right + LABEL_GAP;
+                })[0];
+                if (!row) return;
 
-                if (left < lastRight + LABEL_GAP) return;
-
+                var radius = _nodeRadius(item.item);
                 layout[item.item._clusterKey] = {
                     text: item.text,
-                    dy: -12,
+                    dx: middle - item.x,
+                    dy: row.below ? radius + 15 : -radius - 6,
                 };
-                lastRight = right;
-                shown += 1;
+                row.right = middle + half;
             });
         });
 
@@ -868,11 +876,7 @@ var TimelineFlow = (function () {
             return d._count + " " + _typeLabel(d.type, d._count);
         }
 
-        if (currentFilter === "all") {
-            maxLen = spanYears > 4 ? 16 : 20;
-        } else {
-            maxLen = spanYears > 4 ? 20 : 28;
-        }
+        maxLen = spanYears > 4 && currentFilter === "all" ? 24 : 32;
 
         return _truncate(d.title, maxLen);
     }
@@ -922,7 +926,7 @@ var TimelineFlow = (function () {
 
     function _nodeRadius(d) {
         if (d._count <= 1) return NODE_R;
-        return Math.min(12, NODE_R + Math.sqrt(d._count) * 2);
+        return Math.min(14, NODE_R + Math.sqrt(d._count) * 2);
     }
 
     function _typeLabel(type, count) {
@@ -969,7 +973,6 @@ var TimelineFlow = (function () {
     return {
         init: init,
         filter: filter,
-        resize: resize,
     };
 
 })();

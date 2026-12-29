@@ -4,13 +4,18 @@ conditions.js runs in Node against a minimal DOM; all records are synthetic.
 """
 
 import json
+import re
 import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
 
-CONDITIONS_JS = Path(__file__).parents[1] / "src/ui/static/js/conditions.js"
+STATIC = Path(__file__).parents[1] / "src/ui/static"
+CONDITIONS_JS = STATIC / "js/conditions.js"
+# How the page writes a date: the helpers of dates.js and the one function of app.js.
+PAGE_DATES = "const escapeHtml = String;\n" + (STATIC / "js/dates.js").read_text() + re.search(
+    r"^function formatDate\(.*?^}\n", (STATIC / "app.js").read_text(), re.S | re.M).group(0)
 
 FAKE_DOM = r"""
 class FakeNode {
@@ -48,6 +53,7 @@ def run_conditions_js(body, data):
         pytest.skip("Node unavailable")
     script = (
         FAKE_DOM
+        + PAGE_DATES
         + CONDITIONS_JS.read_text()
         + f"\napiData = {json.dumps(data)};\n"
         + "(async () => { const out = await (async () => {" + body + "})();"

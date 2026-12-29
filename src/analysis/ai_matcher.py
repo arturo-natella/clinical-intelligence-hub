@@ -2,11 +2,12 @@
 Clinical Intelligence Hub — AI-Enhanced Clinical Matcher
 
 Provides semantic matching for clinical findings, resolving synonyms
-and abbreviations that substring matching misses.
+and abbreviations that literal matching misses. All matching compares
+whole tokens (see text_match.mentions), never raw substrings.
 
 Cascade: local Ollama model -> built-in synonym table
 
-Examples of what this catches that substring matching misses:
+Examples of what this catches that literal matching misses:
   - "SOB" matches "dyspnea" / "shortness of breath"
   - "heart failure" matches "cardiac decompensation"
   - "elevated glucose" matches "hyperglycemia"
@@ -16,6 +17,7 @@ Examples of what this catches that substring matching misses:
 import logging
 from typing import Optional
 
+from src.analysis.text_match import mentions
 from src.local_llm import call_local_text_model, parse_json_array_from_text
 
 logger = logging.getLogger("CIH-AIMatcher")
@@ -164,13 +166,14 @@ class AIMatcher:
       1. Built-in synonym table (instant, always available)
       2. Local Ollama assistant model (good quality, on-device)
 
-    The synonym table handles ~80% of cases. LLM calls only fire
-    for unmatched patterns where semantic understanding is needed.
+    The synonym table handles ~80% of cases. The local model is asked
+    only through expand_terms(), many terms per call, never once per
+    lookup: a Snowball request resolves ~1,000 condition patterns.
     """
 
     def __init__(self, api_key: str = None):
         self._api_key = api_key
-        self._cache = {}  # cache LLM synonym resolutions
+        self._cache = {}  # local-model synonyms by term, from expand_terms()
 
     def semantic_match(
         self, finding_text: str, patterns: list, corpus: list
@@ -185,8 +188,8 @@ class AIMatcher:
         for pattern in patterns:
             pattern_lower = pattern.lower().strip()
 
-            # 1. Direct substring (already done by Snowball, but included for completeness)
-            if pattern_lower in finding_lower or finding_lower in pattern_lower:
+            # 1. Direct whole-token match (already done by Snowball, but included for completeness)
+            if mentions(finding_lower, pattern_lower):
                 matched.append(pattern)
                 continue
 
@@ -198,10 +201,14 @@ class AIMatcher:
         return matched
 
     def resolve_synonyms(self, term: str) -> list:
-        """Return known synonyms for a clinical term."""
+        """Return known synonyms for a clinical term.
+
+        Reads the table and what expand_terms() fetched; never calls the
+        model itself.
+        """
         term_lower = term.lower().strip()
 
-        # Check cache
+        # Check local-model synonyms
         if term_lower in self._cache:
             return self._cache[term_lower]
 
@@ -216,12 +223,70 @@ class AIMatcher:
                 if s != term_lower
             ]
 
-        # Local LLM expansion for terms not in our table
-        if not result:
-            result = self._llm_synonyms(term_lower)
-
-        self._cache[term_lower] = result
         return result
+
+    def unknown_terms(self, terms: list) -> list:
+        """Terms that neither the table nor an earlier expand_terms() covers.
+
+        Lowercased and de-duplicated, in the order given.
+        """
+        unknown, seen = [], set()
+        for term in terms:
+            term_lower = str(term).lower().strip()
+            if (term_lower and term_lower not in seen
+                    and term_lower not in _REVERSE_SYNONYMS
+                    and term_lower not in self._cache):
+                seen.add(term_lower)
+                unknown.append(term_lower)
+        return unknown
+
+    def expand_terms(self, terms: list) -> bool:
+        """Ask the local model for synonyms of many terms in ONE call.
+
+        Only unknown_terms() are sent. Each one sent gets a cache entry,
+        empty when the model offered nothing, so no term is sent twice.
+        Returns False when the model gave no answer at all (Ollama down or
+        the model not installed): don't try it again for the same request.
+        """
+        batch = self.unknown_terms(terms)
+        if not batch:
+            return True
+
+        # JSON mode makes models answer with one object, so the list of
+        # terms is wrapped in one (a bare array came back as its first
+        # entry only).
+        prompt = (
+            "List clinical synonyms, abbreviations, and alternate names for "
+            "each medical term below. Include common abbreviations, ICD-style "
+            "names, and patient-facing terms. Maximum 5 synonyms per term.\n"
+            'Return ONLY a JSON object of the form {"terms": [{"term": "...", '
+            '"synonyms": ["..."]}]} with one entry per term, each term exactly '
+            "as written. No explanation.\n\n"
+            "Terms:\n" + "\n".join(f"- {term}" for term in batch)
+        )
+        system_prompt = (
+            "You are a clinical terminology assistant inside a local-first medical records tool. "
+            "Return strict JSON and do not claim to have searched the web."
+        )
+        text = call_local_text_model(
+            prompt,
+            system_prompt=system_prompt,
+            num_predict=60 * len(batch),
+            temperature=0.1,
+            json_mode=True,
+        )
+        if text is None:
+            return False
+
+        # The first "[" through the last "]" is the "terms" array.
+        answers = {}
+        for entry in parse_json_array_from_text(text) or []:
+            if isinstance(entry, dict) and isinstance(entry.get("synonyms"), list):
+                answers[str(entry.get("term", "")).lower().strip()] = entry["synonyms"]
+        for term in batch:
+            cleaned = (s.lower().strip() for s in answers.get(term, []) if isinstance(s, str))
+            self._cache[term] = [s for s in dict.fromkeys(cleaned) if s and s != term]
+        return True
 
     def assess_demographic_weight(
         self, condition_id: str, age: int = None, sex: str = None
@@ -262,68 +327,20 @@ class AIMatcher:
     # ── Internal Methods ──────────────────────────────────────
 
     def _synonym_match(self, text: str, pattern: str) -> bool:
-        """Check if text and pattern are synonyms via the lookup table."""
-        # Get canonical form of both
-        canonical_text = _REVERSE_SYNONYMS.get(text)
-        canonical_pattern = _REVERSE_SYNONYMS.get(pattern)
+        """Check if text mentions the pattern by one of its table synonyms.
 
-        if canonical_text and canonical_pattern:
-            return canonical_text == canonical_pattern
-
-        # Check if either text appears in the other's synonym list
-        if canonical_text and canonical_text in CLINICAL_SYNONYMS:
-            for syn in CLINICAL_SYNONYMS[canonical_text]:
-                if syn in pattern or pattern in syn:
-                    return True
-
-        if canonical_pattern and canonical_pattern in CLINICAL_SYNONYMS:
-            for syn in CLINICAL_SYNONYMS[canonical_pattern]:
-                if syn in text or text in syn:
-                    return True
-
-        # Partial synonym matching: check if pattern or text is a substring
-        # of any synonym in the same group
-        for canonical, synonyms in CLINICAL_SYNONYMS.items():
-            all_forms = [canonical] + synonyms
-            text_in_group = any(text in form or form in text for form in all_forms)
-            pattern_in_group = any(pattern in form or form in pattern for form in all_forms)
-            if text_in_group and pattern_in_group:
-                return True
-
-        return False
-
-    def _llm_synonyms(self, term: str) -> list:
-        """Resolve synonyms via the local assistant model."""
-        result = self._local_model_synonyms(term)
-        if result:
-            return result
-
-        return []
-
-    def _local_model_synonyms(self, term: str) -> list:
-        """Resolve clinical synonyms via the local assistant model."""
-        prompt = (
-            f"List clinical synonyms, abbreviations, and alternate names "
-            f"for the medical term: \"{term}\". "
-            f"Return ONLY a JSON array of strings, no explanation. "
-            f"Include common abbreviations, ICD-style names, and patient-facing terms. "
-            f"Maximum 10 synonyms."
-        )
-        system_prompt = (
-            "You are a clinical terminology assistant inside a local-first medical records tool. "
-            "Return strict JSON and do not claim to have searched the web."
-        )
-        text = call_local_text_model(
-            prompt,
-            system_prompt=system_prompt,
-            num_predict=300,
-            temperature=0.1,
-            json_mode=True,
-        )
-        result = parse_json_array_from_text(text or "")
-        if isinstance(result, list):
-            return [s.lower().strip() for s in result if isinstance(s, str)]
-        return []
+        Directional: the pattern must itself be a form in the table, and the
+        text must mention a form of that group as whole tokens ("ckd stage 3"
+        mentions "ckd", a form of chronic kidney disease). A pattern that only
+        contains a form names a narrower condition, so "pulmonary hypertension"
+        does not inherit the synonyms of "hypertension". A text that is only
+        part of a form ("coughing" in "coughing blood") does not mention it.
+        """
+        canonical = _REVERSE_SYNONYMS.get(pattern)
+        if not canonical:
+            return False
+        forms = [canonical] + CLINICAL_SYNONYMS[canonical]
+        return any(mentions(text, form) for form in forms)
 
     def corpus_match(self, pattern: str, corpus: list) -> dict:
         """Check if a pattern matches anything in the corpus using synonym awareness.
@@ -333,25 +350,19 @@ class AIMatcher:
         """
         pattern_lower = pattern.lower().strip()
 
-        # 1. Direct substring match (fast path)
+        # 1. Direct whole-token match (fast path)
         for item in corpus:
-            if pattern_lower in item["text"]:
+            if mentions(item["text"], pattern_lower):
                 return item
 
-        # 2. Synonym-aware match
-        # Get all forms of the pattern
+        # 2. Synonym-aware match. For a pattern in the table this is its whole
+        # synonym group, so it covers everything _synonym_match() accepts.
         pattern_synonyms = self.resolve_synonyms(pattern_lower)
-        all_forms = [pattern_lower] + pattern_synonyms
 
         for item in corpus:
             text = item["text"]
-            for form in all_forms:
-                if form in text:
+            for form in pattern_synonyms:
+                if mentions(text, form):
                     return item
-
-        # 3. Check if corpus items are synonyms of the pattern
-        for item in corpus:
-            if self._synonym_match(item["text"], pattern_lower):
-                return item
 
         return None

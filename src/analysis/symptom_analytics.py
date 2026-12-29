@@ -46,6 +46,34 @@ YESNO_THRESHOLDS = {
 }
 
 
+PARTS_OF_DAY = ["morning", "afternoon", "evening", "night"]
+
+
+def part_of_day(said: Optional[str]) -> Optional[str]:
+    """The part of the day a word or a clock time ("21:30", "9:30 PM") names; None if it names none."""
+    said = (said or "").strip().lower()
+    if said in PARTS_OF_DAY:
+        return said
+    clock = re.fullmatch(r"(\d{1,2}):\d{2}(?::\d{2})?\s*(am|pm)?", said)
+    if not clock:
+        return None
+    hour = int(clock[1])
+    if clock[2]:
+        hour = hour % 12 + (12 if clock[2] == "pm" else 0)
+    if hour > 23:
+        return None
+    if hour < 5 or hour >= 21:
+        return "night"
+    return "morning" if hour < 12 else "afternoon" if hour < 17 else "evening"
+
+
+def standout(counts: dict):
+    """What was counted most often, if that was at least twice and nothing else came up as often."""
+    most = max(counts.values(), default=0)
+    first = [key for key, count in counts.items() if count == most]
+    return first[0] if most > 1 and len(first) == 1 else None
+
+
 class SymptomAnalytics:
     """Deep analytics on symptom data."""
 
@@ -238,7 +266,7 @@ class SymptomAnalytics:
         4×7 grid: (morning/afternoon/evening/night) × (Mon-Sun).
         Episode counts per cell.
         """
-        time_slots = ["morning", "afternoon", "evening", "night"]
+        time_slots = PARTS_OF_DAY
         day_names = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
         result = []
 
@@ -248,28 +276,19 @@ class SymptomAnalytics:
 
             for ep in s.get("episodes", []):
                 ep_date = self._parse_date(ep.get("episode_date"))
-                time_str = (ep.get("time_of_day") or "").lower().strip()
+                part = part_of_day(ep.get("time_of_day"))
 
-                if not ep_date:
+                if not ep_date or not part:
                     continue
 
                 weekday = ep_date.weekday()  # 0=Mon, 6=Sun
 
-                if time_str in time_slots:
-                    slot_idx = time_slots.index(time_str)
-                else:
-                    slot_idx = 0  # Default to morning if unknown
+                grid[time_slots.index(part)][weekday] += 1
 
-                grid[slot_idx][weekday] += 1
-
-            # Find peak
-            max_val = 0
-            peak_cell = None
-            for ti in range(4):
-                for di in range(7):
-                    if grid[ti][di] > max_val:
-                        max_val = grid[ti][di]
-                        peak_cell = f"{time_slots[ti]}, {day_names[di]}"
+            cells = {f"{slot}, {day}": grid[ti][di]
+                     for ti, slot in enumerate(time_slots) for di, day in enumerate(day_names)}
+            max_val = max(cells.values())
+            peak_cell = standout(cells)
 
             result.append({
                 "symptom_name": name,

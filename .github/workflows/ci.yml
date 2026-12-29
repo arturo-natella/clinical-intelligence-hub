@@ -32,6 +32,9 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt
+          # Presidio's NER model. Tests run with the network blocked, so it
+          # must be installed before they start (see tests/conftest.py).
+          python -m spacy download en_core_web_lg
 
       - name: Run test suite
         run: python -m pytest tests/ -q

@@ -80,6 +80,7 @@ var Trajectories = {
         var closeBtn = document.createElement("button");
         closeBtn.className = "traj-close";
         closeBtn.textContent = "\u00d7";
+        closeBtn.setAttribute("aria-label", "Close");
         closeBtn.addEventListener("click", function() { self.close(); });
 
         header.appendChild(titleWrap);
@@ -153,9 +154,11 @@ var Trajectories = {
         for (var i = 0; i < trajectories.length; i++) {
             (function(idx) {
                 var t = trajectories[idx];
-                var item = document.createElement("div");
+                var item = document.createElement("button");
+                item.type = "button";
                 item.className = "traj-list-item" + (idx === 0 ? " active" : "");
                 item.setAttribute("data-idx", idx);
+                item.setAttribute("aria-pressed", idx === 0 ? "true" : "false");
 
                 var nameEl = document.createElement("div");
                 nameEl.className = "traj-item-name";
@@ -166,8 +169,10 @@ var Trajectories = {
                 metaEl.className = "traj-item-meta";
                 var arrow = t.trend.direction === "rising" ? "\u2191" :
                             t.trend.direction === "falling" ? "\u2193" : "\u2192";
-                var warnTag = t.warnings && t.warnings.length > 0 ? " \u26a0" : "";
-                metaEl.textContent = arrow + " " + t.trend.direction + " (R\u00b2=" + t.trend.r_squared + ")" + warnTag;
+                var last = t.data_points[t.data_points.length - 1];
+                metaEl.textContent = arrow + " " + t.trend.direction + ", now " + last.value
+                    + (t.unit ? " " + t.unit : "")
+                    + (t.warnings && t.warnings.length > 0 ? " \u26a0" : "");
                 item.appendChild(metaEl);
 
                 item.addEventListener("click", function() {
@@ -220,13 +225,13 @@ var Trajectories = {
         this._activeIdx = idx;
         var items = document.querySelectorAll(".traj-list-item");
         for (var i = 0; i < items.length; i++) {
-            if (parseInt(items[i].getAttribute("data-idx")) === idx) {
-                items[i].classList.add("active");
-            } else {
-                items[i].classList.remove("active");
-            }
+            var chosen = parseInt(items[i].getAttribute("data-idx")) === idx;
+            items[i].classList.toggle("active", chosen);
+            items[i].setAttribute("aria-pressed", chosen ? "true" : "false");
         }
         var t = this._data.trajectories[idx];
+        var investigation = document.querySelector(".investigation-panel");
+        if (investigation) investigation.remove();
         this._renderChart(t);
         this._renderDetail(t);
     },
@@ -234,13 +239,28 @@ var Trajectories = {
     _renderChart: function(trajectory) {
         var container = document.getElementById("traj-chart");
         if (!container) return;
+        drawToWidth(container, function(width) {
+            Trajectories._drawChart(container, width, trajectory);
+        });
+    },
+
+    /** Dates for the time axis, as many as fit without touching (a label is about 62 px wide). */
+    _monthsThatFit: function(xScale) {
+        for (var wanted = 8; wanted > 1; wanted--) {
+            var ticks = xScale.ticks(wanted);
+            var close = ticks.some(function(t, i) { return i && xScale(t) - xScale(ticks[i - 1]) < 80; });
+            if (!close) return ticks;
+        }
+        return xScale.domain();
+    },
+
+    _drawChart: function(container, fullWidth, trajectory) {
         while (container.firstChild) container.removeChild(container.firstChild);
 
-        var margin = { top: 30, right: 40, bottom: 40, left: 60 };
-        var width = (container.clientWidth || 600) - margin.left - margin.right;
+        var margin = { top: 44, right: 40, bottom: 40, left: 60 };
+        var width = fullWidth - margin.left - margin.right;
         // Use a fixed chart height so treatment bars stack below predictably
-        var medCount = (trajectory.relevant_medications || []).length;
-        var chartHeight = 320;
+        var chartHeight = 340;
         var height = chartHeight - margin.top - margin.bottom;
 
         if (width < 100 || height < 100) return;
@@ -252,6 +272,19 @@ var Trajectories = {
 
         var g = svg.append("g")
             .attr("transform", "translate(" + margin.left + "," + margin.top + ")");
+
+        // Text on the chart, with a dark edge so that no line runs through it
+        function write(text, x, y, anchor, color) {
+            return g.append("text")
+                .text(text)
+                .attr("x", x).attr("y", y)
+                .attr("text-anchor", anchor)
+                .attr("font-size", "13px")
+                .attr("fill", color)
+                .attr("paint-order", "stroke")
+                .attr("stroke", "#0a0a0a")
+                .attr("stroke-width", 4);
+        }
 
         var points = trajectory.data_points;
         var proj6 = trajectory.projection_6mo;
@@ -291,7 +324,7 @@ var Trajectories = {
                     .attr("y", yScale(ref.high))
                     .attr("width", width)
                     .attr("height", yScale(ref.low) - yScale(ref.high))
-                    .attr("fill", "rgba(92, 212, 127, 0.06)")
+                    .attr("fill", "rgba(92, 212, 127, 0.10)")
                     .attr("stroke", "none");
             }
 
@@ -303,12 +336,7 @@ var Trajectories = {
                     .attr("stroke", "rgba(92, 212, 127, 0.3)")
                     .attr("stroke-dasharray", "4,4");
 
-                g.append("text")
-                    .text("High: " + ref.high)
-                    .attr("x", width - 4).attr("y", yScale(ref.high) - 4)
-                    .attr("text-anchor", "end")
-                    .attr("font-size", "9px")
-                    .attr("fill", "rgba(92, 212, 127, 0.5)");
+                write("Normal up to " + ref.high, 6, yScale(ref.high) - 6, "start", "var(--text-muted)");
             }
             if (ref.low != null) {
                 g.append("line")
@@ -317,12 +345,7 @@ var Trajectories = {
                     .attr("stroke", "rgba(92, 212, 127, 0.3)")
                     .attr("stroke-dasharray", "4,4");
 
-                g.append("text")
-                    .text("Low: " + ref.low)
-                    .attr("x", width - 4).attr("y", yScale(ref.low) + 12)
-                    .attr("text-anchor", "end")
-                    .attr("font-size", "9px")
-                    .attr("fill", "rgba(92, 212, 127, 0.5)");
+                write("Normal from " + ref.low, 6, yScale(ref.low) - 6, "start", "var(--text-muted)");
             }
         }
 
@@ -392,6 +415,17 @@ var Trajectories = {
             .attr("stroke", "#1e40af")
             .attr("stroke-width", 2);
 
+        // Every result in figures, so that no dot has to be touched to be read
+        points.forEach(function(d) {
+            // The first one stands on the axis: its value goes beside it.
+            var x = xScale(parseDate(d.date)), first = x < 10;
+            write(d.value, first ? x + 10 : x, yScale(d.value) + (first ? 18 : 24),
+                first ? "start" : "middle", "var(--text-primary)");
+        });
+        [proj6, proj12].forEach(function(d) {
+            if (d) write("~" + d.value, xScale(parseDate(d.date)), yScale(d.value) - 14, "middle", "var(--text-secondary)");
+        });
+
         // Projection dots (hollow)
         if (proj6) {
             g.append("circle")
@@ -429,12 +463,7 @@ var Trajectories = {
                         .attr("stroke-dasharray", "3,3")
                         .attr("stroke-opacity", 0.5);
 
-                    g.append("text")
-                        .text("\u26a0")
-                        .attr("x", xScale(wDate))
-                        .attr("y", 12)
-                        .attr("text-anchor", "middle")
-                        .attr("font-size", "14px");
+                    write("\u26a0", xScale(wDate), 12, "middle", "#ef4444");
                 }
             }
         }
@@ -490,18 +519,19 @@ var Trajectories = {
                         Trajectories._openInvestigation(testName, anomaly);
                     });
 
-                // Small "?" label above the anomaly point
-                g.append("text")
+                // What pressing the point does, in words
+                write("What happened here?", Math.min(Math.max(cx, 62), width - 62), cy - 20,
+                    "middle", anomaly.severity === "major" ? "#ff8a7a" : "#fb923c")
                     .attr("class", "anomaly-label")
-                    .text("?")
-                    .attr("x", cx)
-                    .attr("y", cy - 14)
-                    .attr("text-anchor", "middle")
-                    .attr("font-size", "11px")
-                    .attr("font-weight", "700")
-                    .attr("fill", anomaly.severity === "major" ? "#ef4444" : "#f97316")
-                    .attr("cursor", "pointer")
+                    .attr("font-weight", "600")
+                    .attr("tabindex", 0)
+                    .attr("role", "button")
                     .on("click", function() {
+                        Trajectories._openInvestigation(testName, anomaly);
+                    })
+                    .on("keydown", function(event) {
+                        if (event.key !== "Enter" && event.key !== " ") return;
+                        event.preventDefault();
                         Trajectories._openInvestigation(testName, anomaly);
                     });
             })(anomalies[a]);
@@ -510,16 +540,19 @@ var Trajectories = {
         // Axes
         g.append("g")
             .attr("transform", "translate(0," + height + ")")
-            .call(d3.axisBottom(xScale).ticks(6).tickFormat(d3.timeFormat("%b %Y")))
+            .call(d3.axisBottom(xScale).tickValues(this._monthsThatFit(xScale))
+                .tickFormat(d3.timeFormat("%b %Y")))
             .selectAll("text")
-            .attr("fill", "#6b7280")
-            .attr("font-size", "10px");
+            .attr("fill", "var(--text-muted)")
+            .attr("font-family", "Inter, sans-serif")
+            .attr("font-size", "13px");
 
         g.append("g")
             .call(d3.axisLeft(yScale).ticks(6))
             .selectAll("text")
-            .attr("fill", "#6b7280")
-            .attr("font-size", "10px");
+            .attr("fill", "var(--text-muted)")
+            .attr("font-family", "Inter, sans-serif")
+            .attr("font-size", "13px");
 
         // Style axis lines
         g.selectAll(".domain").attr("stroke", "#374151");
@@ -529,11 +562,11 @@ var Trajectories = {
         svg.append("text")
             .text(trajectory.test_name + (trajectory.unit ? " (" + trajectory.unit + ")" : ""))
             .attr("x", margin.left + width / 2)
-            .attr("y", 18)
+            .attr("y", 24)
             .attr("text-anchor", "middle")
-            .attr("font-size", "13px")
+            .attr("font-size", "16px")
             .attr("font-weight", "600")
-            .attr("fill", "#d1d5db");
+            .attr("fill", "var(--text-primary)");
 
         // ── Treatment Bars (Phase 1) ────────────────────────
         this._renderTreatmentBars(container, trajectory, xScale, margin, width);
@@ -569,7 +602,7 @@ var Trajectories = {
         // Section label
         var label = document.createElement("div");
         label.className = "traj-treatments-label";
-        label.textContent = "TREATMENTS";
+        label.textContent = "Medicines during this time";
         section.appendChild(label);
 
         // Build each medication bar
@@ -626,7 +659,9 @@ var Trajectories = {
         // Medication name label
         var labelEl = document.createElement("div");
         labelEl.className = "med-group-label";
-        labelEl.textContent = medName;
+        labelEl.textContent = medName + (med.dosage ? " " + med.dosage : "") + ", "
+            + (med.end_date ? formatDate(med.start_date) + " to " + formatDate(med.end_date)
+                : "since " + formatDate(med.start_date));
         row.appendChild(labelEl);
 
         // Treatment lane (contains the bar, positioned relative)
@@ -639,15 +674,6 @@ var Trajectories = {
         bar.style.left = (margin.left + leftPx) + "px";
         bar.style.width = barWidth + "px";
         bar.style.backgroundColor = color;
-
-        // Dosage text inside bar
-        var dosageText = med.dosage || "";
-        if (dosageText) {
-            var barText = document.createElement("span");
-            barText.className = "treatment-bar-text";
-            barText.textContent = dosageText;
-            bar.appendChild(barText);
-        }
 
         // Dose change ticks inside bar
         var doseChanges = med.dose_changes || [];
@@ -690,7 +716,8 @@ var Trajectories = {
                 // Event flag label
                 var flag = document.createElement("div");
                 flag.className = "event-flag";
-                flag.style.left = evtX + "px";
+                flag.style.left = Math.min(Math.max(evtX, margin.left + 60), margin.left + chartWidth - 60) + "px";
+                group.classList.add("has-flags");
                 flag.textContent = evt.label || evt.type || "";
                 lane.appendChild(flag);
             }
@@ -806,12 +833,12 @@ var Trajectories = {
 
         var nameRow = document.createElement("div");
         nameRow.style.fontWeight = "600";
-        nameRow.textContent = this._escapeHtml(seData.symptom_name || "Symptom");
+        nameRow.textContent = seData.symptom_name || "Symptom";
         detail.appendChild(nameRow);
 
         var dateRow = document.createElement("div");
-        dateRow.style.cssText = "font-size:11px; color:var(--text-muted); margin-top:2px;";
-        dateRow.textContent = "Date: " + (seData.episode_date || "Unknown") +
+        dateRow.style.cssText = "font-size:13px; color:var(--text-muted); margin-top:2px;";
+        dateRow.textContent = "Date: " + (seData.episode_date ? formatDate(seData.episode_date) : "Unknown") +
             "  |  Intensity: " + (seData.intensity || "mid").toUpperCase();
         detail.appendChild(dateRow);
 
@@ -840,7 +867,7 @@ var Trajectories = {
                 fRow.appendChild(icon);
 
                 var fText = document.createElement("span");
-                fText.textContent = " " + this._escapeHtml(factor.name);
+                fText.textContent = " " + (factor.name || "");
                 fRow.appendChild(fText);
 
                 factorSection.appendChild(fRow);
@@ -888,24 +915,21 @@ var Trajectories = {
         trendEl.className = "traj-detail-trend";
         var arrow = trend.direction === "rising" ? "\u2191" :
                     trend.direction === "falling" ? "\u2193" : "\u2192";
-        trendEl.textContent = trajectory.test_name + ": " + arrow + " " + trend.direction +
-            " at " + Math.abs(trend.slope_per_month).toFixed(2) + "/month" +
-            " (confidence: " + trend.confidence + ")";
+        var unit = trajectory.unit ? " " + trajectory.unit : "";
+        trendEl.textContent = arrow + " " + trajectory.test_name + " is " + trend.direction +
+            (trend.direction === "stable" ? "" :
+                " by about " + Math.abs(trend.slope_per_month).toFixed(2) + unit + " a month") +
+            " (certainty of this trend: " + trend.confidence + ")";
         panel.appendChild(trendEl);
 
         // Projections
-        if (proj6) {
-            var p6El = document.createElement("span");
-            p6El.className = "traj-detail-proj";
-            p6El.textContent = "6mo: " + proj6.value + " (" + proj6.ci_low + "\u2013" + proj6.ci_high + ")";
-            panel.appendChild(p6El);
-        }
-        if (proj12) {
-            var p12El = document.createElement("span");
-            p12El.className = "traj-detail-proj";
-            p12El.textContent = "  12mo: " + proj12.value + " (" + proj12.ci_low + "\u2013" + proj12.ci_high + ")";
-            panel.appendChild(p12El);
-        }
+        [[proj6, "In 6 months, if it goes on like this: "], [proj12, "In 12 months: "]].forEach(function(p) {
+            if (!p[0]) return;
+            var el = document.createElement("span");
+            el.className = "traj-detail-proj";
+            el.textContent = p[1] + p[0].value + unit + " (likely " + p[0].ci_low + " to " + p[0].ci_high + ")";
+            panel.appendChild(el);
+        });
 
         // Warnings
         for (var w = 0; w < warnings.length; w++) {
@@ -1037,8 +1061,8 @@ var Trajectories = {
         if (window_.start_date && window_.end_date) {
             var windowInfo = document.createElement("div");
             windowInfo.className = "investigation-window";
-            windowInfo.textContent = "Investigation window: " +
-                window_.start_date + " \u2014 " + window_.end_date +
+            windowInfo.textContent = "Looked at " +
+                formatDate(window_.start_date) + " to " + formatDate(window_.end_date) +
                 " (" + window_.days + " days)";
             panel.appendChild(windowInfo);
         }
@@ -1138,7 +1162,7 @@ var Trajectories = {
 
             var dateCol = document.createElement("div");
             dateCol.className = "event-date";
-            dateCol.textContent = evt.date || "";
+            dateCol.textContent = evt.date ? formatDate(evt.date) : "";
             row.appendChild(dateCol);
 
             var descCol = document.createElement("div");
@@ -1466,6 +1490,7 @@ var InteractionTimeline = {
         var closeBtn = document.createElement("button");
         closeBtn.className = "traj-close";
         closeBtn.textContent = "\u00d7";
+        closeBtn.setAttribute("aria-label", "Close");
         closeBtn.addEventListener("click", function() { self.close(); });
 
         header.appendChild(titleWrap);
@@ -1771,10 +1796,12 @@ var InteractionTimeline = {
         // Time axis
         g.append("g")
             .attr("transform", "translate(0," + yOffset + ")")
-            .call(d3.axisBottom(xScale).ticks(6).tickFormat(d3.timeFormat("%b %Y")))
+            .call(d3.axisBottom(xScale).tickValues(this._monthsThatFit(xScale))
+                .tickFormat(d3.timeFormat("%b %Y")))
             .selectAll("text")
-            .attr("fill", "#6b7280")
-            .attr("font-size", "10px");
+            .attr("fill", "var(--text-muted)")
+            .attr("font-family", "Inter, sans-serif")
+            .attr("font-size", "13px");
 
         g.selectAll(".domain").attr("stroke", "#374151");
         g.selectAll(".tick line").attr("stroke", "#374151");
@@ -1783,11 +1810,11 @@ var InteractionTimeline = {
         svg.append("text")
             .text("Medication Overlap Timeline")
             .attr("x", margin.left + width / 2)
-            .attr("y", 18)
+            .attr("y", 24)
             .attr("text-anchor", "middle")
-            .attr("font-size", "13px")
+            .attr("font-size", "16px")
             .attr("font-weight", "600")
-            .attr("fill", "#d1d5db");
+            .attr("fill", "var(--text-primary)");
     },
 
     _buildZoneCard: function(zone, idx) {

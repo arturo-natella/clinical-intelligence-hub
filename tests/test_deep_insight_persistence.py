@@ -211,7 +211,7 @@ def test_report_renders_all_deep_insights_with_provenance(tmp_path):
                     "confidence": 0.75,
                     "matched": ["rash", "hematuria"],
                     "missing": ["ANCA test"],
-                    "ruled_out": [],
+                    "ruled_out": False,
                 }],
             }),
             biomarker_cascades=snapshot("biomarker_cascades", {
@@ -262,3 +262,47 @@ def test_report_renders_all_deep_insights_with_provenance(tmp_path):
     assert "CYP2D6 + Codeine" in full_text
     assert "HbA1c — rising trend" in full_text
     assert "test_records.pdf, p.9, medgemma-27b" in full_text
+
+
+def test_report_renders_a_ruled_out_snowball_condition(tmp_path, monkeypatch):
+    """The engine emits ruled_out as a bool, but the report sliced it like a
+    list (TypeError), failing the whole Word report whenever a ruled-out
+    condition reached the top 10. The snapshot comes from the real engine so
+    the fixture cannot drift from the engine's output shape again."""
+    pytest.importorskip("docx")
+    from docx import Document
+
+    import src.analysis.ai_matcher as ai_matcher
+    from src.analysis.snowball_engine import SnowballEngine
+    from src.report.builder import ReportBuilder
+
+    monkeypatch.setattr(ai_matcher, "call_local_text_model", lambda *a, **k: None)
+    monkeypatch.setattr(
+        SnowballEngine, "_discover_conditions", lambda self, corpus, scored: {}
+    )
+
+    profile_data = {"clinical_timeline": {
+        "symptoms": [{"symptom_name": "Cold intolerance", "episodes": []}],
+        "labs": [{"name": "TSH", "value": 2.1, "flag": "Normal"}],
+    }}
+    data, _ = deep_insights.compute_deep_insight(profile_data, "snowball", force=True)
+    ranked = data["ranked_conditions"]
+    assert ranked[0]["id"] == "hypothyroidism" and ranked[0]["ruled_out"] is True
+    assert ranked[1]["id"] == "depression" and ranked[1]["ruled_out"] is False
+
+    profile = PatientProfile(analysis=AnalysisResults(
+        snowball_differential=DeepInsightSnapshot.model_validate(
+            profile_data["analysis"]["snowball_differential"]
+        ),
+    ))
+    output = Path(tmp_path) / "ruled_out.docx"
+    ReportBuilder().generate(profile, output)
+    text = "\n".join(p.text for p in Document(str(output)).paragraphs)
+
+    contrary = "may work against this possibility"
+    assert text.count(contrary) == 1
+    assert (
+        text.index("Hypothyroidism —")
+        < text.index(contrary)
+        < text.index("Major Depression —")
+    )

@@ -7,20 +7,18 @@
      Sparkline.render("container-id", dataPoints, options)
 
    dataPoints = [{ date: "2024-01-15", value: 4.2, ref_low: 3.5, ref_high: 5.0 }, ...]
-   options    = { width, height, color, showRefBand }
+   options    = { height, color, showRefBand }. It fills its container.
    ══════════════════════════════════════════════════════════ */
 
 var Sparkline = {
 
     defaults: {
-        width: null,       // null = fit container
         height: 24,
         color: "#5a8ffc",  // bluetron
-        refBandColor: "rgba(90,143,252,0.10)",
-        outOfRangeColor: "#dc2626",  // heat
+        refBandColor: "rgba(72,168,120,0.14)",
+        outOfRangeColor: "#f05545",
         strokeWidth: 1.5,
         showRefBand: true,
-        dotRadius: 0,      // 0 = no dots
     },
 
     render: function(containerId, dataPoints, options) {
@@ -34,7 +32,10 @@ var Sparkline = {
             opts[key] = (options && options[key] !== undefined) ? options[key] : Sparkline.defaults[key];
         }
 
-        var w = opts.width || container.clientWidth || 120;
+        drawToWidth(container, function(width) { Sparkline._draw(container, dataPoints, opts, width); });
+    },
+
+    _draw: function(container, dataPoints, opts, w) {
         var h = opts.height;
 
         // Clear previous
@@ -51,7 +52,7 @@ var Sparkline = {
         for (var i = 0; i < dataPoints.length; i++) {
             var dp = dataPoints[i];
             parsed.push({
-                date: new Date(dp.date),
+                date: parseLocalDate(dp.date),
                 value: +dp.value,
                 ref_low: dp.ref_low != null ? +dp.ref_low : null,
                 ref_high: dp.ref_high != null ? +dp.ref_high : null,
@@ -60,7 +61,7 @@ var Sparkline = {
         parsed.sort(function(a, b) { return a.date - b.date; });
 
         // Scales
-        var pad = 2;
+        var pad = 5;
         var xScale = d3.scaleTime()
             .domain(d3.extent(parsed, function(d) { return d.date; }))
             .range([pad, w - pad]);
@@ -112,7 +113,7 @@ var Sparkline = {
         svg.append("circle")
             .attr("cx", xScale(latest.date))
             .attr("cy", yScale(latest.value))
-            .attr("r", 2.5)
+            .attr("r", 4)
             .attr("fill", outOfRange ? opts.outOfRangeColor : opts.color);
     },
 };

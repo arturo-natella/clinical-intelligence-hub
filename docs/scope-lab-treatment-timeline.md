@@ -1352,7 +1352,7 @@ The tool's foundation pieces — each subsystem — are built and working indepe
 | Symptom logging + episodes | ✅ Working | `SymptomEpisode` model in `src/models.py` → API routes in `app.py` → Symptom Tracker UI |
 | Symptom analytics | ✅ Working | `src/analysis/symptom_analytics.py` (correlations, heatmaps, counter-evidence scoring, trigger analysis) |
 | Timeline flow visualization | ✅ Working | `src/ui/static/js/timeline_flow.js` (swim-lane timeline with medications, labs, diagnoses, symptoms) |
-| Drug interaction databases | ✅ Working | `src/validation/ddinter.py` (DDinter 2.0), `drugbank.py`, `rxnorm.py`, `pubchem.py` — all query live clinical databases |
+| Drug interaction databases | ✅ Working | `drugbank.py` (OpenFDA drug-label check) and the static table in `src/analysis/interaction_timeline.py`. DDinter (no public API) and NLM's Drug Interaction API (retired January 2024) were removed on 2026-11-03 |
 | Drug interaction model | ✅ Working | `DrugInteraction` in `src/models.py` (drug_a, drug_b, gene, severity, description, source) |
 | Report generation framework | ✅ Working | `src/report/builder.py` (10-section Word doc with lab results, medications, conditions, imaging, genetics) |
 | Anomaly detection (basic) | ✅ Working | Trajectory engine detects threshold crossings and deviations from projected trends |
