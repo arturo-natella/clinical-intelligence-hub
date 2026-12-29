@@ -63,16 +63,16 @@ REPO = Path(__file__).resolve().parent.parent
 
 
 def _engine_aps():
+    """An alert as the pattern table writes it: the person's own lines, no rating and no count."""
     return {
         "type": "systemic_correlation",
+        "connection_type": "pattern_database",
         "disease": "Antiphospholipid Syndrome",
         "specialties": ["Hematology", "Neurology"],
-        "severity": "high",
         "description": "Engine description.",
-        "matched_symptoms": ["dvt"],
-        "matched_labs": ["anticardiolipin"],
-        "total_hits": 4,
-        "total_possible": 15,
+        "found": ["a blood clot", "an antiphospholipid antibody"],
+        "matched_symptoms": ["Diagnosis: Deep vein thrombosis", "Anticardiolipin IgG 60 (high), March 2, 2026"],
+        "matched_labs": [],
         "diagnostic_source": "ACR/EULAR 2023",
         "evidence_source": "pattern db",
         "recommendation": "Ask about APS.",
@@ -93,8 +93,9 @@ def test_merge_dedupes_parenthetical_titles_with_specialty_overlap():
     entry = merged[0]
     assert entry["connection_type"] == "cloud_analysis"       # stored is base
     assert entry["also_matched_by"] == ["pattern_database"]   # origin recorded
-    assert entry["severity"] == "high"                        # escalated
-    assert entry["total_hits"] == 4                           # evidence filled
+    assert entry["severity"] == "moderate"                    # the table rates nothing, so the cloud's rating stays
+    assert "total_hits" not in entry                          # and it counts nothing
+    assert "Diagnosis: Deep vein thrombosis" in entry["patient_data_points"]  # evidence filled
     assert "Neurology" in entry["specialties"]                # union
     assert entry["diagnostic_source"] == "ACR/EULAR 2023"
 

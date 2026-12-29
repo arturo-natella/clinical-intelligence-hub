@@ -130,6 +130,38 @@ filtered inside `merge_connections`, so "Not relevant" holds across reloads
 and keeps the finding out of the Word report. Tests:
 `tests/test_matching_rigor.py` (26). Suite 478.
 
+### Pattern table: one rule per condition (December 28, 2026, replaces the matching above)
+Branch `claude/practical-tereshkova-eecd10`. The table
+(`SYSTEMIC_DISEASE_TRIADS` in `cross_specialty.py`) was compared with its
+sources entry by entry. The count it used ("a third of the symptom list")
+had no source and raised false alerts: warfarin was read as "RF positive",
+a LOW ferritin as iron overload. Now every condition has named `findings`,
+one `rule` that says when to ask, and one `question`. A normal or negative
+deciding test stops the alert, and an illness already in the record is not
+suggested. A medicine never counts as a lab result; a lab entry matches only
+a lab of that name, in the right direction; whole words only; one finding
+counts once. An alert shows the person's own lines ("Because of: …") and
+carries no severity, confidence or count. Saved results are engine version 4,
+so alerts saved earlier are computed again. `NON_SPECIFIC_SYMPTOMS`,
+`is_specific_symptom` and `Evidence.match_lab_marker` no longer exist.
+**No doctor has reviewed the rules**, and they were tried on invented records
+only; every alert says so ("Based on: …"). How surely a page was read
+travels as `page_read_certainty` and is no longer shown as confidence in a
+finding. Tests: `tests/test_pattern_matching.py`, `test_pattern_rules.py`,
+`test_pattern_findings.py`, `test_pattern_wording.py`.
+
+**After an independent review (December 29, 2026).** A second reader ran odd records through the rules and found false and missed alerts. `tests/test_pattern_review.py` holds every case. What changed:
+
+- **A lab row:** "No … detected" and "Not positive" are negative. "Below normal", "LO", "Deficient", "6 (L)" and "<10" beside a range that starts at 10 are low. Words in brackets can make it another test ("Sodium (Urine)", "Hemoglobin (A1c)", "Cortisol (PM)"), and "Free T4 with reflex TSH" is no TSH.
+- **Several tests for one question** (`LabTests`: tTG and endomysial, the three antiphospholipid antibodies, and so on) are each read on their own newest day, and IgA and IgG too. A later negative on one no longer erases a positive on another.
+- **A bare number** (no mark, no printed range) is "unmarked": never abnormal, and no longer called normal. A rule whose deciding test is such a number asks "My records hold a … result with no normal range beside it. What does it show?".
+- **A deciding test that was done** stops the "has it been measured?" question (B12, cortisol, SSA, celiac), and a diagnosis word such as "anemia" or "hypercalcemia" no longer counts when the newest result of its own test says otherwise.
+- **Sentences:** the reason for a scan ("CT angiogram for pulmonary embolism", "Indication: …", "stroke protocol"), "Pt. has no hx. of", "FH:", "great-aunt", "probable", "(-)" and "r/o" after the finding are no findings. "Without contrast" denies nothing, a colon ends the reason for a test, and after a comma a word such as "negative" or "no longer" speaks of the finding only when it ends there ("DVT, ruled out" against "DVT, no longer on warfarin").
+- **Medicines:** one whose end date has passed, or marked inactive, is not counted, and one medicine written three ways is counted once.
+- **Also:** "F" is a woman, a record with a list or nothing where a text belongs no longer stops the analysis, and a finding that the cloud analysis and the table both name still prints "No doctor has reviewed the rules" and the table's source. Saved results are computed again (engine version 5).
+
+Known limits, left as they are: a denial reaches to the end of its sentence ("No pneumothorax, bilateral hilar lymphadenopathy" is missed), an unknown word in brackets drops the row ("Ferritin (repeat)"), kappa and lambda light chains and the two Lyme tests are still read as one test, and hand-written sentence rules will keep missing phrasings nobody thought of.
+
 ### Unwired-plumbing pass — DONE 2026-07-30 (branch `7.30.26-unwired-features-plumbing`)
 
 An audit for features whose pipes weren't connected end-to-end (all 85 routes

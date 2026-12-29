@@ -1095,15 +1095,20 @@ class ReportBuilder:
             "analysis is enabled — a cross-disciplinary review spanning 29 "
             "medical specialties and 7 adjacent health domains. Individual "
             "specialists may not see these patterns because they only review "
-            "data within their specialty."
+            "data within their specialty. Nothing in this section is a "
+            "diagnosis. Each entry lists things in your records that line up "
+            "with a topic, and a question to start a conversation with your "
+            "doctor."
         )
 
         connections = self._merged_cross_disciplinary(analysis)
 
         if connections:
             for connection in connections:
-                sev = str(connection.get("severity", "moderate")).lower()
+                # An alert of the pattern table carries no severity and gets a plain bullet.
+                sev = str(connection.get("severity") or "").lower()
                 icon = severity_icons.get(sev, "•")
+                from_the_table = connection.get("connection_type") == "pattern_database"
                 p = self._doc.add_paragraph()
                 p.add_run(f"{icon} {connection.get('title', '')}").bold = True
 
@@ -1121,15 +1126,14 @@ class ReportBuilder:
 
                 self._doc.add_paragraph(f"    {connection.get('description', '')}")
                 self._doc.add_paragraph(
-                    f"    Specialties: {', '.join(connection.get('specialties', []))}"
+                    f"    Who to ask: {', '.join(connection.get('specialties', []))}"
                 )
 
-                hits = connection.get("total_hits")
-                possible = connection.get("total_possible")
-                if hits and possible:
+                # The person's own lines, so the reader and the doctor can check the alert.
+                shared = bool(connection.get("pattern_basis"))  # the table found it too
+                if (from_the_table or shared) and connection.get("patient_data_points"):
                     self._doc.add_paragraph(
-                        f"    Match strength: {hits} of {possible} known "
-                        f"indicators found in your records"
+                        "    Because of: " + "; ".join(connection["patient_data_points"])
                     )
                 if connection.get("matched_labs"):
                     self._doc.add_paragraph(
@@ -1141,6 +1145,14 @@ class ReportBuilder:
                     item for item in connection.get("supporting_literature", [])
                     if isinstance(item, dict)
                 ]
+                pick = (lambda own, shared_key: connection.get(own) if from_the_table
+                        else connection.get(shared_key) if shared else "")
+                table_basis = pick("evidence_source", "pattern_basis")
+                table_source = pick("diagnostic_source", "pattern_source")
+                table_newer = pick("newer_edition", "pattern_newer_edition")
+                own_source = connection.get("diagnostic_source") or ""
+                if own_source == table_source:
+                    own_source = ""
                 if lit:
                     # The local AI's articles come from a search for the
                     # condition's name: nobody checked that they support this.
@@ -1160,14 +1172,22 @@ class ReportBuilder:
                     self._doc.add_paragraph(
                         f"    {lit_label}: " + "; ".join(lit_refs)
                     )
-                elif connection.get("diagnostic_source"):
-                    self._doc.add_paragraph(
-                        f"    Diagnostic criteria: {connection['diagnostic_source']}"
-                    )
-                elif connection.get("evidence_source"):
+                elif own_source:
+                    # Most of these are guidelines or reviews, few are criteria for a diagnosis.
+                    self._doc.add_paragraph(f"    Source: {own_source}")
+                elif connection.get("evidence_source") and not table_source:
                     self._doc.add_paragraph(
                         f"    Evidence basis: {connection['evidence_source']}"
                     )
+                # What the pattern table's part rests on, also where the cloud analysis named the finding too.
+                if table_source:
+                    if table_basis:
+                        self._doc.add_paragraph(f"    Based on: {table_basis}")
+                    self._doc.add_paragraph(f"    Source: {table_source}")
+                    if table_newer:
+                        self._doc.add_paragraph(
+                            f"    Newer edition, not yet compared: {table_newer}"
+                        )
 
                 if connection.get("question_for_doctor"):
                     p = self._doc.add_paragraph()
