@@ -1052,8 +1052,8 @@ class ReportBuilder:
     def _section_8_cross_disciplinary(self, analysis: AnalysisResults):
         """Cross-specialty connections that individual doctors might miss."""
         origin_labels = {
-            "pattern_database": "Validated pattern database",
-            "local_ai": "Local AI discovery (PubMed-checked)",
+            "pattern_database": "Pattern database",
+            "local_ai": "Local AI suggestion (not verified)",
             "cloud_analysis": "Cloud cross-disciplinary analysis",
         }
         severity_icons = {
@@ -1065,8 +1065,8 @@ class ReportBuilder:
 
         self._doc.add_paragraph(
             "These connections come from up to three layers of analysis: a "
-            "validated multi-specialty disease pattern database, local AI "
-            "pattern discovery checked against PubMed, and — when cloud "
+            "multi-specialty disease pattern database, suggestions "
+            "from a local AI model (not verified), and — when cloud "
             "analysis is enabled — a cross-disciplinary review spanning 29 "
             "medical specialties and 7 adjacent health domains. Individual "
             "specialists may not see these patterns because they only review "
@@ -1117,6 +1117,13 @@ class ReportBuilder:
                     if isinstance(item, dict)
                 ]
                 if lit:
+                    # The local AI's articles come from a search for the
+                    # condition's name: nobody checked that they support this.
+                    layers = [connection.get("connection_type"), *connection.get("also_matched_by", [])]
+                    lit_label = (
+                        "Related articles, not checked against your records"
+                        if "local_ai" in layers else "Supporting literature"
+                    )
                     lit_refs = []
                     for item in lit[:3]:
                         ref = str(item.get("title", ""))
@@ -1126,7 +1133,7 @@ class ReportBuilder:
                             ref += f" DOI: {item['doi']}"
                         lit_refs.append(ref)
                     self._doc.add_paragraph(
-                        "    Supporting literature: " + "; ".join(lit_refs)
+                        f"    {lit_label}: " + "; ".join(lit_refs)
                     )
                 elif connection.get("diagnostic_source"):
                     self._doc.add_paragraph(

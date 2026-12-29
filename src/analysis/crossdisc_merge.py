@@ -9,6 +9,7 @@ report both render the same merged output, so every surface agrees.
 from __future__ import annotations
 
 import re
+from copy import deepcopy
 
 _SEVERITY_RANK = {"critical": 4, "high": 3, "moderate": 2, "low": 1, "info": 0}
 
@@ -56,7 +57,9 @@ def _normalize_engine_entry(raw: dict) -> dict:
         or "",
         "total_hits": raw.get("total_hits"),
         "total_possible": raw.get("total_possible"),
-        "evidence_source": raw.get("evidence_source", ""),
+        # The local model can't look anything up: a source it named, still in
+        # results saved earlier, is only its memory.
+        "evidence_source": "" if connection_type == "local_ai" else raw.get("evidence_source", ""),
         "diagnostic_source": raw.get("diagnostic_source", ""),
     }
     if connection_type == "local_ai":
@@ -144,8 +147,10 @@ def merge_connections(
     """
     dismissed = dismissed_keys or set()
 
+    # A full copy, because merging adds to the lists inside: an article found
+    # for this view must not end up in the saved finding.
     merged: list[dict] = [
-        dict(item) for item in stored or []
+        deepcopy(item) for item in stored or []
         if isinstance(item, dict) and _dedupe_key(item.get("title", "")) not in dismissed
     ]
     index: dict[str, dict] = {}
