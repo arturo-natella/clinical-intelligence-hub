@@ -2694,27 +2694,6 @@ div.map-item.is-lit { background: var(--accent-primary-12); }
     margin-bottom: 8px;
 }
 
-.counter-scale-row {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-}
-
-.counter-scale-input {
-    flex: 1;
-    min-width: 0;
-    height: 32px;
-    accent-color: var(--accent-amethyst);
-}
-.counter-scale-input:disabled { opacity: 0.35; }
-
-.counter-scale-value {
-    min-width: 64px;
-    font-size: 15px;
-    font-weight: 600;
-    text-align: center;
-}
-
 /* Info tooltip for counter explanation */
 .info-tooltip {
     position: relative;

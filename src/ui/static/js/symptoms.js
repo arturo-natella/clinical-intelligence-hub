@@ -398,7 +398,7 @@ var Symptoms = {
             dataLabel.textContent = "Your data: Average " + (stat.measure_label || stat.doctor_claim) + " ";
             var strong = document.createElement("strong");
             strong.textContent = avg + "/5";
-            var suffix = document.createTextNode(" across " + stat.episodes_tracked + " episodes");
+            var suffix = document.createTextNode(" across " + this._episodes(stat.episodes_tracked));
             dataDiv.appendChild(dataLabel);
             dataDiv.appendChild(strong);
             dataDiv.appendChild(suffix);
@@ -408,12 +408,12 @@ var Symptoms = {
             yLabel.textContent = "Your data: " + stat.doctor_claim + " \u2014 ";
             var yStrong = document.createElement("strong");
             yStrong.textContent = "No " + noPct + "%";
-            var ySuffix = document.createTextNode(" of " + stat.episodes_tracked + " episodes");
+            var ySuffix = document.createTextNode(" of " + this._episodes(stat.episodes_tracked));
             dataDiv.appendChild(yLabel);
             dataDiv.appendChild(yStrong);
             dataDiv.appendChild(ySuffix);
         } else {
-            dataDiv.textContent = stat.episodes_tracked + " episodes tracked with notes.";
+            dataDiv.textContent = this._episodes(stat.episodes_tracked) + " tracked with notes.";
         }
 
         div.appendChild(dataDiv);
@@ -1177,49 +1177,16 @@ var Symptoms = {
         lbl.textContent = (counter.measure_label || counter.doctor_claim);
         div.appendChild(lbl);
 
-        if (counter.measure_type === "scale") {
-            var row = document.createElement("div");
-            row.className = "counter-scale-row";
-
-            var range = document.createElement("input");
-            range.type = "range";
-            range.id = fieldId;
-            range.min = "1";
-            range.max = "5";
-            range.value = "3";
-            range.className = "counter-scale-input";
-            range.dataset.cid = counter.counter_id;
-
-            var valSpan = document.createElement("span");
-            valSpan.className = "counter-scale-value";
-            valSpan.textContent = "3 of 5";
-            range.oninput = function() { valSpan.textContent = this.value + " of 5"; };
-
-            // A slider always has a value, so leaving it alone is an answer.
-            // Skipping has to be said, or 3 is saved for nobody's 3.
-            var skip = document.createElement("button");
-            skip.type = "button";
-            skip.className = "btn btn-outline btn-sm counter-skip";
-            skip.textContent = "Skip";
-            skip.setAttribute("aria-pressed", "false");
-            skip.onclick = function() {
-                range.disabled = !range.disabled;
-                skip.textContent = range.disabled ? "Answer" : "Skip";
-                skip.setAttribute("aria-pressed", range.disabled ? "true" : "false");
-                valSpan.textContent = range.disabled ? "Skipped" : range.value + " of 5";
-            };
-
-            row.appendChild(range);
-            row.appendChild(valSpan);
-            row.appendChild(skip);
-            div.appendChild(row);
-
-        } else if (counter.measure_type === "yes_no") {
+        if (counter.measure_type === "scale" || counter.measure_type === "yes_no") {
+            // Both start unanswered. A slider always stands somewhere, and its 3 was saved as the person's own.
+            var isScale = counter.measure_type === "scale";
             var sel = document.createElement("select");
             sel.id = fieldId;
-            sel.className = "form-input counter-yesno-input";
+            sel.className = "form-input " + (isScale ? "counter-scale-input" : "counter-yesno-input");
             sel.dataset.cid = counter.counter_id;
-            var opts = [["", "\u2014 Skip \u2014"], ["yes", "Yes"], ["no", "No"]];
+            var opts = [["", "\u2014 Skip \u2014"]].concat(isScale
+                ? [["1", "1 (low)"], ["2", "2"], ["3", "3"], ["4", "4"], ["5", "5 (high)"]]
+                : [["yes", "Yes"], ["no", "No"]]);
             for (var i = 0; i < opts.length; i++) {
                 var o = document.createElement("option");
                 o.value = opts[i][0];
@@ -1269,8 +1236,7 @@ var Symptoms = {
         // Collect counter values
         var scales = document.querySelectorAll(".counter-scale-input");
         for (var i = 0; i < scales.length; i++) {
-            if (scales[i].disabled) continue;  // skipped
-            body.counter_values[scales[i].dataset.cid] = parseInt(scales[i].value, 10);
+            if (scales[i].value) body.counter_values[scales[i].dataset.cid] = parseInt(scales[i].value, 10);
         }
 
         var yesnos = document.querySelectorAll(".counter-yesno-input");

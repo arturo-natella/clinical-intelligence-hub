@@ -6,8 +6,13 @@ field styles applied inside a grid only, the page never said it was dark, and
 a dialog taller than the window couldn't scroll.
 """
 
+import json
 import re
+import shutil
+import subprocess
 from pathlib import Path
+
+import pytest
 
 STATIC = Path(__file__).resolve().parent.parent / "src" / "ui" / "static"
 
@@ -55,9 +60,36 @@ def test_every_label_in_the_episode_form_leads_to_a_field_that_exists():
         assert f'.id = "{target.group(1)}"' in form, f"{label} names {target.group(1)}, which doesn't exist"
 
 
-def test_a_skipped_scale_is_not_saved_as_an_answer():
-    """The slider always has a value: untouched it said 3, and 3 was stored."""
+def _saved_answers(answer):
+    """What the episode form stores for a question from 1 to 5: the page's own code, run in node."""
+    if not shutil.which("node"):
+        pytest.skip("node is not installed")
     js = _read("js/symptoms.js")
-    save = js.split("_saveEpisode: async function")[1].split("\n    },")[0]
-    assert "if (scales[i].disabled) continue;" in save
-    assert "range.disabled = !range.disabled" in js
+    build = re.search(r"_buildCounterInput: (function\(.*?^    }),", js, re.S | re.M).group(1)
+    save = re.search(r"_saveEpisode: (async function\(.*?^    }),", js, re.S | re.M).group(1)
+    script = f"""
+        const element = tag => ({{ tag, children: [], dataset: {{}}, setAttribute() {{}},
+            appendChild(c) {{ this.children.push(c); if (tag === "select" && this.value === undefined) this.value = c.value; }} }});
+        const all = e => [e, ...e.children.flatMap(all)];
+        let form, stored;
+        const document = {{ createElement: element, querySelectorAll: css =>
+            all(form).filter(e => (e.className || "").split(" ").includes(css.slice(1))) }};
+        const $ = () => null, showToast = () => {{}}, console_ = console;
+        const api = async (_, request) => {{ stored = JSON.parse(request.body); throw new Error("nothing is saved in a test"); }};
+        form = ({build})({{ counter_id: "pain", measure_type: "scale", measure_label: "Pain level" }});
+        const field = document.querySelectorAll(".counter-scale-input")[0], answer = {json.dumps(answer)};
+        if (answer !== null) field.value = answer;
+        ({save}).call({{ _currentEpisodeSymptom: {{ symptom_id: "s" }} }}).catch(() => {{}})
+            .then(() => process.stdout.write(JSON.stringify(stored.counter_values)));
+    """
+    return json.loads(subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout)
+
+
+def test_a_question_nobody_answered_is_not_saved_as_an_answer():
+    """It was a slider standing at 3: untouched, that 3 became "Your data: Average Pain level 3/5"."""
+    assert _saved_answers(None) == {}
+
+
+def test_an_answer_from_one_to_five_is_saved_and_can_be_taken_back():
+    assert _saved_answers("3") == {"pain": 3}
+    assert _saved_answers("") == {}
