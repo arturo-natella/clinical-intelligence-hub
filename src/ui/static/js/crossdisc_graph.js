@@ -670,12 +670,30 @@ var CrossDiscGraph = {
             return box;
         }
 
-        if (evidenceSource || diagnosticSource) {
+        // A finding the cloud analysis and the pattern table both name keeps the table's own basis and source.
+        var tableBasis = connection.pattern_basis || "";
+        var tableSource = connection.pattern_source || "";
+        if (tableBasis === evidenceSource) tableBasis = "";
+        if (tableSource === diagnosticSource) tableSource = "";
+
+        if (evidenceSource || diagnosticSource || tableBasis) {
             if (evidenceSource) {
                 var evidence = document.createElement("div");
                 evidence.className = "crossdisc-source-copy";
                 evidence.textContent = "Based on: " + evidenceSource;
                 box.appendChild(evidence);
+            }
+            if (tableBasis) {
+                var basis = document.createElement("div");
+                basis.className = "crossdisc-source-copy";
+                basis.textContent = "Based on: " + tableBasis;
+                box.appendChild(basis);
+            }
+            if (tableSource) {
+                var ownSource = document.createElement("div");
+                ownSource.className = "crossdisc-source-copy";
+                ownSource.textContent = "Source: " + tableSource;
+                box.appendChild(ownSource);
             }
 
             if (diagnosticSource) {

@@ -1,7 +1,7 @@
 """How the pattern rules read one person's record.
 
-A lab result counts only under its own test's name and in the direction asked for, and the
-newest day of results decides. Text counts in whole words, and not when its sentence denies
+A lab result counts only under its own test's name and in the direction asked for, and each
+test's newest day of results decides. Text counts in whole words, and not when its sentence denies
 the finding, doubts it, gives it as the reason for a test or speaks of a relative. A medicine
 is never a lab result or a complaint.
 
@@ -14,7 +14,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from datetime import date
-from itertools import takewhile
+from itertools import dropwhile, takewhile
 
 from src.analysis.imaging_findings import normalize_findings
 from src.models import is_negated_status
@@ -36,11 +36,12 @@ from src.standardization.record_categories import (
 # ── Words and sentences ─────────────────────────────────────
 
 # "r/o" and its kin are one word each. "?" is kept as a word, because a question is a doubt.
-_WORD = re.compile(r"(?<![^\W_])(?:r/o|w/o|h/o|c/o|s/p)(?![^\W_])|[^\W_]+(?:['’][^\W_]+)*|\?", re.IGNORECASE)
+_WORD = re.compile(r"(?<![^\W_])(?:r/o|w/o|h/o|c/o|s/p|f/h)(?![^\W_])|[^\W_]+(?:['’][^\W_]+)*|\?", re.IGNORECASE)
 # A hyphen or dash with no space joins two words into one compound: "pre-diabetes", "lupus-like".
 _JOINS = frozenset("-‐‑–")
 _STOP = re.compile(r"[;!\n\r]|\.(?=[)\]\"'”’]*\s)")
-_NOT_AN_END = frozenset({"vs", "dr", "mr", "mrs", "ms", "approx", "st"})
+# A full stop after one of these shortens a word and ends no sentence: "Pt. has no hx. of DVT."
+_NOT_AN_END = frozenset({"vs", "dr", "mr", "mrs", "ms", "approx", "st", "pt", "hx", "dx", "neg", "fam"})
 _EDGES = " \t\n\r,;:-–—"
 _LONGEST = 200  # characters of a sentence shown whole; a longer one is cut around the finding
 _AROUND = 80
@@ -176,8 +177,15 @@ _RELATIVES = frozenset("""
     mother mothers father fathers mom moms dad dads parent parents sister sisters brother brothers
     sibling siblings aunt aunts uncle uncles grandmother grandmothers grandfather grandfathers
     grandparent grandparents grandma grandpa cousin cousins daughter daughters son sons child children
-    niece nephew maternal paternal relative relatives
+    niece nieces nephew nephews grandson grandsons granddaughter granddaughters grandchild grandchildren
+    maternal paternal relative relatives
 """.split())
+
+# "CT angiogram for pulmonary embolism" names what the scan looks for, not what it found.
+_TESTS = (
+    "ct", "cta", "mri", "mra", "ultrasound", "doppler", "scan", "study", "imaging", "angiogram", "angiography",
+    "radiograph", "echo", "echocardiogram", "exam", "examination", "biopsy", "tests", "labs", "panel", "protocol",
+)
 
 # What a cue before a finding means, and within how many words the finding must start. None is to
 # the end of the sentence, because a denial is often a list: "no fever, chills or chest pain".
@@ -195,17 +203,20 @@ _CUES = _table([
       "checking for", "look for", "looking for", "workup for", "work up for", "monitor for",
       "watch for", "differential", "ddx", "may represent", "might represent", "could represent",
       "may reflect", "might reflect", "could reflect", "may indicate", "might indicate",
-      "could indicate", "may suggest", "might suggest", "could suggest"), ("doubted", None)),
+      "could indicate", "may suggest", "might suggest", "could suggest", "indication", "indications",
+      "reason for exam", "reason for examination", "reason for study", "reason for test",
+      *(f"{test} for" for test in _TESTS)), ("doubted", None)),
     (("suspect", "suspects", "suspected", "suspicious for", "suspicion of", "suspicion for",
       "concern for", "concerning for", "can be seen in", "can be seen with", "may be seen in",
       "may be seen with", "if", "unless", "in case of", "whether"), ("doubted", 6)),
     (("possible", "possibly", "questionable", "query", "?", "may be", "might be", "could be",
       "may have", "might have", "could have"), ("doubted", 5)),
     (("worried about", "worry about", "worries about", "concerned about", "concern about", "consider",
-      "versus", "vs"), ("doubted", 4)),
+      "versus", "vs", "probable", "probably", "likely", "presumed", "presumptive"), ("doubted", 4)),
     (("risk of", "risk for", "fear of", "afraid of"), ("doubted", 3)),
     ((*_RELATIVES, "family history", "family hx", "fam hx", "fhx", "fh of", "family member",
-      "family members", "runs in the family", "runs in family", "run in the family"), ("relative", None)),
+      "family members", "runs in the family", "runs in family", "run in the family", "fh", "f/h",
+      "famhx"), ("relative", None)),
 ])
 
 # After these the sentence speaks of something the person does have.
@@ -214,19 +225,22 @@ _TURNS = _table([((
     "nevertheless", "whereas", "then", "patient", "pt", "reports", "says", "states", "describes",
     "noticed", "notices", "complains of", "presents with", "presenting with", "endorses",
     "positive for", "remarkable for", "significant for", "notable for", "shows", "showing",
-    "demonstrates", "demonstrating", "reveals", "revealing", "there is", "there are",
+    "demonstrates", "demonstrating", "reveals", "revealing", "there is", "there are", "showed", "revealed",
+    "demonstrated",
 ), True)])
 
 # "No change in the chest pain" says the chest pain is there.
 _NOT = frozenset({"no", "not", "without", "w/o"})
 _HOW_MUCH = frozenset({
     "significant", "interval", "appreciable", "definite", "substantial", "obvious", "major", "real",
-    "much", "any", "further",
+    "much", "any", "further", "iv", "intravenous", "oral",
 })
 _STILL_THERE = frozenset({
     "change", "changes", "improvement", "progression", "worsening", "increase", "decrease", "relief",
     "resolution", "response", "improved", "improving", "resolved", "resolving", "controlled", "better",
     "relieved", "responding", "only", "necessarily",
+    # "Without contrast" says how a scan was done, and denies nothing after it.
+    "contrast", "gadolinium", "sedation", "difficulty", "complication", "complications", "incident",
 })
 
 # Said right after a finding, with at most a few words such as "is" or "has been" between.
@@ -242,12 +256,17 @@ _AFTER = _table([
       "not certain",
       # "Osteoporosis screening" orders a test; it does not say the person has osteoporosis.
       "screening", "screen", "evaluation", "workup", "work up", "testing", "risk", "prophylaxis",
-      "precautions", "counseling", "education"), "doubted"),
+      "precautions", "counseling", "education", "r/o"), "doubted"),
 ])
 _BETWEEN = frozenset("""
     is was are were has have had been being be remains remain appears appear seems now also since then
     later currently can could would should to largely essentially completely entirely fully mostly
+    on by study scan ultrasound doppler imaging exam examination
 """.split())
+# Right after a finding these name a test for it: "DVT study", "stroke protocol".
+_A_TEST = frozenset({"study", "scan", "protocol", "panel", "ultrasound", "doppler"})
+_ADVERBS = frozenset({"currently", "now", "presently", "clearly", "definitely"})  # "not currently present"
+_MINUS = re.compile(r"\s*:?\s*\(\s*[-–−]\s*\)")  # "DVT (-)"
 _LAST_WORD = frozenset({"no", "denies", "neg", "nil"})  # "Chest pain: no"
 # A rule often names a finding by its telling word, and the record goes on with the rest of the
 # name: "demyelinating | lesions are not seen", "Kayser-Fleischer | rings absent".
@@ -269,11 +288,16 @@ def _before(entry: _Text, first: int, i: int) -> set:
     reach = []  # the cues met: what each means, the word after it, how far it reaches
     k = first
     while k < i:
-        if joined[k]:
+        # A colon ends the reason for a test: "Ultrasound for leg swelling: DVT in the left leg".
+        # Right after its cue it only opens the list: "Differential: DVT, cellulitis".
+        if k > first and ":" in entry.text[entry.spans[k - 1][1]:entry.spans[k][0]]:
+            reach = [cue for cue in reach if not (cue[0] == "doubted" and cue[2] is None and cue[1] < k)]
+        if joined[k] and words[k] not in _RELATIVES:  # "great-aunt" and "half-brother" are relatives
             k += 1
             continue
         size, _ = _at(_TURNS, words, k, i)
-        if size and _whole(joined, k + size):
+        # "No evidence that the patient has it" is still a denial.
+        if size and _whole(joined, k + size) and "that" not in words[max(first, k - 2):k]:
             if not (reach and reach[-1][:2] == ("denied", k)):  # "no reports of" is still a denial
                 reach.clear()
             k += size
@@ -291,6 +315,8 @@ def _before(entry: _Text, first: int, i: int) -> set:
             k += size
             continue
         k += 1
+    if i > first and ":" in entry.text[entry.spans[i - 1][1]:entry.spans[i][0]]:
+        reach = [cue for cue in reach if not (cue[0] == "doubted" and cue[2] is None and cue[1] < i)]
     return {kind for kind, end, far in reach if far is None or i - end < far}
 
 
@@ -306,19 +332,29 @@ def _names_a_relative(rest: list) -> bool:
     return bool(rest[k:k + 1]) and (rest[k] in _RELATIVES or rest[k] == "family")
 
 
-def _after(rest: list) -> set:
-    """What the words of a sentence after a finding say about it."""
+def _after(rest: list, commas=()) -> set:
+    """What the words of a sentence after a finding say about it. ``commas`` tells for each of
+    those words whether a comma stands before it."""
     said = set()
     if not rest:
         return said
     if rest[-1] == "?":
         said.add("doubted")
-    rest = rest[sum(1 for _ in takewhile(_NAME_GOES_ON.__contains__, rest[:2])):]
+    skip = sum(1 for _ in takewhile(_NAME_GOES_ON.__contains__, rest[:2]))
+    rest, commas = rest[skip:], list(commas[skip:]) or [False] * (len(rest) - skip)
     if len(rest) == 1 and rest[0] in _LAST_WORD:
         said.add("denied")
+    if rest and rest[0] in _A_TEST:
+        said.add("doubted")
     for start in range(min(len(rest), 4)):
-        size, meaning = _at(_AFTER, rest, start, len(rest))
-        if size:
+        words = rest[start:]
+        if words[0] == "not":
+            words = ["not", *dropwhile(_ADVERBS.__contains__, words[1:])]
+        size, meaning = _at(_AFTER, words, 0, len(words))
+        end = start + size + (len(rest) - start - len(words))
+        # After a comma the words speak of the finding only when they end there: "DVT, ruled out".
+        # "DVT, negative for PE" and "DVT, no longer on warfarin" go on about something else.
+        if size and (not any(commas[:start + 1]) or end == len(rest) or commas[end]):
             said.add(meaning)
         if rest[start] not in _BETWEEN:
             break
@@ -329,31 +365,81 @@ def _after(rest: list) -> set:
 
 # ── Lab results ─────────────────────────────────────────────
 
+_IN_BRACKETS = re.compile(r"\(([^)]*)\)")
+
+
 class LabNames:
-    """The names one lab test goes by, and words that leave it the same test ("antibody", "IgG")."""
+    """The names one lab test goes by, and words that leave it the same test ("antibody", "IgG").
 
-    __slots__ = ("names", "also")
+    ``after_only`` lists such words that may follow the name and not lead it: "TSH with reflex to
+    free T4" is a TSH, and "Free T4 with reflex TSH" is a free T4.
+    """
 
-    def __init__(self, *names: str, also=()):
-        self.names, self.also = names, frozenset(also)
+    __slots__ = ("names", "also", "after_only")
+
+    def __init__(self, *names: str, also=(), after_only=()):
+        self.names, self.after_only = names, frozenset(after_only)
+        self.also = frozenset(also) | self.after_only
 
     def fits(self, lab) -> bool:
-        return any(matches_test(lab, name, self.also) for name in self.names)
+        if not any(matches_test(lab, name, self.also) for name in self.names):
+            return False
+        written = _shown(lab.get("name") or lab.get("test_name")).lower()
+        # Words in brackets can name another specimen, form or time of day: "Sodium (Urine)",
+        # "Hemoglobin (A1c)", "Cortisol (PM)". A unit in brackets changes nothing.
+        for inside in _IN_BRACKETS.findall(written):
+            if inside.strip() and "/" not in inside and "%" not in inside and not any(
+                    matches_test({"name": f"{name} {inside}"}, name, self.also) for name in self.names):
+                return False
+        if self.after_only:
+            words = re.findall(r"[a-z0-9]+", written)
+            own = {word for name in self.names for word in re.findall(r"[a-z0-9]+", name.lower())}
+            first = next((k for k, word in enumerate(words) if word in own), 0)
+            if self.after_only.intersection(words[:first]):
+                return False
+        return True
+
+
+class LabTests:
+    """Several different tests that answer one question, such as any antiphospholipid antibody.
+    Each is read on its own newest day: a later negative on one does not erase a positive on another."""
+
+    __slots__ = ("tests",)
+
+    def __init__(self, *tests: LabNames):
+        self.tests = tests
+
+    def fits(self, lab) -> bool:
+        return any(test.fits(lab) for test in self.tests)
+
+
+_ISOTYPES = frozenset({"iga", "igg", "igm"})
+
+
+def _isotype(lab) -> frozenset:
+    """IgA and IgG of one antibody are two tests."""
+    return _ISOTYPES.intersection(re.findall(r"[a-z]+", _shown(lab.get("name") or lab.get("test_name")).lower()))
 
 
 _SAYS_NEGATIVE = re.compile(
     r"\b(?:negative|neg|non[- ]?reactive|undetected|undetectable|absent"
-    r"|not (?:detected|reactive|present|seen|found)|none (?:detected|seen|found))\b"
+    r"|not (?:detected|reactive|present|seen|found|positive)|none (?:detected|seen|found)"
+    # "No lupus anticoagulant was detected", "No oligoclonal bands seen"
+    r"|no\b[^.;:]{0,60}?\b(?:detected|seen|found|present|identified|observed|demonstrated))\b"
 )
 _SAYS_UNCLEAR = re.compile(r"\b(?:equivocal|indeterminate|borderline|inconclusive)\b")
 _SAYS_POSITIVE = re.compile(r"\b(?:positive|pos|reactive|detected|present)\b")
 _OFF = frozenset({"high", "low", "positive", "abnormal"})
 _WANTED = {
     "high": {"high"}, "low": {"low"}, "normal": {"normal"}, "abnormal": _OFF,
+    # A number the lab left unmarked, with no range printed beside it: nothing says what it means.
+    "unread": {"unmarked"},
     # A lab marks a positive antibody as "Positive", as "Abnormal" or as a number above its cutoff.
     "positive": {"positive", "abnormal", "high"},
 }
-_WAYS = (("high", {"high", "elevated", "above"}), ("low", {"low", "decreased", "below"}))
+_WAYS = (("high", {"high", "elevated", "increased", "hi"}), ("low", {"low", "decreased", "reduced", "deficient", "lo"}))
+# "6 (L)", "6 L": a result that carries its mark in its own text.
+_OWN_MARK = re.compile(r"[<>≤≥=]*\s*-?\d[\d.,]*\s*\(?\s*(hh|ll|h|l|hi|lo|high|low)\s*\)?")
 _OUTSIDE = {"high": "above the lab's range", "low": "below the lab's range"}
 
 
@@ -375,9 +461,34 @@ def _marked_way(flag: str) -> str:
     if way:
         return way
     words = set(flag_key(flag).split())
-    for way, names in _WAYS:
-        if words & names and not words & {"not", "normal", "within"}:
-            return way
+    if "not" in words:
+        return ""
+    # "Below normal" and "Below low normal" are under the range. "Low normal" is inside it.
+    if "below" in words:
+        return "low"
+    if "above" in words:
+        return "high"
+    if words & {"normal", "within"}:
+        return ""
+    return next((way for way, names in _WAYS if words & names), "")
+
+
+def _own_mark(told: str) -> str:
+    """The mark a result carries in its own text ("6 (L)"), or the text itself when it is words ("Low")."""
+    marked = _OWN_MARK.fullmatch(told)
+    if marked:
+        return marked.group(1)
+    return "" if _number(told) is not None else told
+
+
+def _bound(lab) -> str:
+    """'<' or '>' when the result is written as a limit: "<10"."""
+    for part in (lab.get("value"), lab.get("value_text")):
+        written = _shown(part)
+        if written.startswith(("<", "≤")):
+            return "<"
+        if written.startswith((">", "≥")):
+            return ">"
     return ""
 
 
@@ -387,19 +498,20 @@ def _beside_range(lab) -> str:
     low, high = _number(lab.get("reference_low")), _number(lab.get("reference_high"))
     if number is None or (low is None and high is None):
         return ""
-    if high is not None and number > high:
+    bound = _bound(lab)  # "<10" beside a range that starts at 10 is under it
+    if high is not None and (number > high or (bound == ">" and number >= high)):
         return "high"
-    if low is not None and number < low:
+    if low is not None and (number < low or (bound == "<" and number <= low)):
         return "low"
     return "normal"
 
 
 def _read(lab) -> tuple:
-    """What a result says ("high", "low", "positive", "abnormal", "normal" or "unclear"), and the
-    words that tell the reader how the app knows.
+    """What a result says ("high", "low", "positive", "abnormal", "normal", "unmarked" or
+    "unclear"), and the words that tell the reader how the app knows.
 
-    A word such as "Negative" beats a mark, the lab's own mark beats the printed range, and a
-    number the lab left unmarked is not counted as abnormal.
+    A word such as "Negative" beats a mark, and the lab's own mark beats the printed range. A
+    number with no mark and no range is "unmarked": never abnormal, and never called normal.
     """
     flag = lab_flag(lab)
     value = lab.get("value")
@@ -419,7 +531,7 @@ def _read(lab) -> tuple:
     if flag_key(told) and not is_flagged(told):  # "Normal", "Within normal limits"
         return "normal", ""
 
-    way = _marked_way(flag)
+    way = _marked_way(flag) or ("" if flag else _marked_way(_own_mark(told.strip())))
     if way:
         return way, way
     beside = _beside_range(lab)
@@ -431,7 +543,7 @@ def _read(lab) -> tuple:
         return "normal", ""
     if beside:
         return beside, _OUTSIDE.get(beside, "")
-    return ("normal", "") if _result_number(lab) is not None else ("unclear", "")
+    return ("unmarked", "") if _result_number(lab) is not None else ("unclear", "")
 
 
 def _lab_day(lab):
@@ -472,8 +584,14 @@ _SYNONYM_GROUPS = (
 )
 _SYNONYMS = {term: group for group in _SYNONYM_GROUPS for term in group}
 
-_STOPPED = frozenset({"discontinued", "stopped", "completed"})
-_OVER = frozenset({"resolved", "inactive", "historical"})
+_STOPPED = frozenset({"discontinued", "stopped", "completed", "inactive", "ended", "past", "previous", "former"})
+# How a strength or a salt is written does not make a second medicine.
+_FORM = frozenset("""
+    hcl hydrochloride er xr sr dr cr xl la ir tablet tablets tab tabs capsule capsules cap caps oral
+    sodium potassium calcium succinate tartrate besylate maleate
+""".split())
+_OVER = re.compile(r"(?<!not )\b(?:resolved|inactive|historical|remission)\b")  # "Resolved 2019"
+_SEX = {"f": "female", "female": "female", "woman": "female", "m": "male", "male": "male", "man": "male"}
 _UNSURE = re.compile(r"\b(?:suspected|possible|differential|questionable|rule out|r/o|family)\b")
 _HARMLESS_GENE = re.compile(
     r"\b(?:benign|uncertain|vus|negative|normal|not detected|non-?carrier|wild[- ]?type"
@@ -527,7 +645,11 @@ class Evidence:
                     continue
                 entry = self.text_entries[number]
                 first, last = entry.bounds(i)
-                if counts(entry, _before(entry, first, i) | _after(entry.words[j:last])):
+                commas = ["," in entry.text[entry.spans[k - 1][1]:entry.spans[k][0]] for k in range(j, last)]
+                said = _before(entry, first, i) | _after(entry.words[j:last], commas)
+                if _MINUS.match(entry.text, entry.spans[j - 1][1]):
+                    said.add("denied")
+                if counts(entry, said):
                     best = min(best or (number, i, j), (number, i, j))
                     break
         return self.text_entries[best[0]].line(best[1], best[2]) if best else ""
@@ -568,20 +690,31 @@ class Evidence:
 
     # ── labs ────────────────────────────────────────────────
 
+    def _newest(self, names: LabNames) -> list:
+        """The rows of a test's newest day, each with what it says. IgA and IgG have their own days."""
+        key = (names.names, names.also, names.after_only)
+        if key not in self._days:
+            kinds = {}
+            for lab in newest_results([lab for lab in self.labs if names.fits(lab)]):
+                kinds.setdefault(_isotype(lab), []).append(lab)
+            self._days[key] = [
+                (lab, *_read(lab)) for rows in kinds.values() for lab in rows
+                if _day_text(_lab_day(lab)) == _day_text(_lab_day(rows[0]))
+            ]
+        return self._days[key]
+
     def find_lab(self, test, want: str) -> str:
         """The person's line for a lab test whose newest day of results is ``want``: "high",
-        "low", "positive", "abnormal" (either way), "normal" or "any".
+        "low", "positive", "abnormal" (either way), "normal", "unread" (a bare number) or "any".
 
         A lab prints one test as several rows, so the rows of that day are read together: one
         positive row is a positive test, and a test is normal only when no row says otherwise.
         """
-        names = test if isinstance(test, LabNames) else LabNames(*([test] if isinstance(test, str) else test))
-        key = (names.names, names.also)
-        if key not in self._days:
-            rows = newest_results([lab for lab in self.labs if names.fits(lab)])
-            newest = _day_text(_lab_day(rows[0])) if rows else ""
-            self._days[key] = [(lab, *_read(lab)) for lab in rows if _day_text(_lab_day(lab)) == newest]
-        rows = self._days[key]
+        if isinstance(test, LabTests):
+            tests = test.tests
+        else:
+            tests = (test if isinstance(test, LabNames) else LabNames(*([test] if isinstance(test, str) else test)),)
+        rows = [row for names in tests for row in self._newest(names)]
         if want == "any":
             return _lab_line(rows[0][0], rows[0][2]) if rows else ""
         if want == "normal" and any(state in _OFF for _, state, _ in rows):
@@ -589,15 +722,25 @@ class Evidence:
         return next((_lab_line(lab, how) for lab, state, how in rows if state in _WANTED[want]), "")
 
 
+def _ended(medicine: dict) -> bool:
+    """Whether a medicine's end date has passed."""
+    end = re.match(r"\d{4}-\d{2}-\d{2}", _shown(medicine.get("end_date")))
+    return bool(end) and end.group() < date.today().isoformat()
+
+
 def _medicines(timeline: dict) -> list:
     """The medicines the person takes now, each once however its strength is written."""
     names, seen = [], set()
-    for medicine in timeline.get("medications") or []:
-        if not isinstance(medicine, dict) or _plain(medicine.get("status")) in _STOPPED:
+    listed = timeline.get("medications")
+    for medicine in listed if isinstance(listed, list) else []:
+        if not isinstance(medicine, dict) or _plain(medicine.get("status")) in _STOPPED or _ended(medicine):
             continue
         name = _shown(medicine.get("name"))
         words = _words_of(name)
-        key = " ".join(takewhile(lambda word: not word[0].isdigit(), words)) or " ".join(words)
+        named = list(takewhile(lambda word: not word[0].isdigit(), words)) or words
+        while len(named) > 1 and named[-1] in _FORM:
+            named.pop()
+        key = " ".join(named)
         if key and key not in seen:
             seen.add(key)
             names.append(name)
@@ -608,7 +751,7 @@ def _age(demographics: dict):
     """The age the profile states, or the one its year of birth gives."""
     try:
         return int(float(demographics.get("age")))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         pass
     try:
         return date.today().year - int(demographics.get("birth_year"))
@@ -618,14 +761,19 @@ def _age(demographics: dict):
 
 def sex_and_age(profile_data: dict) -> dict:
     """What the pattern rules read about the person: the sex, and the age today."""
-    demographics = (profile_data or {}).get("demographics") or {}
-    return {"sex": _plain(demographics.get("biological_sex")), "age": _age(demographics)}
+    demographics = (profile_data or {}).get("demographics")
+    if not isinstance(demographics, dict):
+        demographics = {}
+    sex = _plain(demographics.get("biological_sex"))
+    return {"sex": _SEX.get(sex, sex), "age": _age(demographics)}
 
 
 def build_evidence(profile_data: dict) -> Evidence:
     """Read a profile the way the pattern rules need it."""
     profile_data = profile_data or {}
-    timeline = profile_data.get("clinical_timeline") or {}
+    timeline = profile_data.get("clinical_timeline")
+    if not isinstance(timeline, dict):
+        timeline = {}
     entries = []
 
     def add(label, text, finding=True):
@@ -634,14 +782,15 @@ def build_evidence(profile_data: dict) -> Evidence:
             entries.append(_Text(label, text, finding))
 
     def each(key):
-        return [item for item in timeline.get(key) or [] if isinstance(item, dict)]
+        listed = timeline.get(key)
+        return [item for item in listed if isinstance(item, dict)] if isinstance(listed, list) else []
 
     for diagnosis in each("diagnoses"):
-        name, status = diagnosis.get("name"), diagnosis.get("status")
+        name, status = _shown(diagnosis.get("name")), _shown(diagnosis.get("status"))
         if is_negated_status(status, name) or _UNSURE.search(_plain(status)):
             continue  # ruled out, or only a guess: neither a finding nor an illness the person has
         label = _dated("Diagnosis", diagnosis.get("date_diagnosed") or diagnosis.get("date"))
-        add(label, name, finding=_plain(status) not in _OVER)
+        add(label, name, finding=not _OVER.search(_plain(status)))
 
     for symptom in each("symptoms"):
         add("Symptom", symptom.get("symptom_name") or symptom.get("name"))

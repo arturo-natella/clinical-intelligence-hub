@@ -1130,7 +1130,8 @@ class ReportBuilder:
                 )
 
                 # The person's own lines, so the reader and the doctor can check the alert.
-                if from_the_table and connection.get("patient_data_points"):
+                shared = bool(connection.get("pattern_basis"))  # the table found it too
+                if (from_the_table or shared) and connection.get("patient_data_points"):
                     self._doc.add_paragraph(
                         "    Because of: " + "; ".join(connection["patient_data_points"])
                     )
@@ -1144,6 +1145,14 @@ class ReportBuilder:
                     item for item in connection.get("supporting_literature", [])
                     if isinstance(item, dict)
                 ]
+                pick = (lambda own, shared_key: connection.get(own) if from_the_table
+                        else connection.get(shared_key) if shared else "")
+                table_basis = pick("evidence_source", "pattern_basis")
+                table_source = pick("diagnostic_source", "pattern_source")
+                table_newer = pick("newer_edition", "pattern_newer_edition")
+                own_source = connection.get("diagnostic_source") or ""
+                if own_source == table_source:
+                    own_source = ""
                 if lit:
                     # The local AI's articles come from a search for the
                     # condition's name: nobody checked that they support this.
@@ -1163,23 +1172,22 @@ class ReportBuilder:
                     self._doc.add_paragraph(
                         f"    {lit_label}: " + "; ".join(lit_refs)
                     )
-                elif connection.get("diagnostic_source"):
-                    if from_the_table and connection.get("evidence_source"):
-                        self._doc.add_paragraph(
-                            f"    Based on: {connection['evidence_source']}"
-                        )
+                elif own_source:
                     # Most of these are guidelines or reviews, few are criteria for a diagnosis.
-                    self._doc.add_paragraph(
-                        f"    Source: {connection['diagnostic_source']}"
-                    )
-                    if connection.get("newer_edition"):
-                        self._doc.add_paragraph(
-                            f"    Newer edition, not yet compared: {connection['newer_edition']}"
-                        )
-                elif connection.get("evidence_source"):
+                    self._doc.add_paragraph(f"    Source: {own_source}")
+                elif connection.get("evidence_source") and not table_source:
                     self._doc.add_paragraph(
                         f"    Evidence basis: {connection['evidence_source']}"
                     )
+                # What the pattern table's part rests on, also where the cloud analysis named the finding too.
+                if table_source:
+                    if table_basis:
+                        self._doc.add_paragraph(f"    Based on: {table_basis}")
+                    self._doc.add_paragraph(f"    Source: {table_source}")
+                    if table_newer:
+                        self._doc.add_paragraph(
+                            f"    Newer edition, not yet compared: {table_newer}"
+                        )
 
                 if connection.get("question_for_doctor"):
                     p = self._doc.add_paragraph()

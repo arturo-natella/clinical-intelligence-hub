@@ -26,7 +26,7 @@ Results feed into:
 import logging
 
 from src.analysis.crossdisc_merge import dismissal_key
-from src.analysis.diagnostic_engine.evidence_match import Evidence, LabNames, build_evidence
+from src.analysis.diagnostic_engine.evidence_match import Evidence, LabNames, LabTests, build_evidence
 from src.analysis.imaging_findings import normalize_findings
 from src.local_llm import call_local_text_model, parse_json_array_from_text
 from src.standardization.record_categories import lab_has_result
@@ -51,13 +51,29 @@ def says(*terms, but_not=()):
 
 
 def lab(test, *wants):
-    """A lab test whose newest result reads one of these ways ("high", "low", "positive", "abnormal", "normal")."""
+    """A lab test whose newest result reads one of these ways: "high", "low", "positive", "abnormal",
+    "normal", or "unread" for a bare number with no mark and no range."""
     return lambda record: next(filter(None, (record.find_lab(test, want) for want in wants)), "")
 
 
 def either(*finders):
     """One finding the record can show in several ways. The first way found is the line shown."""
     return lambda record: next(filter(None, (find(record) for find in finders)), "")
+
+
+def named(test, way, *terms):
+    """A finding the record names in words, unless the newest result of its own test says
+    otherwise: "anemia" among the diagnoses and a normal hemoglobin last month is no anemia now."""
+    def find(record):
+        refuted = record.find_lab(test, "any") and not (record.find_lab(test, way) or record.find_lab(test, "unread"))
+        return "" if refuted else record.find_text(*terms)
+    return find
+
+
+def unread(called: str) -> str:
+    """What to ask about a result that stands in the record as a bare number."""
+    article = "an" if called[0] in "AEIOS" else "a"
+    return f"My records hold {article} {called} result with no normal range beside it. What does it show?"
 
 
 def never_measured(test, called):
@@ -92,6 +108,8 @@ def n(found, *names) -> int:
 
 _ANTIBODY = ("anti", "antibody", "antibodies", "ab", "abs", "igg", "igm", "iga", "screen", "titer", "titre")
 _URINE = ("urine", "urinary", "24", "hour", "hr", "h", "24h")
+# Several antibodies or enzymes answer one question. Each is its own test, read on its own newest
+# day: a negative endomysial antibody in April does not erase a positive transglutaminase in March.
 
 ACE = LabNames("ace", "angiotensin converting enzyme")
 ACTH = LabNames("acth", "adrenocorticotropic hormone", "corticotropin")
@@ -101,22 +119,38 @@ ANA = LabNames(
     "ana", "antinuclear", "anti nuclear",
     also=(*_ANTIBODY, "ifa", "reflex", "by", "w", "with", "direct", "multiplex", "hep", "2", "substrate"),
 )
-ANCA = LabNames(
-    "anca", "mpo", "myeloperoxidase", "pr3", "proteinase 3", "neutrophil cytoplasmic", "antineutrophil cytoplasmic",
-    also=(*_ANTIBODY, "anca", "p", "c", "perinuclear", "cytoplasmic", "ifa"),
-)
-ANTIPHOSPHOLIPID = LabNames(
-    "lupus anticoagulant", "cardiolipin", "anticardiolipin", "beta 2 glycoprotein", "beta2 glycoprotein",
-    "b2 glycoprotein", also=(*_ANTIBODY, "1", "i"),
-)
+ANCA = LabTests(*(
+    LabNames(*names, also=(*_ANTIBODY, "anca", "p", "c", "perinuclear", "cytoplasmic", "ifa")) for names in (
+        ("anca", "neutrophil cytoplasmic", "antineutrophil cytoplasmic"),
+        ("mpo", "myeloperoxidase"),
+        ("pr3", "proteinase 3"),
+    )
+))
+ANTIPHOSPHOLIPID = LabTests(*(
+    LabNames(*names, also=(*_ANTIBODY, "1", "i")) for names in (
+        ("lupus anticoagulant",),
+        ("cardiolipin", "anticardiolipin"),
+        ("beta 2 glycoprotein", "beta2 glycoprotein", "b2 glycoprotein"),
+    )
+))
 B12 = LabNames("vitamin b12", "vitamin b 12", "b12", "b 12", "cobalamin", also=("vitamin", "vit", "active"))
-C_ANCA = LabNames("c anca", "canca", "cytoplasmic anca", "pr3", "proteinase 3", also=(*_ANTIBODY, "anca"))
-CALCIUM = LabNames("calcium", also=("ionized", "corrected", "adjusted", "albumin"))
+C_ANCA = LabTests(
+    LabNames("c anca", "canca", "cytoplasmic anca", also=(*_ANTIBODY, "anca")),
+    LabNames("pr3", "proteinase 3", also=(*_ANTIBODY, "anca")),
+)
+CALCIUM = LabNames("calcium", also=("ionized", "corrected", "adjusted", "albumin", "ca"))
 CALPROTECTIN = LabNames("calprotectin", also=("fecal", "faecal", "stool"))
-CELIAC_TEST = LabNames("transglutaminase", "ttg", "endomysial", "ema", also=(*_ANTIBODY, "tissue", "t"))
+CELIAC_TEST = LabTests(
+    LabNames("transglutaminase", "ttg", also=(*_ANTIBODY, "tissue", "t")),
+    LabNames("endomysial", "ema", also=_ANTIBODY),
+)
 CERULOPLASMIN = LabNames("ceruloplasmin")
-CK = LabNames("creatine kinase", "ck", "cpk", "creatine phosphokinase", "aldolase")
-COMPLEMENT = LabNames("c3", "c4", "ch50", "complement", also=("complement", "component"))
+CK = LabTests(LabNames("creatine kinase", "ck", "cpk", "creatine phosphokinase"), LabNames("aldolase"))
+COMPLEMENT = LabTests(
+    LabNames("c3", also=("complement", "component")),
+    LabNames("c4", also=("complement", "component")),
+    LabNames("ch50", "complement", also=("complement", "component")),
+)
 # A morning cortisol. In the evening a low one is the healthy one, so "PM" does not fit.
 CORTISOL = LabNames("cortisol", also=("am", "morning", "8", "8am"))
 CORTISOL_AFTER_DEXAMETHASONE = LabNames(
@@ -125,8 +159,9 @@ CORTISOL_AFTER_DEXAMETHASONE = LabNames(
 )
 CORTISOL_IN_SALIVA = LabNames("salivary cortisol", "saliva cortisol", also=("late", "night", "midnight", "bedtime"))
 CORTISOL_IN_URINE = LabNames("urine cortisol", "urinary cortisol", "ufc", also=("free", *_URINE))
-DSDNA_OR_SMITH = LabNames(
-    "dsdna", "ds dna", "double stranded dna", "smith", "sm", also=(*_ANTIBODY, "crithidia", "elisa", "eia"),
+DSDNA_OR_SMITH = LabTests(
+    LabNames("dsdna", "ds dna", "double stranded dna", also=(*_ANTIBODY, "crithidia", "elisa", "eia")),
+    LabNames("smith", "sm", also=(*_ANTIBODY, "elisa", "eia")),
 )
 FERRITIN = LabNames("ferritin")
 FOLATE = LabNames("folate", "folic acid", also=("rbc",))
@@ -142,38 +177,50 @@ LYME = LabNames(
     also=(*_ANTIBODY, "disease", "borrelia", "burgdorferi", "b", "western", "blot", "immunoblot", "elisa", "eia",
           "serology", "c6", "peptide", "vlse", "w", "with", "reflex", "to"),
 )
-MAGNESIUM = LabNames("magnesium")
-MAST_CELL_MEDIATOR = LabNames(
-    "tryptase", "histamine", "methylhistamine", "prostaglandin",
-    also=(*_URINE, "n", "d2", "f2", "alpha", "11", "beta", "2", "3", "dinor"),
-)
+MAGNESIUM = LabNames("magnesium", also=("mg",))
+MAST_CELL_MEDIATOR = LabTests(*(
+    LabNames(*names, also=(*_URINE, "n", "d2", "f2", "alpha", "11", "beta", "2", "3", "dinor")) for names in (
+        ("tryptase",), ("histamine", "methylhistamine"), ("prostaglandin",),
+    )
+))
 MCV = LabNames("mcv", "mean corpuscular volume", "mean cell volume")
-METANEPHRINES = LabNames("metanephrines", "normetanephrine", also=("free", "fractionated", *_URINE))
+METANEPHRINES = LabTests(
+    LabNames("metanephrines", also=("free", "fractionated", *_URINE)),
+    LabNames("normetanephrine", also=("free", "fractionated", *_URINE)),
+)
 METHYLMALONIC_ACID = LabNames("methylmalonic acid", "mma", "methylmalonate")
-MYOSITIS_ANTIBODY = LabNames("jo 1", "jo1", "mi 2", "mi2", "mda 5", "mda5", also=_ANTIBODY)
-NEURONAL_ANTIBODY = LabNames("hu", "yo", "amphiphysin", "anna 1", "pca 1", also=_ANTIBODY)
+MYOSITIS_ANTIBODY = LabTests(
+    LabNames("jo 1", "jo1", also=_ANTIBODY), LabNames("mi 2", "mi2", also=_ANTIBODY),
+    LabNames("mda 5", "mda5", also=_ANTIBODY),
+)
+NEURONAL_ANTIBODY = LabTests(
+    LabNames("hu", "anna 1", also=_ANTIBODY), LabNames("yo", "pca 1", also=_ANTIBODY),
+    LabNames("amphiphysin", also=_ANTIBODY),
+)
 OLIGOCLONAL_BANDS = LabNames(
     "oligoclonal bands", "oligoclonal banding", also=("csf", "cerebrospinal", "spinal", "fluid", "igg"),
 )
 PLATELETS = LabNames("platelets", "plt")
-POTASSIUM = LabNames("potassium")
+POTASSIUM = LabNames("potassium", also=("k",))
 PTH = LabNames("pth", "ipth", "parathyroid hormone", "parathormone", also=("whole", "molecule"))
 SATURATION = LabNames(
     "transferrin saturation", "iron saturation", "transferrin sat", "iron sat", "tsat", "saturation",
     also=("iron", "transferrin", "percent", "pct", "index"),
 )
-SCLERODERMA_ANTIBODY = LabNames(
-    "scl 70", "scl70", "topoisomerase", "centromere", "anticentromere", also=(*_ANTIBODY, "1", "i", "b"),
+SCLERODERMA_ANTIBODY = LabTests(
+    LabNames("scl 70", "scl70", "topoisomerase", also=(*_ANTIBODY, "1", "i")),
+    LabNames("centromere", "anticentromere", also=(*_ANTIBODY, "b")),
 )
-SODIUM = LabNames("sodium")
+SODIUM = LabNames("sodium", also=("na",))
 SSA = LabNames("ssa", "ss a", "ro", also=(*_ANTIBODY, "ro", "ssa", "ro52", "ro60", "52", "60"))
 TESTOSTERONE = LabNames("testosterone", also=("free", "bioavailable"))
-THYROID_RECEPTOR_ANTIBODY = LabNames(
-    "trab", "tsh receptor", "thyrotropin receptor", "thyroid stimulating immunoglobulin", "tsi", also=_ANTIBODY,
+THYROID_RECEPTOR_ANTIBODY = LabTests(
+    LabNames("trab", "tsh receptor", "thyrotropin receptor", also=_ANTIBODY),
+    LabNames("thyroid stimulating immunoglobulin", "tsi", also=_ANTIBODY),
 )
 TSH = LabNames(
     "tsh", "thyroid stimulating hormone", "thyrotropin",
-    also=("reflex", "with", "w", "to", "free", "t4", "ft4", "cascade"),
+    also=("reflex", "with", "w", "to", "cascade"), after_only=("free", "t4", "ft4"),
 )
 COPPER_IN_URINE = LabNames("urine copper", "urinary copper", also=(*_URINE, "excretion"))
 # The active form ("1,25-Dihydroxy") and the D2 or D3 part alone are other rows, and none fits here.
@@ -182,11 +229,11 @@ VITAMIN_D = LabNames("vitamin d", "hydroxyvitamin d", "25ohd", "calcidiol", also
 
 # ── Findings several rules share ─────────────────────────────
 
-HIGH_CALCIUM = either(lab(CALCIUM, "high"), says("hypercalcemia", "hypercalcaemia"))
+HIGH_CALCIUM = either(lab(CALCIUM, "high"), named(CALCIUM, "high", "hypercalcemia", "hypercalcaemia"))
 NUMBNESS = says("numbness", "tingling", "paresthesia", "pins and needles")
 TIREDNESS = says("fatigue", "tired", "tiredness", "exhaustion", "exhausted")
 TROUBLE_THINKING = says("brain fog", "cognitive dysfunction", "cognitive impairment", "trouble concentrating")
-ANEMIA = either(says("anemia", "anaemia"), lab(HEMOGLOBIN, "low"))
+ANEMIA = either(named(HEMOGLOBIN, "low", "anemia", "anaemia"), lab(HEMOGLOBIN, "low"))
 LUNG_SCARRING = says("pulmonary fibrosis", "interstitial lung disease")
 # Losing weight on purpose is no sign of illness.
 WEIGHT_LOSS = says("weight loss", but_not=(
@@ -310,7 +357,8 @@ SYSTEMIC_DISEASE_TRIADS = {
         "findings": {
             "flexible": ("very flexible joints", says("joint hypermobility", "hypermobile", "hypermobility")),
             "stretchy_skin": ("stretchy skin", says("skin hyperextensibility", "hyperextensible skin")),
-            "dislocations": ("joints that slip out of place", says("subluxation", "dislocation")),
+            "dislocations": ("joints that slip out of place", says("subluxation", "dislocation", but_not=(
+                "lens subluxation", "lens dislocation", "subluxation of the lens", "dislocation of the lens"))),
             "bruising": ("easy bruising", says("easy bruising")),
             "pain": ("chronic pain", says("chronic pain")),
         },
@@ -372,14 +420,19 @@ SYSTEMIC_DISEASE_TRIADS = {
             "glands": ("swollen salivary glands", says(
                 "parotid swelling", "parotid enlargement", "parotid gland swelling", "parotid gland enlargement",
                 "swollen salivary gland", "salivary gland swelling", "salivary gland enlargement")),
+            "SSA_negative": ("", lab(SSA, "normal")),
+            "SSA_unread": ("", lab(SSA, "unread")),
         },
-        "rule": lambda f: n(f, "dry_eyes", "dry_mouth") >= 1 and (
-            "SSA" in f or (n(f, "dry_eyes", "dry_mouth") == 2 and n(f, "eye_damage", "glands") >= 1)),
+        "not_shown": ("SSA_negative",),
+        # Complaints alone only ask whether to test, and a negative test has answered that.
+        "rule": lambda f: n(f, "dry_eyes", "dry_mouth") >= 1 and ("SSA" in f or (
+            "SSA_negative" not in f and n(f, "dry_eyes", "dry_mouth") == 2 and n(f, "eye_damage", "glands") >= 1)),
         "question": lambda f: (
             f"I have {f.say('dry_eyes', 'dry_mouth')}, and my SSA (Ro) antibody test is positive. "
             "Could this be Sjögren's syndrome?"
             if "SSA" in f else
-            f"My records name {f.say()}. Should I be tested for Sjögren's syndrome?"
+            f"My records name {f.say()}. " + (
+                unread("SSA (Ro) antibody") if "SSA_unread" in f else "Should I be tested for Sjögren's syndrome?")
         ),
     },
     "Celiac Disease": {
@@ -406,6 +459,7 @@ SYSTEMIC_DISEASE_TRIADS = {
             "iron": ("iron deficiency", says("iron deficiency")),
             "bloating": ("bloating", says("bloating")),
             "test_negative": ("", lab(CELIAC_TEST, "normal")),
+            "test_unread": ("", lab(CELIAC_TEST, "unread")),
         },
         "not_shown": ("test_negative",),
         # Complaints alone only ask whether to test, and a test that came back negative has answered that.
@@ -415,11 +469,13 @@ SYSTEMIC_DISEASE_TRIADS = {
         "question": lambda f: (
             "My celiac antibody test is positive. What is the next step to confirm or rule out celiac disease?"
             if "antibodies" in f else
-            "My records name dermatitis herpetiformis, a skin condition that goes with celiac disease. "
-            "Have I been tested for celiac disease?"
+            "My records name dermatitis herpetiformis, a skin condition that goes with celiac disease" + (
+                ", and a negative celiac antibody test. Is anything more needed to rule celiac disease out?"
+                if "test_negative" in f else
+                ". " + (unread("celiac antibody") if "test_unread" in f else "Have I been tested for celiac disease?"))
             if "skin" in f else
             f"I have {f.say('diarrhea', 'fatty_stools')} together with {f.say('weight_loss', 'iron', 'bloating')}. "
-            "Should I be tested for celiac disease?"
+            + (unread("celiac antibody") if "test_unread" in f else "Should I be tested for celiac disease?")
         ),
     },
     "Mast Cell Activation Syndrome (MCAS)": {
@@ -489,7 +545,8 @@ SYSTEMIC_DISEASE_TRIADS = {
                 "hepatitis c", "hepatitis b", "fatty liver", "steatotic liver", "alcoholic", "alcohol related",
                 "alcohol associated")),
             "movement": ("a tremor or another movement problem", says("tremor", "dysarthria", "parkinsonism")),
-            "mood": ("depression or a change of personality", says("depression", "personality change")),
+            "mood": ("depression or a change of personality", says("depression", "personality change", but_not=(
+                "st depression", "st segment depression", "respiratory depression", "bone marrow depression"))),
         },
         "rule": lambda f: "eye_rings" in f or (
             n(f, "ceruloplasmin", "urine_copper") >= 1 and n(f, "liver", "movement", "mood") >= 1),
@@ -513,18 +570,29 @@ SYSTEMIC_DISEASE_TRIADS = {
                 "post-inflammatory hyperpigmentation", "postinflammatory hyperpigmentation",
                 "periorbital hyperpigmentation"))),
             "salt": ("salt craving", says("salt craving")),
-            "sodium": ("a low sodium", either(lab(SODIUM, "low"), says("hyponatremia", "hyponatraemia"))),
-            "potassium": ("a high potassium", either(lab(POTASSIUM, "high"), says("hyperkalemia", "hyperkalaemia"))),
+            "sodium": ("a low sodium", either(lab(SODIUM, "low"), named(SODIUM, "low", "hyponatremia", "hyponatraemia"))),
+            "potassium": ("a high potassium", either(lab(POTASSIUM, "high"), named(POTASSIUM, "high", "hyperkalemia", "hyperkalaemia"))),
             "low_pressure": ("low blood pressure", says("hypotension", "low blood pressure")),
             "weight_loss": ("weight loss", WEIGHT_LOSS),
+            "cortisol_not_low": ("", lab(CORTISOL, "normal", "high")),
+            "cortisol_unread": ("", lab(CORTISOL, "unread")),
         },
-        "rule": lambda f: "cortisol" in f or ("ACTH" in f and len(f) > 1) or (
-            n(f, "dark_skin", "salt") >= 1 and n(f, "sodium", "potassium", "low_pressure", "weight_loss") >= 1),
+        "not_shown": ("cortisol_not_low",),
+        # Complaints alone only ask whether to measure the cortisol, and one that is not low has answered that.
+        "rule": lambda f: "cortisol" in f or (
+            "ACTH" in f and n(f, "dark_skin", "salt", "sodium", "potassium", "low_pressure", "weight_loss") >= 1
+        ) or (
+            "cortisol_not_low" not in f and n(f, "dark_skin", "salt") >= 1
+            and n(f, "sodium", "potassium", "low_pressure", "weight_loss") >= 1),
         "question": lambda f: (
             "My cortisol is low. Could my adrenal glands be underactive, and what test would show it?"
             if "cortisol" in f else
-            f"My records name {f.say()}. Should my cortisol be measured, to check whether my adrenal glands "
-            "are underactive?"
+            f"My ACTH is high and my cortisol is not low, and my records name {f.rest('ACTH')}. "
+            "What does the high ACTH mean?"
+            if "cortisol_not_low" in f else
+            f"My records name {f.say()}. " + (
+                unread("cortisol") if "cortisol_unread" in f else
+                "Should my cortisol be measured, to check whether my adrenal glands are underactive?")
         ),
     },
     "Cushing's Syndrome": {
@@ -631,7 +699,7 @@ SYSTEMIC_DISEASE_TRIADS = {
             "pregnancy_losses": ("repeated pregnancy losses", says(
                 "recurrent miscarriage", "recurrent pregnancy loss", "multiple miscarriages",
                 "repeated miscarriages")),
-            "platelets": ("low platelets", either(says("thrombocytopenia"), lab(PLATELETS, "low"))),
+            "platelets": ("low platelets", either(named(PLATELETS, "low", "thrombocytopenia"), lab(PLATELETS, "low"))),
         },
         "rule": lambda f: "antibody" in f and len(f) > 1,
         "question": lambda f: (
@@ -824,16 +892,18 @@ SYSTEMIC_DISEASE_TRIADS = {
             # With a high calcium, healthy glands switch the hormone off: one that is not low is the finding,
             # and a low one gives no alert.
             "PTH": ("a parathyroid hormone that is not low", lab(PTH, "high", "normal")),
+            "PTH_unread": ("", lab(PTH, "unread")),
             "no_PTH_test": ("", never_measured(PTH, "parathyroid hormone")),
             "stones": ("kidney stones", says(
                 "kidney stone", "nephrolithiasis", "renal stone", "renal calculus", "renal calculi")),
             "bones": ("osteoporosis", says("osteoporosis")),
         },
-        "rule": lambda f: "calcium" in f and n(f, "PTH", "no_PTH_test") >= 1,
+        "rule": lambda f: "calcium" in f and n(f, "PTH", "PTH_unread", "no_PTH_test") >= 1,
         "question": lambda f: (
             "My calcium is high and my parathyroid hormone is not low. Could my parathyroid glands be overactive?"
             if "PTH" in f else
-            "My calcium is high. Has my parathyroid hormone been measured?"
+            "My calcium is high. " + (
+                unread("parathyroid hormone") if "PTH_unread" in f else "Has my parathyroid hormone been measured?")
         ),
     },
     "Systemic Sclerosis (Scleroderma)": {
@@ -897,12 +967,13 @@ SYSTEMIC_DISEASE_TRIADS = {
                       "topiramate", "colchicine", "phenobarbital", "primidone"),
                 says("celiac disease", "coeliac disease", "gastric bypass", "gastrectomy", "bariatric surgery",
                      "atrophic gastritis"))),
-            "test_normal": ("", lab(B12, "normal")),
+            "test_not_low": ("", lab(B12, "normal", "high")),
+            "test_unread": ("", lab(B12, "unread")),
         },
-        "not_shown": ("test_normal",),
-        # A sign together with a known risk only asks whether to test, and a normal result has answered that.
+        "not_shown": ("test_not_low",),
+        # A sign together with a known risk only asks whether to test, and a result that is not low has answered that.
         "rule": lambda f: n(f, "low_B12", "MMA") >= 1 or (
-            "risk" in f and "test_normal" not in f
+            "risk" in f and "test_not_low" not in f
             and n(f, "feeling", "tongue", "balance", "memory", "tired", "anemia", "big_cells") >= 1),
         "question": lambda f: (
             "My vitamin B12 is low. What could be the cause, and what should we do about it?"
@@ -910,7 +981,7 @@ SYSTEMIC_DISEASE_TRIADS = {
             "My methylmalonic acid is high, which can mean too little vitamin B12. Should that be checked?"
             if "MMA" in f else
             f"My records name {f.rest('risk')}, together with a medicine or condition that can lower "
-            "vitamin B12. Has my vitamin B12 been measured?"
+            "vitamin B12. " + (unread("vitamin B12") if "test_unread" in f else "Has my vitamin B12 been measured?")
         ),
     },
     "Iron Deficiency": {
@@ -930,7 +1001,7 @@ SYSTEMIC_DISEASE_TRIADS = {
             "saturation": ("a low transferrin saturation", lab(SATURATION, "low")),
             "diagnosed": ("iron deficiency", says("iron deficiency")),
             "anemia": ("anemia", ANEMIA),
-            "small_cells": ("small red blood cells", either(lab(MCV, "low"), says("microcytic"))),
+            "small_cells": ("small red blood cells", either(lab(MCV, "low"), named(MCV, "low", "microcytic"))),
             "no_ferritin_test": ("", never_measured(FERRITIN, "ferritin")),
         },
         "rule": lambda f: n(f, "ferritin", "saturation", "diagnosed") >= 1 or (
@@ -1201,7 +1272,7 @@ SYSTEMIC_DISEASE_TRIADS = {
         ),
         "known_as": ("complex regional pain syndrome", "crps", "reflex sympathetic dystrophy", "causalgia"),
         "findings": {
-            "pain": ("ongoing burning pain", says("burning pain", "allodynia")),
+            "pain": ("ongoing burning pain", says("burning pain")),
             "sensitive": ("over-sensitive skin", says("allodynia", "hyperesthesia")),
             "color_or_temperature": ("changes in skin color or temperature", says(
                 "skin color change", "temperature asymmetry")),
@@ -1452,19 +1523,29 @@ class CrossSpecialtyEngine:
         diagnoses, labs, medications, symptoms, imaging, genetics.
         """
         corpus = []
-        timeline = profile_data.get("clinical_timeline", {})
+        timeline = (profile_data or {}).get("clinical_timeline")
+        if not isinstance(timeline, dict):
+            timeline = {}
+
+        def each(key):
+            listed = timeline.get(key)
+            return [item for item in listed if isinstance(item, dict)] if isinstance(listed, list) else []
+
+        def low(value) -> str:
+            # A record can hold a list or a number where a text belongs.
+            return str(value or "").lower()
 
         # Diagnoses
-        for dx in timeline.get("diagnoses", []):
-            name = (dx.get("name") or "").lower()
-            status = (dx.get("status") or "").lower()
+        for dx in each("diagnoses"):
+            name = low(dx.get("name"))
+            status = low(dx.get("status"))
             if status not in ("resolved", "inactive", "historical"):
                 corpus.append(name)
 
         # Labs — include name + flag info
-        for lab in timeline.get("labs", []):
-            name = (lab.get("name") or "").lower()
-            flag = (lab.get("flag") or "").lower()
+        for lab in each("labs"):
+            name = low(lab.get("name"))
+            flag = low(lab.get("flag"))
             # A test listed without a result adds no evidence to search.
             if name and lab_has_result(lab, include_outcome=False):
                 corpus.append(name)
@@ -1473,40 +1554,40 @@ class CrossSpecialtyEngine:
                     corpus.append(f"{name} {flag}")
 
         # Medications (can hint at conditions)
-        for med in timeline.get("medications", []):
-            name = (med.get("name") or "").lower()
-            status = (med.get("status") or "").lower()
+        for med in each("medications"):
+            name = low(med.get("name"))
+            status = low(med.get("status"))
             if name and status not in ("discontinued", "stopped"):
                 corpus.append(name)
 
         # Symptom logger — symptom names + episode descriptions
-        for symptom in timeline.get("symptoms", []):
-            sname = (symptom.get("symptom_name") or "").lower()
+        for symptom in each("symptoms"):
+            sname = low(symptom.get("symptom_name"))
             if sname:
                 corpus.append(sname)
 
-            for ep in symptom.get("episodes") or []:
-                desc = (ep.get("description") or "").lower()
+            for ep in (e for e in symptom.get("episodes") or [] if isinstance(e, dict)):
+                desc = low(ep.get("description"))
                 if desc:
                     corpus.append(desc)
-                triggers = (ep.get("triggers") or "").lower()
+                triggers = low(ep.get("triggers"))
                 if triggers:
                     corpus.append(triggers)
 
         # Imaging findings
-        for img in timeline.get("imaging", []):
-            desc = (img.get("description") or "").lower()
+        for img in each("imaging"):
+            desc = low(img.get("description"))
             if desc:
                 corpus.append(desc)
             for finding in normalize_findings(img.get("findings")):
-                description = str(finding.get("description") or "").lower()
+                description = low(finding.get("description"))
                 if description:
                     corpus.append(description)
 
         # Genetic variants
-        for variant in timeline.get("genetics", []):
-            gene = (variant.get("gene") or "").lower()
-            var_name = (variant.get("variant") or "").lower()
+        for variant in each("genetics"):
+            gene = low(variant.get("gene"))
+            var_name = low(variant.get("variant"))
             if gene:
                 corpus.append(gene)
             if var_name:

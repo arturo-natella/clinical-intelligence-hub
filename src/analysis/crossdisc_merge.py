@@ -103,6 +103,11 @@ def _merge_into(base: dict, incoming: dict) -> None:
 
     if not base.get("description") and incoming.get("description"):
         base["description"] = incoming["description"]
+    # The table's part of a shared finding still says what it rests on: a rule no doctor reviewed.
+    if incoming.get("connection_type") == "pattern_database" and base.get("connection_type") != "pattern_database":
+        base["pattern_basis"] = incoming.get("evidence_source", "")
+        base["pattern_source"] = incoming.get("diagnostic_source", "")
+        base["pattern_newer_edition"] = incoming.get("newer_edition", "")
     for field in ("question_for_doctor", "evidence_source"):
         if not base.get(field) and incoming.get(field):
             base[field] = incoming[field]

@@ -134,10 +134,12 @@ def test_short_marks_and_numbers_written_as_text_are_read():
 
 
 def test_an_unmarked_result_without_a_range_is_not_counted_as_abnormal():
-    """The lab's own mark decides, as on the Labs page. Without one nothing says the result is off."""
+    """The lab's own mark decides, as on the Labs page. Without one nothing says the result is off,
+    and nothing says it is normal either: a rule asks what such a result shows."""
     unmarked = record(labs=[lab("Vitamin B12", 350)])
 
-    assert unmarked.find_lab(("vitamin b12",), "normal")
+    assert unmarked.find_lab(("vitamin b12",), "normal") == ""
+    assert unmarked.find_lab(("vitamin b12",), "unread")
     assert unmarked.find_lab(("vitamin b12",), "low") == ""
     assert unmarked.find_lab(("vitamin b12",), "abnormal") == ""
 

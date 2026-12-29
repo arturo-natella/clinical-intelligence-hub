@@ -41,7 +41,8 @@ INSIGHT_ENGINE_VERSIONS = {
     "pgx_collisions": 1,
     "trajectories": 2,
     # 4: one rule per condition instead of a count of matches (December 28, 2026).
-    "cross_specialty": 4,
+    # 5: what an independent review of those rules found (December 29, 2026).
+    "cross_specialty": 5,
 }
 
 

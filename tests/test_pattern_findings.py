@@ -104,6 +104,8 @@ STATED = {
         "weakness": ["Muscle weakness"],
     },
     "Sjögren's Syndrome": {
+        "SSA_negative": [negative("SSA (Ro) antibody")],
+        "SSA_unread": [lab("SSA (Ro) antibody", 12)],
         "dry_eyes": ["Dry eyes", "Dry eye syndrome"],
         "dry_mouth": ["Dry mouth", "Xerostomia"],
         "SSA": [positive("SSA (Ro) antibody"), positive("Anti-SSA"), lab("SS-A/Ro Antibody, IgG", 6.2, "High")],
@@ -121,6 +123,7 @@ STATED = {
         "iron": ["Iron deficiency anemia", "Iron deficiency"],
         "bloating": ["Bloating"],
         "test_negative": [lab("Tissue Transglutaminase IgA", 2, "Normal"), negative("tTG-IgA")],
+        "test_unread": [lab("tTG-IgA", 85)],
     },
     "Mast Cell Activation Syndrome (MCAS)": {
         "skin": ["Flushing", "Hives", "Chronic urticaria", "Angioedema"],
@@ -145,6 +148,8 @@ STATED = {
         "mood": ["Depression", "Personality change"],
     },
     "Addison's Disease": {
+        "cortisol_not_low": [lab("Cortisol, AM", 30, "High")],
+        "cortisol_unread": [lab("Cortisol", 15)],
         "cortisol": [lab("Cortisol, AM", 2.1, "Low"), lab("Cortisol", 2.1, "Low"), lab("Cortisol, 8 AM", 2.1, "Low")],
         "ACTH": [lab("ACTH", 210, "High"), lab("Adrenocorticotropic Hormone (ACTH)", 210, "High")],
         "dark_skin": ["Hyperpigmentation"],
@@ -234,6 +239,7 @@ STATED = {
     "Hyperparathyroidism": {
         "calcium": [lab("Calcium", 11.4, "High"), "Hypercalcemia"],
         "PTH": [lab("PTH, Intact", 120, "High"), lab("Parathyroid Hormone", 120, "High")],
+        "PTH_unread": [lab("PTH, Intact", 40)],
         "no_PTH_test": [NOTHING],
         "stones": ["Kidney stones", "Nephrolithiasis", "Renal calculi"],
         "bones": ["Osteoporosis"],
@@ -262,7 +268,8 @@ STATED = {
         "risk": [taking("Metformin 1000 mg"), taking("Omeprazole"), taking("Ranitidine 150 mg"),
                  taking("Dexlansoprazole"), "Celiac disease", "Coeliac disease", "Gastric bypass",
                  "Atrophic gastritis", "History of sleeve gastrectomy", "History of bariatric surgery"],
-        "test_normal": [lab("Vitamin B12", 480, "Normal")],
+        "test_not_low": [lab("Vitamin B12", 1500, "High")],
+        "test_unread": [lab("Vitamin B12", 350)],
     },
     "Iron Deficiency": {
         "ferritin": [lab("Ferritin", 6, "Low")],
@@ -344,7 +351,7 @@ STATED = {
         "lung_nodules": ["Pulmonary nodules", "Lung nodule", "Cavitation"],
     },
     "Complex Regional Pain Syndrome (CRPS)": {
-        "pain": ["Burning pain in the left hand", "Allodynia"],
+        "pain": ["Burning pain in the left hand"],
         "sensitive": ["Allodynia", "Hyperesthesia"],
         "color_or_temperature": ["Skin color changes", "Temperature asymmetry"],
         "swelling_or_sweat": ["Swelling of the left hand", "Excessive sweating"],
@@ -565,6 +572,8 @@ def turned(result: dict) -> dict:
 
 @pytest.mark.parametrize("condition, part, example", [
     case for case in each(STATED) if isinstance(case.values[2], dict) and "name" in case.values[2]
+    # A bare number points no way. What a rule does with one is in test_pattern_review.py.
+    and (case.values[2].get("flag") or case.values[2].get("value_text"))
 ])
 def test_a_lab_result_counts_only_in_the_direction_the_rule_names(condition, part, example):
     assert turned(example) != example
@@ -626,8 +635,13 @@ def decides(rule, parts, part) -> bool:
     return False
 
 
-# Shown with an alert when the record has them, and never the reason for one.
+# Shown with an alert when the record has them, and never the reason for one. A deciding test
+# that stands in the record as a bare number changes only what the question asks.
 ONLY_SHOWN = {
+    "Sjögren's Syndrome": {"SSA_unread"},
+    "Celiac Disease": {"test_unread"},
+    "Addison's Disease": {"cortisol_unread"},
+    "Vitamin B12 Deficiency": {"test_unread"},
     "Hemochromatosis": {"liver", "bronze_skin", "joints"},
     "Multiple Sclerosis (MS)": {"feeling", "weakness"},
     "Hyperparathyroidism": {"stones", "bones"},
