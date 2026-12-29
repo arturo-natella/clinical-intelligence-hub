@@ -1,7 +1,7 @@
 # Front sheet: what changed since the last visit
 
 **Date:** 2026-12-28
-**Status:** design approved by the owner on 2026-12-28; no build plan yet, nothing built
+**Status:** design approved by the owner on 2026-12-28; build plan in `docs/superpowers/plans/2026-12-29-front-sheet.md`; nothing built
 **Size:** a small project
 
 ## Why
@@ -74,11 +74,13 @@ whatever its day. A test with no result since the starting day does not appear.
 
 1. **Results that moved away from their range.** Now is outside the range (or flagged in the
    record), and either Before was inside or Now is further from the range than Before. A result
-   outside its range with no earlier result is listed here as "first result on file".
+   outside its range with no earlier result is listed here as "first result on file". A result
+   that is outside its range and the same distance from it as Before stays on the sheet, under
+   "Outside its range, unchanged" (added while planning, 2026-12-29).
 2. **Inside the range, moving the same way three times.** The newest three results are all inside
    the range and each is higher than the one before, or each lower. The line prints the three
-   values and their days, and one fixed sentence: "No result is flagged on its own. It is listed
-   because all three moved the same way."
+   values and their days, and one fixed sentence: "No result is flagged on its own. All three
+   moved the same way, so it is listed."
 3. **Results that moved toward their range.** Before was outside; Now is closer to the range or
    inside it.
 
