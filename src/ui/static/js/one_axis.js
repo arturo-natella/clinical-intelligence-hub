@@ -452,6 +452,13 @@ var OneAxis = (function() {
             var events = chart.querySelector(".ax-plot--events");
             if (events) events.style.height = 24 + pack(all(".ax-event"), over, 22, 18, 3) * 22 + "px";
             all(".ax-plot--symptom").forEach(daysBeside);
+            all(".ax-step span").forEach(function(text) {  // in a narrow window they stand in the plot: a value goes first
+                var box = text.getBoundingClientRect();
+                text.style.visibility = Array.from(all(".ax-value, .ax-dot")).some(function(node) {
+                    var other = node.getBoundingClientRect();
+                    return other.left < box.right + 4 && box.left < other.right + 4 && other.top < box.bottom && box.top < other.bottom;
+                }) ? "hidden" : "";
+            });
             all(".ax-bar").forEach(function(mark) {
                 var text = mark.querySelector("span");
                 mark.classList.remove("ax-beside", "ax-beside--right", "ax-beside--left", "ax-bare");
