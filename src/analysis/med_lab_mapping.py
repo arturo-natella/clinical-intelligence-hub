@@ -12,7 +12,10 @@ Functions:
 
 import logging
 from datetime import date, datetime
+from functools import lru_cache
 from typing import Optional
+
+from src.standardization.record_categories import matches_test
 
 logger = logging.getLogger("CIH-MedLabMapping")
 
@@ -35,6 +38,9 @@ MED_COLORS = [
 # Values: set of lowercase lab test names this drug affects
 #
 # Grouped by therapeutic class for maintainability.
+
+# The tablets for blood pressure lower it, prednisone can raise it
+_BLOOD_PRESSURE = {"blood pressure", "systolic blood pressure", "diastolic blood pressure"}
 
 MED_LAB_EFFECTS = {
     # ── Diabetes ──────────────────────────────────────────
@@ -65,26 +71,26 @@ MED_LAB_EFFECTS = {
     "lovastatin":           {"ldl", "hdl", "total cholesterol", "triglycerides", "alt", "ast"},
 
     # ── Cardiovascular: ACE Inhibitors / ARBs ────────────
-    "lisinopril":           {"creatinine", "egfr", "potassium", "bun"},
-    "enalapril":            {"creatinine", "egfr", "potassium", "bun"},
-    "ramipril":             {"creatinine", "egfr", "potassium", "bun"},
-    "losartan":             {"creatinine", "egfr", "potassium", "bun", "uric acid"},
-    "valsartan":            {"creatinine", "egfr", "potassium", "bun"},
-    "irbesartan":           {"creatinine", "egfr", "potassium", "bun"},
-    "olmesartan":           {"creatinine", "egfr", "potassium", "bun"},
+    "lisinopril":           {"creatinine", "egfr", "potassium", "bun"} | _BLOOD_PRESSURE,
+    "enalapril":            {"creatinine", "egfr", "potassium", "bun"} | _BLOOD_PRESSURE,
+    "ramipril":             {"creatinine", "egfr", "potassium", "bun"} | _BLOOD_PRESSURE,
+    "losartan":             {"creatinine", "egfr", "potassium", "bun", "uric acid"} | _BLOOD_PRESSURE,
+    "valsartan":            {"creatinine", "egfr", "potassium", "bun"} | _BLOOD_PRESSURE,
+    "irbesartan":           {"creatinine", "egfr", "potassium", "bun"} | _BLOOD_PRESSURE,
+    "olmesartan":           {"creatinine", "egfr", "potassium", "bun"} | _BLOOD_PRESSURE,
 
     # ── Cardiovascular: Beta Blockers ────────────────────
-    "metoprolol succinate": {"glucose", "fasting glucose", "triglycerides"},
-    "metoprolol tartrate":  {"glucose", "fasting glucose", "triglycerides"},
-    "atenolol":             {"glucose", "fasting glucose", "triglycerides"},
-    "carvedilol":           {"glucose", "fasting glucose"},
-    "propranolol":          {"glucose", "fasting glucose", "triglycerides", "tsh"},
+    "metoprolol succinate": {"glucose", "fasting glucose", "triglycerides"} | _BLOOD_PRESSURE,
+    "metoprolol tartrate":  {"glucose", "fasting glucose", "triglycerides"} | _BLOOD_PRESSURE,
+    "atenolol":             {"glucose", "fasting glucose", "triglycerides"} | _BLOOD_PRESSURE,
+    "carvedilol":           {"glucose", "fasting glucose"} | _BLOOD_PRESSURE,
+    "propranolol":          {"glucose", "fasting glucose", "triglycerides", "tsh"} | _BLOOD_PRESSURE,
 
     # ── Cardiovascular: Other ────────────────────────────
-    "amlodipine":           {"creatinine", "egfr"},
-    "hydrochlorothiazide":  {"potassium", "sodium", "glucose", "fasting glucose", "uric acid", "calcium", "creatinine"},
-    "furosemide":           {"potassium", "sodium", "creatinine", "egfr", "bun", "calcium"},
-    "spironolactone":       {"potassium", "sodium", "creatinine", "egfr"},
+    "amlodipine":           {"creatinine", "egfr"} | _BLOOD_PRESSURE,
+    "hydrochlorothiazide":  {"potassium", "sodium", "glucose", "fasting glucose", "uric acid", "calcium", "creatinine"} | _BLOOD_PRESSURE,
+    "furosemide":           {"potassium", "sodium", "creatinine", "egfr", "bun", "calcium"} | _BLOOD_PRESSURE,
+    "spironolactone":       {"potassium", "sodium", "creatinine", "egfr"} | _BLOOD_PRESSURE,
     "warfarin":             {"inr"},
     "apixaban":             {"creatinine", "egfr"},
     "rivaroxaban":          {"creatinine", "egfr"},
@@ -117,7 +123,7 @@ MED_LAB_EFFECTS = {
 
     # ── Immunosuppressants / Rheumatology ────────────────
     "methotrexate":         {"alt", "ast", "wbc", "rbc", "platelets", "creatinine", "albumin"},
-    "prednisone":           {"glucose", "fasting glucose", "wbc", "potassium", "calcium"},
+    "prednisone":           {"glucose", "fasting glucose", "wbc", "potassium", "calcium"} | _BLOOD_PRESSURE,
     "hydroxychloroquine":   {"crp", "esr", "wbc"},
 
     # ── Gout ─────────────────────────────────────────────
@@ -153,6 +159,16 @@ def _find_mapping_key(medication_name: str) -> Optional[str]:
     return None
 
 
+@lru_cache(maxsize=4096)
+def acts_on(mapping_key: str, lab_name: str) -> bool:
+    """Whether a medicine of the list is known to change this test.
+
+    Names are compared word by word: "ast" is not part of "fasting glucose".
+    """
+    return lab_name in MED_LAB_EFFECTS[mapping_key] or any(
+        matches_test({"name": lab_name}, affected) for affected in MED_LAB_EFFECTS[mapping_key])
+
+
 def get_relevant_medications(lab_name: str, medications: list) -> list:
     """
     Given a lab test name and a list of medication dicts, return only the
@@ -185,18 +201,8 @@ def get_relevant_medications(lab_name: str, medications: list) -> list:
         mapping_key = _find_mapping_key(med_name) or _find_mapping_key(generic)
 
         if mapping_key is not None:
-            affected_labs = MED_LAB_EFFECTS[mapping_key]
-            if lab_key in affected_labs:
+            if acts_on(mapping_key, lab_key):
                 matched.append(med)
-            else:
-                # Check partial lab name match (e.g., "HbA1c" vs "hba1c")
-                lab_found = False
-                for affected in affected_labs:
-                    if affected in lab_key or lab_key in affected:
-                        lab_found = True
-                        break
-                if lab_found:
-                    matched.append(med)
         else:
             unmatched_count += 1
 

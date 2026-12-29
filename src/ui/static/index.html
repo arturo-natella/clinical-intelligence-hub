@@ -333,6 +333,7 @@
             <div class="dash-card span-3">
                 <div class="dash-eyebrow">Lab Trends Over Time</div>
                 <div id="dash-lab-trends" style="min-height:180px; color:var(--text-secondary); font-size:14px;">No trend data</div>
+                <button type="button" class="btn btn-outline conditions-view-all" onclick="Symptoms.openTab('together');">See them with symptoms and medicines&nbsp;→</button>
             </div>
 
             <!-- Conditions — readable preview with access to the full list -->
@@ -552,7 +553,7 @@
         <div class="card">
             <div class="card-title" style="margin-bottom:4px;">Health Timeline</div>
             <p class="tl-intro">Everything with a date in your records, newest first. Press a line to see what is behind it.</p>
-            <input type="search" id="timeline-search" class="tl-search" placeholder="Search, for example glucose or headache"
+            <input type="search" id="timeline-search" class="form-input tl-search" placeholder="Search, for example glucose or headache"
                    aria-label="Search the timeline" oninput="Timeline.render()">
             <div class="tl-filters">
                 <button class="btn btn-sm btn-outline timeline-filter active" data-type="all" data-label="All" aria-pressed="true" onclick="Timeline.filter('all')">All</button>
@@ -572,6 +573,7 @@
         <!-- Sub-tab switcher -->
         <div class="symptom-subtabs">
             <button class="symptom-subtab active" data-subtab="tracker" onclick="Symptoms.switchTab('tracker')">Tracker</button>
+            <button class="symptom-subtab" data-subtab="together" onclick="Symptoms.switchTab('together')">With Labs and Medicines</button>
             <button class="symptom-subtab" data-subtab="patterns" onclick="Symptoms.switchTab('patterns')">Patterns</button>
             <button class="symptom-subtab" data-subtab="analytics" onclick="Symptoms.switchTab('analytics')">Analytics</button>
             <div style="display:flex; gap:8px; margin-left:auto;">
@@ -596,6 +598,29 @@
                     No symptoms tracked yet. Click <strong>+ Track New Symptom</strong> to start building your evidence.
                 </div>
             </div>
+        </div>
+
+        <!-- With labs and medicines: everything on one time axis -->
+        <div class="card symptom-subtab-content" id="symptom-tab-together" style="display:none;">
+            <div class="card-title" style="margin-bottom:4px;">Symptoms with Labs and Medicines</div>
+            <p class="tl-intro">A card for each lab test: the value over time, the medicines that act on it, the symptoms you logged and what your records say happened, all on the same dates. Things that happen at the same time don't have to be connected. What they mean is a question for your doctor.</p>
+            <div class="ax-tools">
+                <div id="one-axis-ranges" class="tl-filters" role="group" aria-label="How far back"></div>
+                <input type="search" id="one-axis-search" class="form-input tl-search" placeholder="Find a test, medicine or symptom"
+                       aria-label="Show only the cards with this test, medicine or symptom" oninput="OneAxis.search()">
+            </div>
+            <p class="ax-key">
+                <span data-ax-key="labs"><i class="ax-key-dot"></i>inside the range</span>
+                <span data-ax-key="labs"><i class="ax-key-dot ax-key-dot--outside"></i>outside the range</span>
+                <span data-ax-key="labs"><i class="ax-key-band"></i>reference range</span>
+                <span data-ax-key="bars"><i class="ax-key-bar"></i>medicine taken; to the edge means no stop in your records</span>
+                <span data-ax-key="seen" hidden><i class="ax-key-seen"></i>a record from around then names the medicine, without saying since when</span>
+                <span><i class="ax-key-felt ax-key-felt--linked"></i>symptom you linked to the medicine above it</span>
+                <span><i class="ax-key-felt"></i>other symptom; the bigger the dot, the stronger</span>
+            </p>
+            <div id="one-axis-chart"></div>
+            <div id="one-axis-below"></div>
+            <p class="ax-note">When you log a symptom, you can say which medicine you think it comes from. It then stands right under that medicine. The first four cards are also in the Word report and in Visit Prep.</p>
         </div>
 
         <!-- Patterns sub-tab -->
@@ -699,6 +724,7 @@
             <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:12px;">
                 <div class="card-title" style="margin-bottom:0;">Lab Results</div>
                 <div style="display:flex; gap:8px;">
+                    <button class="btn btn-sm btn-outline" title="See your lab results, medicines and symptoms on the same dates" onclick="Symptoms.openTab('together');">With symptoms and medicines</button>
                     <button class="btn btn-sm btn-outline" id="trajectory-btn" title="See how your lab values are trending over time" onclick="Trajectories.open();" style="color:var(--accent-bluetron); border-color:var(--accent-bluetron);">Trajectories</button>
                     <button class="btn btn-sm btn-outline" id="cascade-btn" title="See how your abnormal lab values cascade into downstream effects" onclick="BiomarkerCascades.open();">Biomarker Cascades</button>
                 </div>
@@ -1131,6 +1157,7 @@
 <script src="/js/crossdisc_graph.js"></script>
 <script src="/js/lab_results.js"></script>
 <script src="/js/timeline.js"></script>
+<script src="/js/one_axis.js"></script>
 <script src="/js/symptom_landscape.js"></script>
 <script src="/js/conditions.js"></script>
 <script src="/app.js"></script>

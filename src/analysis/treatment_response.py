@@ -68,6 +68,8 @@ class TreatmentResponseAnalyzer:
             else:
                 med_lab_mappings = []
                 for med in medications:
+                    if self._has_ended(med):
+                        continue  # "now" says nothing about a medicine or a dose that was stopped
                     med_name = med.get("name", "")
                     generic = med.get("generic_name", "")
                     mapping_key = _find_mapping_key(med_name) or _find_mapping_key(generic)
@@ -263,6 +265,11 @@ class TreatmentResponseAnalyzer:
         return value if isinstance(value, (int, float)) else None
 
     # ── Lab Effectiveness ────────────────────────────────────
+
+    def _has_ended(self, med: dict) -> bool:
+        end = self._parse_date(med.get("end_date"))
+        status = str(med.get("status") or "").lower()
+        return status in ("discontinued", "completed") or bool(end and end < date.today())
 
     def _compute_lab_effectiveness(
         self,
@@ -632,8 +639,8 @@ class TreatmentResponseAnalyzer:
             )
         elif has_improvement:
             discuss_reasons.append(
-                f"{med_name} appears to be working well for you based on lab trends, "
-                f"and your doctor can confirm this positive direction"
+                f"some lab values have moved in the wanted direction since {med_name} was started, "
+                f"and your doctor can say what that means for the dose"
             )
         else:
             discuss_reasons.append(

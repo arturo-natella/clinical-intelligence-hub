@@ -475,6 +475,10 @@ class InteractionTimelineAnalyzer:
             if start is None:
                 continue
 
+            # Stopped on a day nobody wrote down: how long it was taken with others is not known
+            if end is None and status in ("discontinued", "stopped", "completed"):
+                continue
+
             # If no end_date, treat as still active (use today)
             if end is None:
                 end = today
@@ -488,7 +492,17 @@ class InteractionTimelineAnalyzer:
                 "status": status,
             })
 
-        return parsed
+        # A changed dose is stored as a course of its own. The medicine was taken all the while,
+        # so courses that follow each other without a gap are one here.
+        joined = {}
+        for med in sorted(parsed, key=lambda m: m["start"]):
+            courses = joined.setdefault(med["name_key"], [])
+            if courses and (med["start"] - courses[-1]["end"]).days <= 1:
+                if med["end"] >= courses[-1]["end"]:
+                    courses[-1].update(end=med["end"], status=med["status"])
+            else:
+                courses.append(med)
+        return [med for med in parsed if any(med is course for course in joined[med["name_key"]])]
 
     @staticmethod
     def _parse_date(value) -> Optional[date]:
