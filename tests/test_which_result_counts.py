@@ -382,6 +382,19 @@ def test_the_labs_page_shows_that_line_without_opening_the_row():
     assert in_the_page(page % json.dumps([{**potassium(5.4, mark="H"), "row_note": ""}])) == [False]
 
 
+@needs_node
+@pytest.mark.parametrize("mark, name", [("HH", "critical-note"), ("", "visit-prep-warning")])
+def test_that_line_has_a_color_of_its_own(mark, name):
+    """A table colors its own cells, so on the cell itself the line stayed as white as everything around it."""
+    page = """(() => { const made = [], node = tag => { const el = {tag, style: {}, classList: {add() {}, toggle() {}}, setAttribute() {},
+                 addEventListener() {}, appendChild(kid) { return kid; }}; made.push(el); return el; };
+        document.createElement = node; formatDate = () => ""; App._populateLabDetail = App._buildSparkline = () => null;
+        const labs = %s.map(App._normalizeLabRecord);
+        App._appendGroupedLabRow({appendChild() {}}, App._groupLabsByName(labs)[0], labs);
+        return made.filter(el => (el.textContent || "").includes("below the row")).map(el => [el.tag, el.className]); })()"""
+    assert in_the_page(page % json.dumps([{**potassium(7.5, mark=mark), "row_note": "Something below the row"}])) == [["div", name]]
+
+
 @pytest.mark.parametrize("day, waits", [
     ("2026-12-30", False), ("2025-12-30", False), ("2025-12-29", True), ("2014-03-02", True), ("2014", True), ("2025", False),
     (None, False), ("2062-03-02", False),  # nobody knows when that was

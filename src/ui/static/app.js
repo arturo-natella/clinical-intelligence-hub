@@ -1951,9 +1951,12 @@ var App = {
         tbody.appendChild(mainRow);
         App._rowNotes(group).forEach(function(entry) {
             var noteRow = document.createElement("tr"), noteCell = document.createElement("td");
+            var note = document.createElement("div");  // the table colors its own cells
             noteCell.colSpan = 6;
-            noteCell.className = LabResults.isCritical(entry.flag) ? "critical-note" : "visit-prep-warning";
-            noteCell.textContent = "\u26a0 " + entry.row_note;
+            noteCell.style.padding = "0";
+            note.className = LabResults.isCritical(entry.flag) ? "critical-note" : "visit-prep-warning";
+            note.textContent = "\u26a0 " + entry.row_note;
+            noteCell.appendChild(note);
             noteRow.appendChild(noteCell);
             tbody.appendChild(noteRow);
         });
