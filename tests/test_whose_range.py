@@ -6,6 +6,7 @@ true for both. The pages and the printout called every one of them "your lab's r
 """
 
 import json
+import re
 import shutil
 import subprocess
 from datetime import date
@@ -13,6 +14,8 @@ from pathlib import Path
 
 import pytest
 
+import src.analysis.ai_matcher as ai_matcher
+from src.analysis import deep_insights
 from src.analysis.flag_questions import TYPICAL, lab_flags
 from src.analysis.trajectory import TrajectoryForecaster
 from src.analysis.visit_prep import VisitPrepGenerator
@@ -73,6 +76,22 @@ def test_a_typical_range_is_never_called_the_labs():
     assert row["question"] == ("My HbA1c was 8.2 % (Dec 1, 2026), above the typical range. "
                                "Is that where we want it with Metformin 1000mg?")
     assert "Typical range: 4 to 5.6 %." in said["flags"][0]["description"]
+
+
+@pytest.mark.parametrize("printed, words", [(None, "below the typical range"), ((90, 120), "below its range")])
+def test_a_possible_condition_says_which_range_it_is(printed, words, monkeypatch):
+    monkeypatch.setattr(ai_matcher, "call_local_text_model", lambda *a, **k: None)
+    egfr = read_from_a_page("eGFR", 41, "2026-12-01", "mL/min/1.73", printed=printed)
+    found, _ = deep_insights.compute_deep_insight({"clinical_timeline": {"labs": [egfr]}}, "snowball", force=True)
+    said = {entry["text"] for condition in found["ranked_conditions"] for entry in condition["evidence"]}
+    assert said == {f"eGFR 41 mL/min/1.73 ({words}), December 1, 2026"}
+
+
+def test_no_sentence_of_the_app_speaks_of_the_labs_range():
+    source = Path(__file__).resolve().parents[1] / "src"
+    named = [f"{path.name}: {line.strip()[:90]}" for path in source.rglob("*") if path.suffix in (".py", ".js", ".html")
+             for line in path.read_text(encoding="utf-8").splitlines() if re.search("lab['\u2019]s range", line)]
+    assert not named
 
 
 def test_a_range_of_the_record_keeps_its_name():
