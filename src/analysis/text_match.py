@@ -68,7 +68,7 @@ _CLOSED_UP = re.compile(r"\b([A-Z])\.(?=[a-z])")
 SOMETHING_ELSE = {
     "hypertension": ("pulmonary hypertension", "pulmonary arterial hypertension", "portal hypertension",
                      "ocular hypertension", "intracranial hypertension"),
-    "diabetes": ("diabetes insipidus",),
+    "diabetes": ("diabetes insipidus", "gestational diabetes"),
     "lupus": ("lupus anticoagulant",),
     "depression": ("ST depression", "PR depression", "respiratory depression", "marrow depression"),
     "edema": ("macular edema", "pulmonary edema", "cerebral edema", "corneal edema", "marrow edema"),
@@ -91,17 +91,24 @@ def stated(text: str, phrase: str) -> str:
 
 _KIN = (r"(?:(?:maternal|paternal)\s+)?(?:(?:grand|great[- ]?)*(?:mother|father|aunt|uncle)|grandparent|parent|mom|dad|"
         r"sister|brother|sibling|cousin|daughter|son|niece|nephew)s?")
-_NOT_NEW = re.compile(
-    r"^\W*(?:(?:family|fam|personal|past)\s+(?:medical\s+)?(?:history|hx)|fhx?|f/h|history\s+of|hx\s+of|h/o)\b"
+_OF_THE_PAST = re.compile(
+    r"^\W*(?:(?:personal|past)\s+(?:medical\s+)?(?:history|hx)|history\s+of|hx\s+of|h/o)\b", re.I)
+_OF_FAMILY = re.compile(
+    r"^\W*(?:(?:family|fam)\s+(?:medical\s+)?(?:history|hx)|fhx?|f/h)\b"
     rf"|^\W*{_KIN}\s*(?::|with\b|had\b|has\b|died\b)"
     rf"|\bin\s+(?:(?:his|her|their|the|my)\s+)?{_KIN}\W*$"
     r"|\bruns?\s+in\s+(?:(?:his|her|their|the|my)\s+)?family\b", re.I)
 
 
+def tells_of_family(name) -> bool:
+    """True when an entry among the diagnoses is a relative's: "Family history of diabetes"."""
+    return bool(_OF_FAMILY.search(str(name or "")))
+
+
 def tells_of_family_or_past(name) -> bool:
     """True when an entry among the diagnoses is no news of its day: "Family history of diabetes",
     "Mother with lupus", "Personal history of melanoma". Lists of problems hold such entries."""
-    return bool(_NOT_NEW.search(str(name or "")))
+    return tells_of_family(name) or bool(_OF_THE_PAST.search(str(name or "")))
 
 
 def stated_of_a_relative(text: str, phrase: str) -> bool:

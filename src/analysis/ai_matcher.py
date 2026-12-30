@@ -45,6 +45,10 @@ CLINICAL_SYNONYMS = {
     "hypotension": ["low blood pressure", "low bp"],
     "tachycardia": ["rapid heart rate", "fast heart rate", "elevated heart rate", "elevated hr"],
     "bradycardia": ["slow heart rate", "low heart rate"],
+    "palpitations": ["racing heart", "heart racing", "pounding heart"],
+    "syncope": ["fainting", "fainted", "passed out"],
+    "ejection fraction reduced": [f"{low} {name}" for low in ("reduced", "low", "decreased")
+                                  for name in ("ejection fraction", "left ventricular ejection fraction", "lvef")],
     "murmur": ["heart murmur", "cardiac murmur"],
     "edema": ["fluid retention"],
     "peripheral edema": ["leg swelling", "leg edema", "ankle swelling", "ankle edema", "swollen legs",
@@ -54,7 +58,7 @@ CLINICAL_SYNONYMS = {
     "dyspnea": ["shortness of breath", "sob", "difficulty breathing", "breathlessness", "air hunger"],
     "copd": ["chronic obstructive pulmonary disease"],
     "pneumonia": ["lung infection", "pulmonary infection", "community acquired pneumonia", "cap"],
-    "pulmonary embolism": ["pe", "lung clot", "pulmonary thromboembolism"],
+    "pulmonary embolism": ["pe", "lung clot", "pulmonary thromboembolism", "pulmonary embolus", "pulmonary emboli"],
     "wheezing": ["wheeze"],
     "cough": [],
     "hemoptysis": ["coughing blood", "coughing up blood", "blood in sputum"],
@@ -70,31 +74,40 @@ CLINICAL_SYNONYMS = {
     "hyperthyroidism": ["overactive thyroid", "high thyroid"],
     "thyroid nodule": ["thyroid mass", "thyroid lump"],
     "polycystic ovary syndrome": ["pcos", "polycystic ovarian syndrome"],
+    "polydipsia": ["excessive thirst", "increased thirst"],
+    "cold intolerance": ["sensitivity to cold", "cold sensitivity", "feeling cold", "always cold"],
+    "heat intolerance": ["sensitivity to heat", "heat sensitivity"],
+    "hirsutism": ["excess hair growth", "excessive hair growth"],
+    "amenorrhea": ["missed periods", "absent periods", "no periods"],
+    "oligomenorrhea": ["infrequent periods", "irregular periods"],
 
     # Renal
     "kidney disease": ["renal disease"],
-    "chronic kidney disease": ["ckd", "renal insufficiency", "chronic renal insufficiency"],
+    "chronic kidney disease": ["ckd", "renal insufficiency", "chronic renal insufficiency", "renal impairment"],
     "renal failure": ["kidney failure"],
     "proteinuria": ["protein in urine", "protein in the urine", "albuminuria", "microalbuminuria"],
     "hematuria": ["blood in urine", "blood in the urine"],
-    "kidney stones": ["kidney stone", "nephrolithiasis", "renal calculus", "renal calculi"],
+    "kidney stones": ["kidney stone", "nephrolithiasis", "renal calculus", "renal calculi", "renal stone",
+                      "ureteral stone", "urolithiasis"],
+    "nocturia": ["urinating at night", "nighttime urination"],
 
     # Hepatic
     "liver disease": [],
     "cirrhosis": ["hepatic cirrhosis", "liver cirrhosis"],
     "liver fibrosis": ["hepatic fibrosis"],
     "hepatitis": ["liver inflammation"],
-    "jaundice": ["icterus"],
+    "jaundice": ["icterus", "yellow skin", "yellowing of the skin"],
     "elevated bilirubin": ["high bilirubin", "bilirubin elevated"],
     "ascites": ["abdominal fluid", "peritoneal fluid"],
 
     # Hematologic
     "anemia": ["low hemoglobin", "low hgb", "low hb", "low red blood cells", "low rbc", "low hematocrit"],
     "thrombocytopenia": ["low platelets", "low platelet count"],
-    "leukocytosis": ["elevated wbc", "high wbc", "high white blood cells", "elevated white count"],
+    "leukocytosis": ["elevated wbc", "wbc elevated", "high wbc", "high white blood cells", "elevated white count"],
     "leukopenia": ["low wbc", "low white blood cells", "low white count"],
     "pancytopenia": ["low blood counts", "low all counts"],
     "coagulopathy": ["bleeding disorder"],
+    "easy bruising": ["bruising easily", "bruises easily", "bruise easily"],
     "prolonged ptt": ["elevated ptt", "prolonged aptt", "elevated aptt"],
     "dvt": ["deep vein thrombosis", "deep venous thrombosis", "leg clot"],
 
@@ -105,6 +118,10 @@ CLINICAL_SYNONYMS = {
     "vasculitis": ["vessel inflammation", "blood vessel inflammation"],
     "giant cell arteritis": ["temporal arteritis"],
     "malar rash": ["butterfly rash"],
+    "photosensitivity": ["sun sensitivity", "sensitivity to sunlight"],
+    "urticaria": ["hives"],
+    "dry mouth": ["xerostomia"],
+    "oral ulcers": ["mouth ulcer", "mouth sore", "canker sore"],
     "raynaud": ["raynauds", "raynaud phenomenon", "raynauds phenomenon"],
 
     # Neurologic
@@ -115,6 +132,16 @@ CLINICAL_SYNONYMS = {
     "epilepsy": ["seizure disorder"],
     "headache": ["cephalalgia"],
     "migraine": [],
+    "altered mental status": ["confusion"],
+    "memory loss": ["memory problem", "forgetfulness"],
+    "tingling": ["pins and needles", "paresthesia"],
+    "neck stiffness": ["stiff neck", "nuchal rigidity"],
+    "diplopia": ["double vision"],
+    "ptosis": ["drooping eyelid", "droopy eyelid"],
+    "dysarthria": ["slurred speech"],
+    "visual loss": ["vision loss", "loss of vision"],
+    "insomnia": ["trouble sleeping", "difficulty sleeping", "sleeplessness"],
+    "daytime sleepiness": ["daytime drowsiness", "excessive sleepiness"],
 
     # GI
     "pancreatitis": ["pancreatic inflammation"],
@@ -125,12 +152,20 @@ CLINICAL_SYNONYMS = {
     "crohns": ["crohn", "crohn disease", "crohns disease"],
     "ulcerative colitis": [],
     "celiac": ["celiac disease", "coeliac"],
+    "dysphagia": ["difficulty swallowing", "trouble swallowing"],
+    "hoarseness": ["hoarse voice"],
+    "melena": ["black stool", "tarry stool", "black tarry stool"],
+    "hematemesis": ["vomiting blood"],
+    "rectal bleeding": ["blood in stool", "blood in the stool", "bloody stool", "hematochezia"],
+    "colon polyp": ["colonic polyp", "polyp of colon"],
 
     # Musculoskeletal
     "osteoporosis": [],
     "osteopenia": ["low bone density"],
     "fibromyalgia": ["fibro"],
     "widespread pain": ["chronic widespread pain"],
+    "joint pain": ["arthralgia", "achy joints", "aching joints"],
+    "muscle pain": ["myalgia", "muscle ache", "aching muscles", "sore muscles", "muscle soreness"],
     "gout": ["gouty arthritis"],
     "hyperuricemia": ["elevated uric acid", "high uric acid"],
 
@@ -161,6 +196,8 @@ CLINICAL_SYNONYMS = {
     "weight loss": ["unintentional weight loss", "unexplained weight loss"],
     "fever": ["febrile", "elevated temperature", "pyrexia"],
     "lymphadenopathy": ["swollen lymph nodes", "enlarged lymph nodes", "swollen glands"],
+    "recurrent infections": ["frequent infections", "repeated infections"],
+    "breast mass": ["breast lump", "lump in breast", "lump in the breast"],
 }
 
 # Each finding with the kinds of it. A kind that has other words above brings them along.
@@ -189,6 +226,8 @@ KINDS_OF = {
     "ibd": ["crohns", "ulcerative colitis"],
     "widespread pain": ["fibromyalgia"],
     "sepsis": ["septic shock"],
+    "electrolyte imbalance": ["hyperkalemia", "hypokalemia", "hypernatremia", "hyponatremia", "hypercalcemia",
+                              "hypocalcemia"],
     "uti": ["bladder infection", "cystitis", "pyelonephritis"],
 }
 

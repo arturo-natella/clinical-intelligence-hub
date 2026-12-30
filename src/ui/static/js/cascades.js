@@ -157,7 +157,7 @@ var BiomarkerCascades = {
 
     /** Results outside their range that no chain starts from, each with the reason. */
     _addLeftOut: function(parent, data) {
-        [["Also outside the range in your records, but no chain starts from it:", data.left_out],
+        [["Tests these chains know, outside their range without starting a chain:", data.left_out],
          ["The app can\u2019t tell from the records how these compare with their range:", data.unsure],
         ].forEach(function(group) {
             if (!(group[1] || []).length) return;

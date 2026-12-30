@@ -1204,7 +1204,7 @@ class ReportBuilder:
                         )
                 self._ask(cascade["question"], indent="    ")
         for what, results in (
-            ("Also outside the range in your records, but no chain starts from it", snapshot.data.get("left_out")),
+            ("Tests these chains know, outside their range without starting a chain", snapshot.data.get("left_out")),
             ("The app can't tell from the records how these compare with their range", snapshot.data.get("unsure")),
         ):
             if results:

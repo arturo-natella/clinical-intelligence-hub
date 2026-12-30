@@ -316,7 +316,7 @@ def test_the_printout_names_the_result_what_can_go_with_it_and_a_question(tmp_pa
 
 def test_the_printout_names_what_starts_no_chain(tmp_path):
     text = _printed(chains(*SAMPLE), tmp_path)
-    assert "Also outside the range in your records, but no chain starts from it: " in text
+    assert "Tests these chains know, outside their range without starting a chain: " in text
     assert "Vitamin D 28 ng/mL on Dec 1, 2026 (a chain starts below 20 ng/mL)" in text
     only = _printed(chains(lab("Vitamin D", 28, "ng/mL", "Low"), lab("CRP", 48, "mg/L")), tmp_path)
     assert "No chain starts from your lab results." in only and "None of the results" not in only

@@ -10,8 +10,7 @@ Algorithm:
     1. Seed  - list the entries of the records (diagnoses, symptoms, labs, scans)
     2. Match - for each condition, find the entries that state one of its typical findings
     3. Judge - worth asking about: three findings, each in an entry of its own and not all
-               of them everyday ones, and neither mentioned in the records already nor
-               contradicted by them
+               of them everyday ones, and not mentioned in the records already
     4. Return - the conditions, each with the person's own lines, and the map that joins them
 """
 
@@ -20,7 +19,7 @@ import re
 from src.analysis.ai_matcher import AIMatcher, meaning
 from src.analysis.diagnostic_engine.evidence_match import Evidence, LabNames
 from src.analysis.imaging_findings import normalize_findings
-from src.analysis.text_match import mentions, stated, stated_of_a_relative
+from src.analysis.text_match import SOMETHING_ELSE, mentions, stated, stated_of_a_relative, tells_of_family
 from src.local_llm import call_local_text_model, parse_json_array_from_text
 from src.models import is_negated_status
 from src.standardization.record_categories import lab_has_result, lab_result_text
@@ -42,11 +41,11 @@ CONDITION_DB = {
         "label": "Congestive Heart Failure",
         "category": "cardiac",
         "expected": [
-            "cardiomegaly", "ejection fraction", "BNP elevated",
+            "cardiomegaly", "ejection fraction reduced", "BNP elevated",
             "pulmonary edema", "pleural effusion", "peripheral edema",
             "shortness of breath", "dyspnea", "orthopnea",
-            "jugular venous distension", "S3 gallop", "fatigue",
-            "weight gain", "hepatomegaly",
+            "jugular venous distension", "S3 gallop", "fatigue", "weight gain",
+            "hepatomegaly",
         ],
         "rules_out": [
             "normal ejection fraction", "BNP normal",
@@ -240,10 +239,9 @@ CONDITION_DB = {
         "label": "Anemia",
         "category": "hematologic",
         "expected": [
-            "anemia", "hemoglobin low", "hematocrit low",
-            "fatigue", "pallor", "tachycardia", "dyspnea",
-            "iron deficiency", "B12 deficiency", "MCV low",
-            "MCV high", "reticulocyte count",
+            "anemia", "hemoglobin low", "hematocrit low", "fatigue", "pallor",
+            "tachycardia", "dyspnea", "iron deficiency", "B12 deficiency",
+            "MCV low", "MCV high",
         ],
         "rules_out": [
             "hemoglobin normal", "hematocrit normal",
@@ -272,10 +270,10 @@ CONDITION_DB = {
         "label": "Stroke / CVA",
         "category": "neurologic",
         "expected": [
-            "stroke", "CVA", "cerebrovascular accident",
-            "hemiparesis", "aphasia", "facial droop",
-            "acute infarct", "hemorrhage", "NIHSS",
-            "ataxia", "dysarthria", "visual field deficit",
+            "stroke", "CVA", "cerebrovascular accident", "hemiparesis",
+            "aphasia", "facial droop", "acute infarct",
+            "intracranial hemorrhage", "ataxia", "dysarthria",
+            "visual field deficit",
         ],
         "rules_out": [
             "normal MRI brain", "normal CT head",
@@ -289,10 +287,9 @@ CONDITION_DB = {
         "label": "Systemic Lupus Erythematosus",
         "category": "autoimmune",
         "expected": [
-            "lupus", "SLE", "ANA positive", "anti-dsDNA",
-            "malar rash", "butterfly rash", "photosensitivity",
-            "arthralgia", "pleuritis", "pericarditis",
-            "nephritis", "proteinuria", "leukopenia",
+            "lupus", "SLE", "ANA positive", "anti-dsDNA", "malar rash",
+            "butterfly rash", "photosensitivity", "joint pain", "pleuritis",
+            "pericarditis", "nephritis", "proteinuria", "leukopenia",
             "complement low", "C3 low", "C4 low",
         ],
         "rules_out": [
@@ -323,10 +320,9 @@ CONDITION_DB = {
         "label": "Sepsis",
         "category": "infectious",
         "expected": [
-            "sepsis", "bacteremia", "fever", "tachycardia",
-            "hypotension", "leukocytosis", "lactic acid elevated",
-            "blood culture positive", "altered mental status",
-            "organ dysfunction", "procalcitonin elevated",
+            "sepsis", "bacteremia", "fever", "tachycardia", "hypotension",
+            "leukocytosis", "lactic acid elevated", "blood culture positive",
+            "altered mental status", "procalcitonin elevated",
         ],
         "rules_out": [
             "afebrile", "hemodynamically stable",
@@ -377,9 +373,9 @@ CONDITION_DB = {
         "category": "autoimmune",
         "expected": [
             "sjogren", "dry eyes", "dry mouth", "xerostomia",
-            "keratoconjunctivitis sicca", "ANA positive",
-            "anti-SSA", "anti-SSB", "Ro antibody", "La antibody",
-            "parotid swelling", "fatigue", "arthralgia",
+            "keratoconjunctivitis sicca", "ANA positive", "anti-SSA",
+            "anti-SSB", "Ro antibody", "La antibody", "parotid swelling",
+            "fatigue", "joint pain",
         ],
         "rules_out": ["ANA negative", "anti-SSA negative"],
         "related": ["lupus", "rheumatoid_arthritis"],
@@ -425,9 +421,8 @@ CONDITION_DB = {
         "category": "musculoskeletal",
         "expected": [
             "ehlers danlos", "EDS", "hypermobility", "joint laxity",
-            "beighton score", "skin hyperextensibility", "easy bruising",
-            "joint subluxation", "chronic pain", "fatigue",
-            "gastrointestinal dysfunction",
+            "skin hyperextensibility", "easy bruising", "joint subluxation",
+            "chronic pain", "fatigue",
         ],
         "rules_out": [],
         "related": ["postural_orthostatic_tachycardia", "mast_cell_activation"],
@@ -534,8 +529,7 @@ CONDITION_DB = {
         "category": "hepatic",
         "expected": [
             "wilson", "ceruloplasmin low", "copper elevated",
-            "Kayser-Fleischer rings", "liver disease",
-            "neuropsychiatric symptoms", "tremor", "dysarthria",
+            "Kayser-Fleischer rings", "liver disease", "tremor", "dysarthria",
             "hepatitis", "cirrhosis", "hemolytic anemia",
         ],
         "rules_out": ["ceruloplasmin normal", "copper normal"],
@@ -655,8 +649,9 @@ CONDITION_DB = {
         "category": "oncologic",
         "expected": [
             "breast mass", "breast lump", "mammogram abnormal",
-            "breast biopsy", "BRCA positive", "axillary lymphadenopathy",
-            "nipple discharge", "skin retraction", "peau d'orange",
+            "breast biopsy positive", "BRCA positive",
+            "axillary lymphadenopathy", "nipple discharge", "skin retraction",
+            "peau d'orange",
         ],
         "rules_out": ["benign breast biopsy", "mammogram normal"],
         "related": ["ovarian_cancer"],
@@ -678,8 +673,7 @@ CONDITION_DB = {
         "expected": [
             "colorectal cancer", "colon cancer", "rectal mass",
             "rectal bleeding", "CEA elevated", "iron deficiency anemia",
-            "change in bowel habits", "weight loss", "colonoscopy polyp",
-            "adenocarcinoma",
+            "change in bowel habits", "weight loss", "colon polyp",
         ],
         "rules_out": ["normal colonoscopy", "CEA normal"],
         "related": ["ibd", "anemia"],
@@ -710,9 +704,9 @@ CONDITION_DB = {
         "label": "Lymphoma",
         "category": "oncologic",
         "expected": [
-            "lymphoma", "lymphadenopathy", "night sweats",
-            "weight loss", "fever", "B symptoms", "splenomegaly",
-            "LDH elevated", "PET avid nodes", "Reed-Sternberg cells",
+            "lymphoma", "lymphadenopathy", "night sweats", "weight loss",
+            "fever", "splenomegaly", "LDH elevated", "PET avid nodes",
+            "Reed-Sternberg cells",
         ],
         "rules_out": ["benign lymph node biopsy"],
         "related": ["anemia", "sepsis"],
@@ -721,10 +715,10 @@ CONDITION_DB = {
         "label": "Leukemia",
         "category": "oncologic",
         "expected": [
-            "leukemia", "WBC markedly elevated", "blast cells",
-            "pancytopenia", "bone marrow biopsy", "splenomegaly",
-            "fatigue", "easy bruising", "recurrent infections",
-            "Philadelphia chromosome", "flow cytometry abnormal",
+            "leukemia", "WBC elevated", "blast cells", "pancytopenia",
+            "bone marrow biopsy abnormal", "splenomegaly", "fatigue",
+            "easy bruising", "recurrent infections", "Philadelphia chromosome",
+            "flow cytometry abnormal",
         ],
         "rules_out": ["normal bone marrow biopsy"],
         "related": ["anemia", "sepsis"],
@@ -747,8 +741,7 @@ CONDITION_DB = {
         "expected": [
             "melanoma", "atypical mole", "asymmetric lesion",
             "irregular borders", "color variation", "diameter >6mm",
-            "sentinel lymph node positive", "Breslow depth",
-            "skin biopsy melanoma", "LDH elevated",
+            "sentinel lymph node positive", "Breslow depth", "LDH elevated",
         ],
         "rules_out": ["benign skin biopsy"],
         "related": [],
@@ -758,8 +751,7 @@ CONDITION_DB = {
         "category": "oncologic",
         "expected": [
             "thyroid cancer", "thyroid nodule", "FNA suspicious",
-            "papillary carcinoma", "thyroglobulin elevated",
-            "RAI uptake", "cervical lymphadenopathy", "hoarseness",
+            "thyroglobulin elevated", "cervical lymphadenopathy", "hoarseness",
             "calcitonin elevated",
         ],
         "rules_out": ["benign FNA", "benign thyroid nodule"],
@@ -832,7 +824,7 @@ CONDITION_DB = {
         "expected": [
             "epilepsy", "seizure", "convulsion", "EEG abnormal",
             "epileptiform discharges", "tonic-clonic", "absence seizure",
-            "postictal state", "aura", "anticonvulsant",
+            "postictal state", "aura",
         ],
         "rules_out": ["normal EEG", "single provoked seizure"],
         "related": ["stroke"],
@@ -842,8 +834,8 @@ CONDITION_DB = {
         "category": "neurologic",
         "expected": [
             "migraine", "unilateral headache", "pulsating headache",
-            "photophobia", "phonophobia", "nausea with headache",
-            "aura", "visual disturbance", "triptan responsive",
+            "photophobia", "phonophobia", "nausea with headache", "aura",
+            "visual disturbance",
         ],
         "rules_out": ["normal MRI brain", "thunderclap headache"],
         "related": ["depression"],
@@ -880,7 +872,7 @@ CONDITION_DB = {
         "expected": [
             "pericarditis", "pleuritic chest pain", "friction rub",
             "diffuse ST elevation", "PR depression", "pericardial effusion",
-            "tamponade", "Beck triad", "troponin mildly elevated",
+            "tamponade", "Beck triad", "troponin elevated",
         ],
         "rules_out": ["normal echocardiogram"],
         "related": ["lupus"],
@@ -891,7 +883,7 @@ CONDITION_DB = {
         "expected": [
             "endocarditis", "vegetation", "blood culture positive",
             "new murmur", "fever", "Osler nodes", "Janeway lesions",
-            "splinter hemorrhages", "embolic phenomena", "Duke criteria",
+            "splinter hemorrhages",
         ],
         "rules_out": ["negative blood cultures", "normal echocardiogram"],
         "related": ["sepsis"],
@@ -900,9 +892,8 @@ CONDITION_DB = {
         "label": "Cardiomyopathy",
         "category": "cardiac",
         "expected": [
-            "cardiomyopathy", "dilated cardiomyopathy", "hypertrophic",
-            "ejection fraction reduced", "ventricular dilation",
-            "heart failure", "arrhythmia", "dyspnea",
+            "cardiomyopathy", "ejection fraction reduced",
+            "ventricular dilation", "heart failure", "arrhythmia", "dyspnea",
             "BNP elevated", "cardiac MRI abnormal",
         ],
         "rules_out": ["normal echocardiogram", "normal ejection fraction"],
@@ -939,9 +930,9 @@ CONDITION_DB = {
         "category": "autoimmune",
         "expected": [
             "sarcoidosis", "bilateral hilar lymphadenopathy",
-            "non-caseating granulomas", "ACE elevated",
-            "erythema nodosum", "uveitis", "hypercalcemia",
-            "pulmonary infiltrates", "fatigue", "arthralgia",
+            "non-caseating granulomas", "ACE elevated", "erythema nodosum",
+            "uveitis", "hypercalcemia", "pulmonary infiltrates", "fatigue",
+            "joint pain",
         ],
         "rules_out": ["caseating granulomas", "positive AFB"],
         "related": ["hypercalcemia", "pulmonary_fibrosis"],
@@ -962,8 +953,7 @@ CONDITION_DB = {
         "label": "Pulmonary Hypertension",
         "category": "pulmonary",
         "expected": [
-            "pulmonary hypertension", "PASP elevated",
-            "right heart catheterization elevated", "dyspnea on exertion",
+            "pulmonary hypertension", "PASP elevated", "dyspnea on exertion",
             "right ventricular hypertrophy", "tricuspid regurgitation",
             "peripheral edema", "BNP elevated", "exercise intolerance",
         ],
@@ -988,9 +978,9 @@ CONDITION_DB = {
         "label": "Kidney Stones",
         "category": "renal",
         "expected": [
-            "kidney stone", "nephrolithiasis", "renal calculus",
-            "flank pain", "hematuria", "hydronephrosis",
-            "ureteral obstruction", "colicky pain", "CT stone",
+            "kidney stone", "nephrolithiasis", "renal calculus", "flank pain",
+            "hematuria", "hydronephrosis", "ureteral obstruction",
+            "colicky pain",
         ],
         "rules_out": ["no hydronephrosis", "no stone on CT"],
         "related": ["gout", "renal_insufficiency"],
@@ -1000,8 +990,8 @@ CONDITION_DB = {
         "category": "renal",
         "expected": [
             "polycystic kidney", "PKD", "bilateral renal cysts",
-            "enlarged kidneys", "flank pain", "hematuria",
-            "hypertension", "family history PKD", "liver cysts",
+            "enlarged kidneys", "flank pain", "hematuria", "hypertension",
+            "liver cysts",
         ],
         "rules_out": ["normal renal ultrasound"],
         "related": ["renal_insufficiency", "hypertension"],
@@ -1037,10 +1027,9 @@ CONDITION_DB = {
         "label": "ANCA Vasculitis",
         "category": "autoimmune",
         "expected": [
-            "vasculitis", "ANCA positive", "c-ANCA", "p-ANCA",
-            "granulomatosis polyangiitis", "Wegener",
-            "sinusitis", "pulmonary hemorrhage", "glomerulonephritis",
-            "skin purpura", "mononeuritis multiplex",
+            "vasculitis", "ANCA positive", "c-ANCA", "p-ANCA", "sinusitis",
+            "pulmonary hemorrhage", "glomerulonephritis", "skin purpura",
+            "mononeuritis multiplex",
         ],
         "rules_out": ["ANCA negative"],
         "related": ["renal_insufficiency"],
@@ -1049,9 +1038,8 @@ CONDITION_DB = {
         "label": "Behcet's Disease",
         "category": "autoimmune",
         "expected": [
-            "behcet", "oral ulcers", "genital ulcers",
-            "uveitis", "pathergy", "skin lesions",
-            "arthritis", "deep vein thrombosis", "CNS involvement",
+            "behcet", "oral ulcers", "genital ulcers", "uveitis", "pathergy",
+            "erythema nodosum", "arthritis", "deep vein thrombosis",
         ],
         "rules_out": [],
         "related": ["deep_vein_thrombosis", "lupus"],
@@ -1088,7 +1076,7 @@ CONDITION_DB = {
         "expected": [
             "TTP", "thrombocytopenia", "microangiopathic hemolytic anemia",
             "schistocytes", "LDH elevated", "renal impairment",
-            "neurologic changes", "fever", "ADAMTS13 deficient",
+            "altered mental status", "fever", "ADAMTS13 deficient",
         ],
         "rules_out": ["ADAMTS13 normal", "no schistocytes"],
         "related": ["anemia", "renal_insufficiency"],
@@ -1099,7 +1087,7 @@ CONDITION_DB = {
         "expected": [
             "hemophilia", "factor VIII deficiency", "factor IX deficiency",
             "prolonged PTT", "hemarthrosis", "easy bruising",
-            "bleeding episodes", "family history bleeding disorder",
+            "bleeding episodes",
         ],
         "rules_out": ["normal PTT", "normal factor levels"],
         "related": ["deep_vein_thrombosis"],
@@ -1111,9 +1099,9 @@ CONDITION_DB = {
         "label": "HIV / AIDS",
         "category": "infectious",
         "expected": [
-            "HIV", "AIDS", "CD4 low", "viral load detectable",
-            "opportunistic infection", "weight loss", "lymphadenopathy",
-            "oral candidiasis", "Kaposi sarcoma", "PCP pneumonia",
+            "HIV", "AIDS", "CD4 low", "viral load detectable", "weight loss",
+            "lymphadenopathy", "oral candidiasis", "Kaposi sarcoma",
+            "PCP pneumonia",
         ],
         "rules_out": ["HIV negative", "undetectable viral load"],
         "related": ["tuberculosis", "lymphoma"],
@@ -1123,8 +1111,7 @@ CONDITION_DB = {
         "category": "infectious",
         "expected": [
             "hepatitis B", "HBsAg positive", "HBV DNA detectable",
-            "ALT elevated", "AST elevated", "jaundice",
-            "cirrhosis", "hepatocellular carcinoma risk",
+            "ALT elevated", "AST elevated", "jaundice", "cirrhosis",
         ],
         "rules_out": ["HBsAg negative", "HBV DNA undetectable"],
         "related": ["cirrhosis"],
@@ -1134,8 +1121,7 @@ CONDITION_DB = {
         "category": "infectious",
         "expected": [
             "hepatitis C", "HCV antibody positive", "HCV RNA detectable",
-            "ALT elevated", "cirrhosis", "cryoglobulinemia",
-            "liver fibrosis", "genotype",
+            "ALT elevated", "cirrhosis", "cryoglobulinemia", "liver fibrosis",
         ],
         "rules_out": ["HCV antibody negative", "HCV RNA undetectable"],
         "related": ["cirrhosis"],
@@ -1144,10 +1130,9 @@ CONDITION_DB = {
         "label": "Lyme Disease",
         "category": "infectious",
         "expected": [
-            "lyme disease", "erythema migrans", "bull's eye rash",
-            "tick bite", "arthritis", "facial palsy",
-            "Lyme antibody positive", "Western blot positive",
-            "fatigue", "myalgia",
+            "lyme disease", "erythema migrans", "bull's eye rash", "tick bite",
+            "arthritis", "facial palsy", "Lyme antibody positive",
+            "Western blot positive", "fatigue", "muscle pain",
         ],
         "rules_out": ["Lyme antibody negative"],
         "related": ["rheumatoid_arthritis", "fibromyalgia"],
@@ -1159,9 +1144,8 @@ CONDITION_DB = {
         "label": "Diverticulitis",
         "category": "gastrointestinal",
         "expected": [
-            "diverticulitis", "left lower quadrant pain",
-            "CT diverticulitis", "fever", "leukocytosis",
-            "pericolic fat stranding", "diverticulosis",
+            "diverticulitis", "left lower quadrant pain", "fever",
+            "leukocytosis", "pericolic fat stranding", "diverticulosis",
             "change in bowel habits",
         ],
         "rules_out": ["normal CT abdomen"],
@@ -1209,8 +1193,7 @@ CONDITION_DB = {
         "category": "endocrine",
         "expected": [
             "hyperparathyroidism", "calcium elevated", "PTH elevated",
-            "kidney stones", "bone pain", "osteoporosis",
-            "abdominal pain", "psychiatric symptoms",
+            "kidney stones", "bone pain", "osteoporosis", "abdominal pain",
             "parathyroid adenoma",
         ],
         "rules_out": ["calcium normal", "PTH normal"],
@@ -1259,8 +1242,8 @@ CONDITION_DB = {
         "category": "musculoskeletal",
         "expected": [
             "osteoarthritis", "joint space narrowing", "osteophytes",
-            "crepitus", "morning stiffness <30 min", "joint pain",
-            "Heberden nodes", "Bouchard nodes", "weight bearing pain",
+            "crepitus", "morning stiffness", "joint pain", "Heberden nodes",
+            "Bouchard nodes", "weight bearing pain",
         ],
         "rules_out": ["RF positive", "inflammatory markers elevated"],
         "related": ["obesity"],
@@ -1269,10 +1252,9 @@ CONDITION_DB = {
         "label": "Polymyalgia Rheumatica",
         "category": "musculoskeletal",
         "expected": [
-            "polymyalgia rheumatica", "shoulder girdle pain",
-            "hip girdle pain", "morning stiffness >1 hour",
-            "ESR markedly elevated", "CRP elevated",
-            "age >50", "rapid response to steroids",
+            "polymyalgia rheumatica", "shoulder girdle pain", "hip girdle pain",
+            "morning stiffness", "ESR elevated", "CRP elevated", "age >50",
+            "rapid response to steroids",
         ],
         "rules_out": ["ESR normal", "age <50"],
         "related": ["giant_cell_arteritis"],
@@ -1281,9 +1263,8 @@ CONDITION_DB = {
         "label": "Giant Cell Arteritis",
         "category": "vascular",
         "expected": [
-            "giant cell arteritis", "temporal arteritis",
-            "temporal headache", "jaw claudication",
-            "visual loss", "ESR markedly elevated",
+            "giant cell arteritis", "temporal arteritis", "temporal headache",
+            "jaw claudication", "visual loss", "ESR elevated",
             "temporal artery biopsy positive", "scalp tenderness",
         ],
         "rules_out": ["ESR normal", "negative temporal biopsy"],
@@ -1296,9 +1277,9 @@ CONDITION_DB = {
         "label": "Bipolar Disorder",
         "category": "psychiatric",
         "expected": [
-            "bipolar", "mania", "hypomania", "mood episodes",
-            "grandiosity", "decreased sleep", "pressured speech",
-            "racing thoughts", "depressive episodes", "mood stabilizer",
+            "bipolar", "mania", "hypomania", "mood episodes", "grandiosity",
+            "decreased sleep", "pressured speech", "racing thoughts",
+            "depressive episodes",
         ],
         "rules_out": [],
         "related": ["depression"],
@@ -1334,9 +1315,8 @@ CONDITION_DB = {
         "category": "genetic",
         "expected": [
             "porphyria", "porphobilinogen elevated", "ALA elevated",
-            "abdominal pain", "neuropathy", "psychiatric symptoms",
-            "photosensitivity", "blistering skin",
-            "dark urine", "port-wine urine",
+            "abdominal pain", "neuropathy", "photosensitivity",
+            "blistering skin", "dark urine", "port-wine urine",
         ],
         "rules_out": ["porphyrins normal"],
         "related": [],
@@ -1368,9 +1348,8 @@ CONDITION_DB = {
         "label": "Systemic Mastocytosis",
         "category": "hematologic",
         "expected": [
-            "mastocytosis", "tryptase markedly elevated",
-            "urticaria pigmentosa", "mast cell infiltration",
-            "anaphylaxis", "bone marrow mast cells",
+            "mastocytosis", "tryptase elevated", "urticaria pigmentosa",
+            "mast cell infiltration", "anaphylaxis", "bone marrow mast cells",
             "KIT D816V mutation", "hepatosplenomegaly",
         ],
         "rules_out": ["tryptase normal", "no mast cell infiltration"],
@@ -1425,8 +1404,90 @@ EVERYDAY = {meaning(finding) for finding in (
     "difficulty concentrating", "poor concentration", "anxiety", "depression",
     "dry skin", "dry eyes", "dry mouth",
     "hypertension", "obesity", "diabetes", "hyperglycemia", "glucose elevated", "hyperlipidemia",
-    "CRP elevated", "ESR elevated",
+    "CRP elevated", "ESR elevated", "WBC elevated", "recurrent infections",
 )}
+
+# A diagnosis with one of these names, or with a word of ai_matcher's list for the condition,
+# leaves nothing to ask: the records know the condition, a kind of it, or what it comes from.
+ALSO_CALLED = {
+    "addison_disease": ("adrenal insufficiency", "adrenocortical insufficiency"),
+    "als": ("motor neuron disease",),
+    "anemia": ("anaemia",),
+    "ankylosing_spondylitis": ("axial spondyloarthritis",),
+    "antiphospholipid_syndrome": ("aps",),
+    "aortic_dissection": ("dissection of aorta",),
+    "bipolar_disorder": ("bipolar",),
+    "celiac_disease": ("gluten enteropathy", "gluten-sensitive enteropathy"),
+    "colorectal_cancer": ("colon cancer", "rectal cancer", "rectum cancer", "rectosigmoid cancer", "cecum cancer",
+                          "bowel cancer"),
+    "copd": ("chronic obstructive lung disease",),
+    "coronary_artery_disease": ("myocardial infarction", "coronary atherosclerosis", "coronary stent", "coronary bypass"),
+    "cushing_syndrome": ("cushing disease", "cushings disease", "hypercortisolism"),
+    "dementia": ("alzheimer disease", "neurocognitive disorder"),
+    "depression": ("depressive disorder", "mdd"),
+    "dermatomyositis": ("dermatopolymyositis",),
+    "diabetes_type_2": ("diabetes",),
+    "ehlers_danlos": ("ehlers-danlos", "eds", "heds"),
+    "guillain_barre": ("gbs", "acute inflammatory demyelinating polyneuropathy"),
+    "hemolytic_uremic_syndrome": ("hemolytic-uremic syndrome",),
+    "hemophilia": ("factor viii deficiency", "factor ix deficiency"),
+    "hepatitis_b": ("hbv",),
+    "hepatitis_c": ("hcv",),
+    "hypertension": ("hypertensive",),
+    "hyperthyroidism": ("thyrotoxicosis",),
+    "hypothyroidism": ("autoimmune thyroiditis",),
+    "leukemia": ("cll", "cml", "aml"),
+    "lung_cancer": ("bronchus cancer", "nsclc", "sclc"),
+    "lymphoma": ("hodgkin disease", "hodgkins disease"),
+    "marfan_syndrome": ("marfans syndrome",),
+    "multiple_myeloma": ("myeloma",),
+    "nephrolithiasis": ("calculus of kidney", "calculus of ureter"),
+    "osteoarthritis": ("degenerative joint disease", "djd", "arthrosis"),
+    "pancreatic_cancer": ("pancreas cancer",),
+    "parkinsons_disease": ("parkinson disease", "parkinsonism"),
+    "peptic_ulcer": ("gastric ulcer", "duodenal ulcer", "stomach ulcer"),
+    "pneumonia": ("bronchopneumonia",),
+    "polycystic_kidney": ("polycystic kidney", "adpkd"),
+    "polymyalgia_rheumatica": ("pmr",),
+    "postural_orthostatic_tachycardia": ("postural tachycardia syndrome",),
+    "prostate_cancer": ("prostatic cancer",),
+    "psoriatic_arthritis": ("psoriatic arthropathy",),
+    "pulmonary_fibrosis": ("interstitial lung disease", "interstitial pulmonary disease", "ipf"),
+    "pulmonary_hypertension": ("pah",),
+    "renal_insufficiency": ("chronic renal disease", "chronic renal failure", "chronic kidney failure",
+                            "end stage renal disease", "end-stage renal disease", "end stage kidney disease",
+                            "end-stage kidney disease", "esrd", "eskd"),
+    "scleroderma": ("crest syndrome",),
+    "sickle_cell": ("sickle-cell disease", "sickle cell anemia", "sickle-cell anemia", "hb-ss disease"),
+    "sjogren_syndrome": ("sicca syndrome",),
+    "sleep_apnea": ("sleep apnoea", "sleep disordered breathing", "sleep-disordered breathing"),
+    "vasculitis_anca": ("granulomatosis with polyangiitis", "wegeners granulomatosis", "wegener granulomatosis",
+                        "microscopic polyangiitis"),
+    "vitamin_d_deficiency": ("vitamin d insufficiency", "hypovitaminosis d"),
+    "wilson_disease": ("hepatolenticular degeneration",),
+}
+
+# How lists of diagnoses say "cancer", and the words after which they speak of something else.
+_CANCER = re.compile(r"\bmalignant\W+(?:\w+\W+)?neoplasm\b|\b(?:adeno)?carcinoma\b|(?<![-\w])ca(?![-\w])")
+_AND = re.compile(r"\b(?:and|with|due to|secondary to)\b|[;/]")
+
+
+def _is_called(diagnosis: str, name: str) -> bool:
+    """True when a diagnosis gives a condition this name, with a few words between or in another
+    order: "Nonrheumatic aortic (valve) stenosis", "Diabetes mellitus, type 2"."""
+    wanted = re.findall(r"[\w-]+", name)
+    for part in _AND.split(diagnosis):
+        words = re.findall(r"[\w-]+", part)
+        reach = len(words) if "cancer" in wanted else len(wanted) + 3
+        if any(all(mentions(" ".join(words[at:at + reach]), word) for word in wanted) for at in range(len(words))):
+            return True
+    return False
+
+
+# Medicines that count as "NSAID use".
+_NSAIDS = ("ibuprofen", "advil", "motrin", "naproxen", "aleve", "diclofenac", "meloxicam", "celecoxib", "celebrex",
+           "ketorolac", "indomethacin", "etodolac", "nabumetone", "aspirin")
+_OVER = ("discontinued", "stopped", "completed")
 
 # Conditions only one sex can have.
 _ONE_SEX = {"pcos": "f", "prostate_cancer": "m"}
@@ -1562,7 +1623,10 @@ class SnowballEngine:
                 finding.get("severity", "moderate"))
 
         for med in patient_data.get("medications", []):
-            add(med.get("text", med.get("name", "")), "medication", "info")
+            name = med.get("text", med.get("name", "")) or ""
+            nsaid = any(mentions(name, word) for word in _NSAIDS)
+            add(f"{name}: NSAID use" if nsaid else name, "medication", "info", title=name,
+                present=str(med.get("status") or "").lower() not in _OVER)
 
         age = getattr(self, "_demographics", {}).get("age")
         if age:
@@ -1659,9 +1723,9 @@ class SnowballEngine:
 
     def _names(self, cond_id: str, label: str) -> set:
         """Everything a condition is called: its label, each side of a "/", its initials, its
-        id in words, and what the word list says means the same or is a kind of it."""
+        id in words, its other names, and what the word list says means the same or is a kind of it."""
         parts = [part.strip().lower() for part in re.split(r"[/()]", label) if part.strip()]
-        names = parts + [cond_id.replace("_", " ")]
+        names = parts + [cond_id.replace("_", " "), *ALSO_CALLED.get(cond_id, ())]
         names += ["".join(word[0] for word in part.split()) for part in parts if " " in part]
         return {word for name in names for word in (name, *self._matcher.resolve_synonyms(name))}
 
@@ -1676,13 +1740,30 @@ class SnowballEngine:
     @staticmethod
     def _is_mentioned(names: set, corpus: list) -> bool:
         """True when a diagnosis of any status, a scan, a symptom's name or a doctor's explanation
-        mentions the condition, unless it is a relative's. Two letters count at the start only:
-        "PE 2019" is an embolism, "10 mg" is not myasthenia gravis."""
-        return any(
-            mentions(item["text"] if len(name) > 2 else item["text"].split()[0], name)
-            and not stated_of_a_relative(item["original"], name)
-            for item in corpus if item["type"] in _MENTIONS and item["text"].strip()
-            for name in names)
+        mentions the condition, unless it is a relative's.
+
+        Diagnoses are read more freely, because each is a name and no sentence. Two letters count
+        only in capitals at the start of one: "PE 2019" is an embolism, "10 mg" is not myasthenia
+        gravis, and "As described" is not aortic stenosis."""
+        others = [other.lower() for name in names for other in SOMETHING_ELSE.get(name, ())]
+        for item in corpus:
+            if item["type"] not in _MENTIONS or not item["text"].strip():
+                continue
+            text, diagnosis = item["text"], item["type"] == "diagnosis"
+            for other in others:
+                text = text.replace(other, " ")
+            if diagnosis:
+                if tells_of_family(item["original"]):
+                    continue
+                text = _CANCER.sub("cancer", text.split(" without ")[0])
+            for name in names:
+                if len(name) < 3:
+                    called = diagnosis and re.match(rf"\W*{re.escape(name.upper())}\b", item["original"])
+                else:
+                    called = mentions(text, name) or diagnosis and _is_called(text, name)
+                if called and not stated_of_a_relative(item["original"], name):
+                    return True
+        return False
 
     def _score_condition(
         self, cond_id: str, cond: dict, corpus: list, echoes: bool = False
@@ -1731,7 +1812,13 @@ class SnowballEngine:
             "worth_asking": worth_asking,
         }
         if worth_asking:
-            shown = [pattern for sense, pattern in signs.items() if sense in found]
+            # In the words of the symptom log where it has some: "butterfly rash", not "malar rash"
+            logged = {}
+            for entry in evidence:
+                for pattern in entry["signs"] if entry["type"] == "symptom" else ():
+                    if self._matcher.said({"text": entry["title"]}, pattern):
+                        logged.setdefault(meaning(pattern), entry["title"].lower())
+            shown = list(dict.fromkeys(logged.get(sense, pattern) for sense, pattern in signs.items() if sense in found))
             result["question"] = (
                 f"My records show {_listed(shown)}. Is {cond['label']} worth checking?")
         return result
