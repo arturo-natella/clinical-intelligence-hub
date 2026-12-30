@@ -12,7 +12,7 @@ import math
 from datetime import date
 
 from src.analysis.flag_questions import lab_name, range_text
-from src.analysis.med_lab_mapping import BEYOND_BOTH, dosed_by_inr, inr_goals, inr_words
+from src.analysis.med_lab_mapping import BEYOND_BOTH, dosed_by_inr, inr_goals, inr_words, raised_by_dose
 from src.standardization.record_categories import (
     FLAG_ONLY_TEXT, against, is_flagged, lab_flag, lab_result_text, lab_test_key, newest_results, number_text,
     plain_number, unit_key,
@@ -123,6 +123,7 @@ def series(labs, days=MIN_DAYS, medicines=()) -> list:
     medicines: as the chart reads them (one_axis.medicines_of). An INR isn't judged by the lab's range
     when warfarin was taken: "unfit" says so, and "notes" hold what else a reader has to know.
     newer: a newest result that is no plain number, like ">8.0". The last point is not the newest then.
+    by_dose: some of the results were raised on purpose by a dose of warfarin, so a line through them foretells nothing.
     """
     found, worded = [], newest_in_words(labs)
 
@@ -139,6 +140,7 @@ def series(labs, days=MIN_DAYS, medicines=()) -> list:
             "name": lab_name(dated[0][0]), "unit": unit, "points": points,
             "low": ranged.get("reference_low"), "high": ranged.get("reference_high"),
             "range": range_text(ranged), "unfit": "", "notes": [], "newer": None,
+            "by_dose": any(raised_by_dose(lab, day, medicines) for lab, _, day in dated),
             "sources": {(day, value): lab.get("provenance") or {} for lab, value, day in reversed(dated)},
         }
         newest, last = dated[0][0], worded.get(lab_test_key(dated[0][0]))

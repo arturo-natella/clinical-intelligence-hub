@@ -9,7 +9,7 @@ says and nothing else: no cause, no rating, no advice.
 import re
 from datetime import date
 
-from src.analysis.med_lab_mapping import BEYOND_BOTH, dosed_by_inr, inr_goals, inr_words, is_inr
+from src.analysis.med_lab_mapping import BEYOND_BOTH, clotting, dosed_by_inr, inr_goals, inr_words
 from src.analysis.text_match import mentions
 from src.standardization.record_categories import (
     FLAG_ONLY_TEXT, flag_direction, is_flagged, lab_flag, lab_result_text, lab_test_key, newest_results, number_text,
@@ -77,7 +77,7 @@ def own_goal(lab, timeline) -> dict | None:
 
     The range a lab prints is for people who don't: an INR of 2.6 is "high" there, one of 1.0 "normal".
     """
-    if not is_inr(lab) or not re.search(r"\d", lab_result_text(lab)):
+    if not clotting(lab) or not re.search(r"\d", lab_result_text(lab)):
         return None
     from src.report.one_axis import medicines_of  # it imports from this module
 
@@ -87,7 +87,8 @@ def own_goal(lab, timeline) -> dict | None:
         day = None
     medicine, goals = dosed_by_inr(lab, day, medicines_of(timeline)), inr_goals(lab)
     return {"medicine": medicine["name"], "beside": "with" if medicine["periods"] else "and",
-            "says": inr_words(medicine, lab, range_text(lab)), "met": goals == ("within", "within"),
+            "says": inr_words(medicine, lab, range_text(lab)),
+            "met": goals == ("within", "within") or clotting(lab) == "seconds",  # there the INR tells
             "label": OUTSIDE if goals in BEYOND_BOTH else OWN_GOAL} if medicine else None
 
 

@@ -27,8 +27,9 @@ from typing import Optional
 logger = logging.getLogger("CIH-RxNormDB")
 
 
-# "Glucophage XR" is Glucophage that works longer. "Tylenol PM" and "Claritin-D" hold a second medicine and stay apart.
-_LONGER = re.compile(r"[ -](?:xl|xr|er|sr|cr|cd|la|cc|dr|ec)$")
+# "Glucophage XR" is Glucophage that works longer, and "Motrin IB" is Motrin. "Tylenol PM" and "Claritin-D"
+# hold a second medicine and stay apart.
+_LONGER = re.compile(r"[ -](?:xl|xr|er|sr|cr|cd|la|cc|dr|ec|ib)$")
 
 
 @lru_cache(maxsize=1)

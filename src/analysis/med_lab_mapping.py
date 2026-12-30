@@ -70,7 +70,7 @@ MED_LAB_EFFECTS = {
     "hydrochlorothiazide":  {"potassium", "sodium", "glucose", "fasting glucose", "uric acid", "calcium", "creatinine"} | _BLOOD_PRESSURE,
     "furosemide":           {"potassium", "sodium", "creatinine", "egfr", "bun", "calcium"} | _BLOOD_PRESSURE,
     "spironolactone":       {"potassium", "sodium", "creatinine", "egfr"} | _BLOOD_PRESSURE,
-    "warfarin":             {"inr"},
+    "warfarin":             {"inr", "pt", "prothrombin time", "pt/inr"},
 
     # ── Thyroid ──────────────────────────────────────────
     "levothyroxine":        {"tsh", "free t4", "free t3", "total cholesterol", "ldl"},
@@ -113,6 +113,7 @@ DOSED_BY_KIDNEYS = ("metformin", "gabapentin", "pregabalin", "apixaban", "rivaro
 # 2 to 3, with some mechanical heart valves 2.5 to 3.5 (ACC/AHA 2020, ACCP 2012).
 _DOSED_BY_INR = re.compile(r"\b(?:warfarin|coumadin|jantoven|phenprocoumon|marcou?mar|acenocoumarol|sintrom)\b")
 _INR = re.compile(r"\binr\b|international normali[sz]ed ratio")
+_CLOTTING = re.compile(_INR.pattern + r"|\bpt\b|\bpro[- ]?thrombin time\b|\bpro[- ]?time\b")
 _SECONDS = re.compile(r"\s*s(?:ec(?:ond)?s?)?\.?\s*", re.I)
 INR_GOALS = ((2, 3), (2.5, 3.5))
 BEYOND_BOTH = (("below", "below"), ("above", "above"))
@@ -129,35 +130,50 @@ def taken_on(medicine: dict, day) -> bool:
     return medicine["taken"]
 
 
-def is_inr(lab) -> bool:
-    """Whether a result is an INR beside the range of people who take no warfarin.
+def _test_name(lab) -> str:
+    return str(lab.get("name") or lab.get("test_name") or "").lower()
 
-    A "PT/INR" in seconds is none. A range that starts at 1.5 or later is the goal itself, or for seconds.
-    """
-    if not _INR.search(str(lab.get("name") or lab.get("test_name") or "").lower()) or _SECONDS.fullmatch(str(lab.get("unit") or "")):
-        return False
+
+def clotting(lab) -> str:
+    """'inr' or 'seconds' for a clotting test beside the range of people who take no warfarin, which raises it on
+    purpose. '' for any other test, and for an INR whose printed range is the goal itself, like 2 to 3."""
+    name, unit = _test_name(lab), str(lab.get("unit") or "")
+    if not _CLOTTING.search(name) or "%" in unit:
+        return ""
     starts = lab.get("reference_low")
     if starts is None:
         written = re.findall(r"\d+(?:\.\d+)?", str(lab.get("reference_range") or ""))
         starts = min(map(float, written)) if len(written) > 1 else 0
-    return starts < 1.5
+    if _SECONDS.fullmatch(unit) or starts >= 5 or not _INR.search(name):
+        return "seconds"
+    return "inr" if starts < 1.5 else ""
+
+
+def raised_by_dose(lab, day, medicines) -> dict | None:
+    """The warfarin taken on the day of a clotting test, whatever range is printed beside it. One with dates comes first."""
+    return min((medicine for medicine in medicines if taken_on(medicine, day)
+                and _DOSED_BY_INR.search(" ".join([medicine["name"].lower(), *medicine["known_as"]]))),
+               key=lambda medicine: not medicine["periods"], default=None) if _CLOTTING.search(_test_name(lab)) else None
 
 
 def dosed_by_inr(lab, day, medicines) -> dict | None:
-    """The medicine taken on that day whose dose this result decides, when it is an INR. One with dates comes first."""
-    return min((medicine for medicine in medicines if taken_on(medicine, day)
-                and _DOSED_BY_INR.search(" ".join([medicine["name"].lower(), *medicine["known_as"]]))),
-               key=lambda medicine: not medicine["periods"], default=None) if is_inr(lab) else None
+    """The same, when the range beside the result is for people who don't take it."""
+    return raised_by_dose(lab, day, medicines) if clotting(lab) else None
 
 
 def inr_goals(lab) -> tuple:
     """Where an INR lies against the usual goal, and against the one for some heart valves."""
-    return tuple(against(lab, low, high) for low, high in INR_GOALS)
+    return tuple(against(lab, low, high) if clotting(lab) == "inr" else "" for low, high in INR_GOALS)
 
 
 def inr_words(medicine: dict, lab, lab_range: str) -> str:
     where = _INR_WHERE.get(inr_goals(lab))
     (low, high), (valves_low, valves_high) = INR_GOALS
+    if clotting(lab) == "seconds":
+        return ((f"{medicine['name']} raises this on purpose." if medicine["periods"] else
+                 f"The records don't say since when you take {medicine['name']}, which raises this on purpose.")
+                + (f" The lab's range ({lab_range}) is for people who don't take it." if lab_range else "")
+                + " The INR says whether the dose is right, and your goal is the one your doctor set.")
     lead = (f"The usual goal with {medicine['name']} is" if medicine["periods"] else
             f"The records don't say since when you take {medicine['name']}. With it, the usual goal is")
     return (f"{lead} {low} to {high}, with some heart valves {number_text(valves_low)} to {number_text(valves_high)}."

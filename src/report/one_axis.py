@@ -353,8 +353,13 @@ def _acts_on(med, test) -> bool:
     return any(acts_on(key, test) for key in MED_LAB_EFFECTS if any(_within(name, key) for name in med["known_as"]))
 
 
+def is_egfr(test) -> bool:
+    """Also under its older names: "eGFR Non-African American"."""
+    return bool(re.search(r"\be?gfr\b|glomerular filtration", str(test or ""), re.I))
+
+
 def is_kidney_value(test) -> bool:
-    return any(matches_test({"name": test}, value) for value in ("egfr", "creatinine"))
+    return is_egfr(test) or matches_test({"name": test}, "creatinine")
 
 
 def dosed_by_kidneys(med) -> bool:

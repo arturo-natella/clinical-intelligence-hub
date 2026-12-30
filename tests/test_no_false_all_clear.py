@@ -226,7 +226,68 @@ def test_the_newest_inr_with_a_sign_counts_on_the_chart_and_in_the_trend():
     assert trend["question"].startswith("My INR was >8.0 on December 10, 2026.") and trend["newest"] == ">8.0"
 
 
+def test_a_clotting_time_on_warfarin_is_never_inside_a_range_for_people_who_dont_take_it():
+    """12.4 sec is normal for somebody without warfarin and no protection at all for somebody with it."""
+    from src.analysis.flag_questions import lab_flags
+    from src.analysis.trajectory import TrajectoryForecaster
+
+    labs = [lab("PT/INR", value, day, "sec", 11, 13.5, flag) for value, day, flag in (
+        (24.4, "2026-04-10", "High"), (18.0, "2026-07-10", "High"), (12.4, "2026-11-30", "Normal"))]
+    shown = card(labs, WARFARIN)
+    assert shown["unfit"] and shown["state"] is None and not any(point["outside"] for point in shown["points"])
+    said = ("Warfarin raises this on purpose. The lab's range (11 to 13.5 sec) is for people who don't take it. "
+            "The INR says whether the dose is right, and your goal is the one your doctor set.")
+    assert said in shown["summary"]["lab"]
+    (trend,) = TrajectoryForecaster().analyze({"clinical_timeline": {"labs": labs, "medications": [WARFARIN]}})["trajectories"]
+    assert not trend["ahead"] and trend["warnings"] == [] and trend["question"].endswith("Is that where it should be for me?")
+    (found,) = lab_flags({"labs": labs[:1], "medications": [WARFARIN]}, [])
+    assert found["title"] == "PT/INR 24.4 sec with Warfarin" and found["severity_label"] == "Has its own goal"
+    assert found["description"].endswith(said)
+    # Without warfarin it is a test like any other
+    assert card(labs)["state"]["text"] == "Back inside the range"
+
+
+@pytest.mark.parametrize("low, high, medicine", [
+    (0.8, 1.1, {**WARFARIN, "end_date": "2026-06-01", "status": "discontinued"}),  # falls because it was stopped
+    (2.0, 3.0, WARFARIN)])                                                         # the lab prints the goal
+def test_no_line_foretells_what_a_dose_decides(low, high, medicine):
+    from src.analysis.trajectory import TrajectoryForecaster
+
+    labs = [lab("INR", value, day, "", low, high) for value, day in ((3.0, "2025-04-10"), (2.4, "2026-03-10"), (1.0, "2026-11-30"))]
+    (trend,) = TrajectoryForecaster().analyze({"clinical_timeline": {"labs": labs, "medications": [medicine]}})["trajectories"]
+    assert trend["trend"]["direction"] == "falling" and not trend["ahead"] and trend["warnings"] == []
+
+
+def test_a_blood_ph_that_fell_has_not_hardly_changed():
+    """From 7.41 to 7.18 is little on paper and an emergency in the body: "Hardly changed"."""
+    from src.analysis.trajectory import TrajectoryForecaster
+
+    labs = [lab("pH, arterial", value, day) for value, day in ((7.41, "2026-10-01"), (7.32, "2026-11-01"), (7.18, "2026-12-01"))]
+    (trend,) = TrajectoryForecaster().analyze({"clinical_timeline": {"labs": labs}})["trajectories"]
+    assert trend["trend"]["direction"] == "falling" and trend["about"].startswith("Falling from 7.41 to 7.18")
+
+
 # ── Names and denials ───────────────────────────────────────
+
+@pytest.mark.parametrize("name", ["eGFR Non-African American", "eGFR If NonAfricn Am", "Glomerular Filtration Rate, Estimated"])
+def test_the_older_names_of_the_egfr_are_kidney_values_too(name):
+    """"The records hold no eGFR or creatinine", beside an eGFR of 28."""
+    row = before_and_now([METFORMIN], [lab(name, 28, "2026-12-01", "mL/min", 60, None, "Low")])
+    assert f"{name}: 28 mL/min (Dec 1, 2026)" in row["kidneys"] and "still the right dose" in row["question"]
+
+
+@pytest.mark.parametrize("name, value", [("eGFR", "<15"), ("Creatinine", ">4.0")])
+def test_a_kidney_value_beyond_measure_is_a_reason_to_ask_without_a_mark_too(name, value):
+    row = before_and_now([METFORMIN], [lab(name, value, "2026-12-01")])
+    assert f"My {name} was {value}" in row["question"] and "still the right dose" in row["question"]
+
+
+def test_a_blood_thinner_and_a_pain_reliever_by_their_brand_names():
+    from src.analysis.interaction_timeline import medicine_pairs
+
+    pairs = medicine_pairs({"medications": [{"name": "Jantoven", "status": "active"}, {"name": "Motrin IB", "status": "active"}]}, {})
+    assert [pair["interaction"]["severity"] for pair in pairs] == ["critical"]
+
 
 @pytest.mark.parametrize("brand, substance", [
     ("Toprol XL 50 mg", "metoprolol"), ("Glucophage XR", "metformin"), ("Toprol-XL", "metoprolol")])

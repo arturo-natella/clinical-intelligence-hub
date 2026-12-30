@@ -17,9 +17,9 @@ from src.analysis.flag_questions import lab_name
 from src.report.lab_charts import in_words, measured_on, newest_in_words, outside_now, series
 from src.report.one_axis import (
     _STRENGTH, _acts_on, _count, _day, _full, _key, _known, _linked, _listing, _off, _plain, _same_symptom, _side, _span,
-    _unit, _when, _words, dosed_by_kidneys, is_kidney_value, medicines_of,
+    _unit, _when, _words, dosed_by_kidneys, is_egfr, is_kidney_value, medicines_of,
 )
-from src.standardization.record_categories import matches_test, number_text
+from src.standardization.record_categories import number_text
 from src.standardization.rxnorm_db import generic_name
 
 ABOUT = ("For each medicine you take: the results of the tests it acts on, before you started it or before its "
@@ -120,18 +120,18 @@ def _kidneys(med, label, courses, labs) -> tuple:
     """
     if not dosed_by_kidneys(med):
         return "", "", ""
-    values = [(item["points"][-1][0], matches_test({"name": item["name"]}, "egfr"), item)
+    values = [(item["points"][-1][0], is_egfr(item["name"]), item)
               for item in courses if is_kidney_value(item["name"])]
-    day, is_egfr, item = max(values, key=lambda value: value[:2], default=(date.min, False, None))
+    day, egfr_first, item = max(values, key=lambda value: value[:2], default=(date.min, False, None))
     # One that isn't a plain number, like ">60"
-    printed = max(((measured_on(lab), matches_test(lab, "egfr"), lab) for lab in newest_in_words(labs).values()
+    printed = max(((measured_on(lab), is_egfr(lab_name(lab)), lab) for lab in newest_in_words(labs).values()
                    if is_kidney_value(lab_name(lab))), key=lambda value: value[:2], default=None)
     lead = "Its dose depends on the kidneys."
-    if printed and printed[:2] > (day, is_egfr):
+    if printed and printed[:2] > (day, egfr_first):
         (_, egfr, lab), said = printed, in_words(printed[2])
         lead += f" {lab_name(lab)}: {said['result']} ({_full(said['day'])})."
-        if is_egfr or not egfr or not item:
-            ask = said["outside"] or egfr and said["result"].startswith("<")
+        if egfr_first or not egfr or not item:
+            ask = said["outside"] or said["result"].startswith("<" if egfr else ">")
             return lead, ask and (f"My {lab_name(lab)} {said['was']} ({_full(said['day'])}){said['mark']}. "
                                   f"Is {label} still the right dose for me?") or "", ""
     if not item:
@@ -147,7 +147,7 @@ def _kidneys(med, label, courses, labs) -> tuple:
         text += f"{_said(item, before)} before, {_said(item, now)} now."
     else:
         text += f"{_said(item, before)} first, {_said(item, now)} now. The records hold none from before you started it."
-    fell = last <= 0.9 * first if is_egfr else last >= 1.1 * first
+    fell = last <= 0.9 * first if egfr_first else last >= 1.1 * first
     if fell and before != now:
         return text, (f"My {item['name']} went from {number_text(first)} to {number_text(last)}{_unit(item)}. "
                       f"Is {label} still the right dose for me?"), ""

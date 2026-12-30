@@ -16,6 +16,7 @@ Results feed into:
 
 import logging
 import math
+import re
 from collections import Counter
 from datetime import date, timedelta
 from typing import Optional
@@ -251,10 +252,10 @@ class TrajectoryForecaster:
         def ahead(days):
             """Where the line would be, or None where it says nothing: results of a few hospital days don't reach
             a year ahead, nothing falls below zero, and a dose of warfarin is set by the INR, not by a line.
-            Nor does a line that leaves out the newest result."""
+            A line that leaves out the newest result says nothing either."""
             day, x = last_date + timedelta(days=days), back + days
             value = slope * x + intercept
-            if (direction not in ("rising", "falling") or turned or newer or item["unfit"] or back * 1.1 < days
+            if (direction not in ("rising", "falling") or turned or newer or item["by_dose"] or back * 1.1 < days
                     or value <= 0 < min(ys) or (value - ys[-1]) * slope <= 0):
                 return None
             spread = se * 1.96 * math.sqrt(1 + 1 / n + (x - mean_x) ** 2 / ss_x)
@@ -325,11 +326,14 @@ class TrajectoryForecaster:
 
         Potassium between 2.9 and 5.9 had "hardly changed", because the line through it was flat. A value counts
         as steady only when all results lie close together: within a tenth of their mean (a twentieth without a
-        range to compare with), or a step of the last digit, and within a third of the lab's range.
+        range to compare with), or a step of the last digit, and within a third of the lab's range. The pH
+        counts in steps ten times smaller: a blood pH of 7.2 instead of 7.4 is an emergency.
         """
         spread, mean = max(ys) - min(ys), abs(sum(ys) / len(ys))
         wide = item["high"] - item["low"] if None not in (item["low"], item["high"]) else None
         near = max(mean * (0.05 if wide is None else 0.1), 10 ** -decimals)
+        if re.search(r"\bph\b", item["name"], re.I):
+            near = 0.03
         if spread <= near * 1.001 and (wide is None or spread <= wide / 3):
             return "stable"
         if fit == "scattered" or (ys[-1] - ys[0]) * slope <= 0:
