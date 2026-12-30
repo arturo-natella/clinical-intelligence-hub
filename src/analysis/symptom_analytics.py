@@ -674,11 +674,10 @@ class SymptomAnalytics:
                         "claim": claim,
                         "verdict": verdict,
                         "message": (
-                            f"Your data shows {claim} levels averaging "
-                            f"{avg:.1f}/5 during {symptom_name.lower()} "
-                            f"episodes, with {n} data points. This "
-                            f"pattern strongly suggests {claim} is not "
-                            f"the primary trigger."
+                            f"During {symptom_name.lower()} episodes you rated "
+                            f"{claim} {avg:.1f} out of 5 on average ({n} ratings). "
+                            f"Your doctor said {claim} is behind it, so it's "
+                            f"worth showing them these numbers."
                         ),
                     })
                 elif verdict == "supports_claim":
@@ -687,10 +686,9 @@ class SymptomAnalytics:
                         "claim": claim,
                         "verdict": verdict,
                         "message": (
-                            f"Your data shows {claim} levels averaging "
-                            f"{avg:.1f}/5 during {symptom_name.lower()} "
-                            f"episodes ({n} data points). This data "
-                            f"supports your doctor's assessment."
+                            f"During {symptom_name.lower()} episodes you rated "
+                            f"{claim} {avg:.1f} out of 5 on average ({n} ratings). "
+                            f"That fits what your doctor said, but it doesn't prove it."
                         ),
                     })
 
@@ -703,10 +701,10 @@ class SymptomAnalytics:
                         "claim": claim,
                         "verdict": verdict,
                         "message": (
-                            f"{claim}: '{claim}' was NOT present in "
-                            f"{pct_no:.0f}% of your {symptom_name.lower()} "
-                            f"episodes ({n} tracked). This strongly "
-                            f"contradicts {claim} as the cause."
+                            f"In {pct_no:.0f}% of your {symptom_name.lower()} episodes "
+                            f"you noted no {claim} ({n} tracked). Your doctor said "
+                            f"{claim} is behind it, so it's worth showing them "
+                            f"these numbers."
                         ),
                     })
 
@@ -717,8 +715,10 @@ class SymptomAnalytics:
                 if pair["jaccard"] > 0.3:
                     lag_msg = ""
                     if pair.get("avg_lag_days") is not None:
+                        days = round(pair["avg_lag_days"])
                         lag_msg = (
-                            f" (avg {pair['avg_lag_days']:.0f} days apart)"
+                            " (usually on the same day)" if days == 0
+                            else f" ({days} {'day' if days == 1 else 'days'} apart on average)"
                         )
                     connections.append({
                         "type": "co_occurrence",
@@ -726,8 +726,8 @@ class SymptomAnalytics:
                         "jaccard": pair["jaccard"],
                         "message": (
                             f"{pair['symptom_a']} and {pair['symptom_b']} "
-                            f"frequently co-occur{lag_msg} — this may "
-                            f"indicate a shared underlying cause"
+                            f"often come up together{lag_msg}. That's worth "
+                            f"telling your doctor. It doesn't show why."
                         ),
                     })
 
@@ -786,6 +786,8 @@ class SymptomAnalytics:
         system_prompt = (
             "You are a symptom-pattern analyst inside a local-first medical records tool. "
             "Use only the episode and counter-evidence text you are given. "
+            "Say what comes up together and what to ask the doctor. Never say or "
+            "suggest that one thing causes another. "
             "Return strict JSON and do not claim to have searched the web."
         )
         text = call_local_text_model(

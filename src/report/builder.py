@@ -866,8 +866,8 @@ class ReportBuilder:
         if clusters:
             self._doc.add_heading("Temporal Clusters", level=2)
             self._doc.add_paragraph(
-                "These symptoms co-occurred within 14 days of each other, "
-                "which may indicate shared triggers or underlying causes."
+                "These symptoms were logged within 14 days of each other. "
+                "That they came up together doesn't show why."
             )
 
             for i, cluster in enumerate(clusters, 1):
@@ -910,8 +910,8 @@ class ReportBuilder:
                 p_discuss = self._doc.add_paragraph()
                 p_discuss.add_run("    Discuss with your doctor because ").bold = True
                 p_discuss.add_run(
-                    "symptoms clustering together across body systems "
-                    "may suggest a systemic cause that individual specialists might miss."
+                    "symptoms from different parts of the body came up around the same time, "
+                    "and a specialist may see only their own part."
                 )
 
         # Unattributed symptoms
@@ -1299,6 +1299,12 @@ class ReportBuilder:
                     )
         self._add_deep_insight_sources(snapshot)
 
+    @staticmethod
+    def _chain_result(node: dict) -> str:
+        """The patient's result for a step of a chain, by the test's own name."""
+        return (f"{node['patient_test'] or node['related_test']}: "
+                f"{node['patient_value'] or node['related_value']}")
+
     def _add_biomarker_insight(self, snapshot):
         self._doc.add_heading("Biomarker Cascades", level=2)
         if snapshot is None:
@@ -1307,33 +1313,44 @@ class ReportBuilder:
 
         cascades = snapshot.data.get("active_cascades", [])
         nodes = snapshot.data.get("nodes", [])
+        if any("title" not in cascade for cascade in cascades):
+            # Saved by the rules before December 30, 2026, which could read a cause into a result.
+            self._doc.add_paragraph("This analysis was not available.")
+            return
+
         if not cascades:
             self._doc.add_paragraph(
-                "No biomarker cascade starting points matched the available lab results."
+                "None of the results these chains start from is outside its range in your records."
             )
         else:
             self._doc.add_paragraph(
-                "These pathways show possible downstream effects to discuss or monitor; "
-                "they do not prove that each step is occurring."
+                "Each chain starts from a result outside its range in your records and names what "
+                "can go along with it, in general, mostly when a result is far outside its range. "
+                "It doesn't say that you have any of it, or that one result is the reason for another."
             )
-            for cascade in cascades[:10]:
-                name = cascade.get("name", "Biomarker cascade")
-                active = cascade.get("active_nodes", 0)
-                total = cascade.get("total_nodes", 0)
+            below = {(edge["cascade"], edge["target"]) for edge in snapshot.data.get("edges", [])}
+            for cascade in cascades:
+                steps = [node for node in nodes if node["cascade"] == cascade["name"]]
+                own = [node for node in steps if node["patient_has"]]
+                starts = [node for node in own if (cascade["name"], node["id"]) not in below]
                 p = self._doc.add_paragraph(style="List Bullet")
-                p.add_run(f"{name} — {active} of {total} linked markers present").bold = True
+                p.add_run(f"{cascade['title']} — " + "; ".join(map(self._chain_result, starts))).bold = True
 
-                matched_nodes = [
-                    node for node in nodes
-                    if node.get("cascade") == name and node.get("patient_has")
-                ]
-                if matched_nodes:
-                    labels = []
-                    for node in matched_nodes[:6]:
-                        label = node.get("label", "Marker")
-                        value = node.get("patient_value")
-                        labels.append(f"{label}: {value}" if value else label)
-                    self._doc.add_paragraph("    Record matches: " + "; ".join(labels))
+                also = [f"{node['label']} — {self._chain_result(node)}" for node in own if node not in starts]
+                if also:
+                    self._doc.add_paragraph("    Also outside its range in your records: " + "; ".join(also))
+                general = [node["label"] for node in steps if not node["patient_has"]]
+                if general:
+                    self._doc.add_paragraph("    Can go along with it, in general: " + ", ".join(general))
+                for node in steps:
+                    if node["related_test"]:
+                        self._doc.add_paragraph(
+                            f"    Doctors look at this result for {node['label']}: {self._chain_result(node)}. "
+                            "That alone doesn't mean that you have it."
+                        )
+                ask = self._doc.add_paragraph("    ")
+                ask.add_run("Ask your doctor: ").bold = True
+                ask.add_run(cascade["question"])
         self._add_deep_insight_sources(snapshot)
 
     def _add_pgx_insight(self, snapshot):

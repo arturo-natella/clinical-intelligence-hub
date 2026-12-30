@@ -1,22 +1,25 @@
 """
 Clinical Intelligence Hub — Biomarker Cascade Engine
 
-Knowledge base of 30+ biomarker cascade chains showing how one
-abnormal value can trigger downstream effects across body systems.
+Ten chains of general medical knowledge: what can go along with a lab result
+outside its range, such as high glucose, then kidney changes, then high creatinine.
 
-Example: elevated cortisol → insulin resistance → elevated glucose
-         → diabetic nephropathy → elevated creatinine
+A chain is shown only when a step marked "start" is in the patient's results and
+outside its range. From there it looks forward only. What would come before the
+result is left out, because a high HbA1c is no sign of iron overload just because
+iron overload can raise it.
 
-Given a patient's lab data, identifies which cascades are active
-(patient has the upstream abnormality) and which downstream effects
-to watch for. Returns D3-compatible directed graph data.
+Only a measured value ("biomarker") counts as being in the records. A step that
+interprets ("Iron-Induced Diabetes") never does; a flagged result that doctors
+look at for it is shown by its own name instead.
 
 Results feed into:
-  - Biomarker Cascades overlay (D3 force-directed graph)
-  - Doctor Visit Prep
+  - Biomarker Cascades page
+  - Doctor visit printout, section 8b
 """
 
 import logging
+import re
 from typing import Optional
 
 from src.standardization.record_categories import (
@@ -53,11 +56,11 @@ CASCADE_CHAINS = [
         "name": "Cortisol-Metabolic Cascade",
         "category": "Endocrine/Metabolic",
         "nodes": [
-            {"id": "cortisol_high", "label": "Elevated Cortisol", "type": "biomarker",
+            {"id": "cortisol_high", "label": "Elevated Cortisol", "type": "biomarker", "start": True,
              "tests": ["cortisol"], "flag": "high"},
             {"id": "insulin_resist", "label": "Insulin Resistance", "type": "condition",
              "tests": ["homa-ir", "fasting insulin"], "flag": "high"},
-            {"id": "glucose_high", "label": "Elevated Glucose", "type": "biomarker",
+            {"id": "glucose_high", "label": "Elevated Glucose", "type": "biomarker", "start": True,
              "tests": ["glucose", "fasting glucose", "hba1c"], "flag": "high"},
             {"id": "triglycerides_high", "label": "Elevated Triglycerides", "type": "biomarker",
              "tests": ["triglycerides", "triglyceride"], "flag": "high"},
@@ -86,8 +89,8 @@ CASCADE_CHAINS = [
         "nodes": [
             {"id": "ferritin_high", "label": "Elevated Ferritin", "type": "biomarker",
              "tests": ["ferritin"], "flag": "high"},
-            {"id": "transferrin_high", "label": "High Transferrin Sat.", "type": "biomarker",
-             "tests": ["transferrin saturation", "transferrin sat", "tibc"], "flag": "high"},
+            {"id": "transferrin_high", "label": "High Transferrin Sat.", "type": "biomarker", "start": True,
+             "tests": ["transferrin saturation", "transferrin sat"], "flag": "high"},
             {"id": "liver_damage", "label": "Hepatocellular Damage", "type": "organ_effect",
              "tests": ["alt", "ast", "liver function"], "flag": "high"},
             {"id": "fibrosis", "label": "Hepatic Fibrosis", "type": "condition",
@@ -115,11 +118,11 @@ CASCADE_CHAINS = [
         "name": "Thyroid-Metabolic Cascade",
         "category": "Endocrine",
         "nodes": [
-            {"id": "tsh_high", "label": "Elevated TSH", "type": "biomarker",
+            {"id": "tsh_high", "label": "Elevated TSH", "type": "biomarker", "start": True,
              "tests": ["tsh"], "flag": "high"},
-            {"id": "ft4_low", "label": "Low Free T4", "type": "biomarker",
+            {"id": "ft4_low", "label": "Low Free T4", "type": "biomarker", "start": True,
              "tests": ["free t4", "ft4", "thyroxine"], "flag": "low"},
-            {"id": "cholesterol_high", "label": "Elevated LDL Cholesterol", "type": "biomarker",
+            {"id": "cholesterol_high", "label": "Elevated LDL Cholesterol", "type": "biomarker", "start": True,
              "tests": ["ldl", "ldl cholesterol"], "flag": "high"},
             {"id": "cpk_high", "label": "Elevated CPK", "type": "biomarker",
              "tests": ["cpk", "creatine kinase", "ck"], "flag": "high"},
@@ -146,7 +149,8 @@ CASCADE_CHAINS = [
         "name": "CKD-Mineral Bone Cascade",
         "category": "Nephrology/Endocrine",
         "nodes": [
-            {"id": "egfr_low", "label": "Low eGFR", "type": "biomarker",
+            # KDIGO 2017 (CKD-MBD), 3.1.1: these are checked from CKD G3a on, an eGFR below 60.
+            {"id": "egfr_low", "label": "Low eGFR", "type": "biomarker", "start": True, "below": 60,
              "tests": ["egfr", "gfr", "estimated gfr"], "flag": "low"},
             {"id": "phosphorus_high", "label": "Elevated Phosphorus", "type": "biomarker",
              "tests": ["phosphorus", "phosphate"], "flag": "high"},
@@ -183,18 +187,18 @@ CASCADE_CHAINS = [
         "name": "Chronic Inflammation Cascade",
         "category": "Immunology/Cardiology",
         "nodes": [
-            {"id": "crp_high", "label": "Elevated CRP", "type": "biomarker",
+            {"id": "crp_high", "label": "Elevated CRP", "type": "biomarker", "start": True,
              "tests": ["crp", "c-reactive protein", "hs-crp"], "flag": "high"},
             {"id": "esr_high", "label": "Elevated ESR", "type": "biomarker",
              "tests": ["esr", "sed rate", "sedimentation rate"], "flag": "high"},
-            {"id": "il6_high", "label": "Elevated IL-6", "type": "biomarker",
+            {"id": "il6_high", "label": "Elevated IL-6", "type": "biomarker", "start": True,
              "tests": ["il-6", "interleukin-6", "interleukin 6"], "flag": "high"},
             {"id": "endothelial", "label": "Endothelial Dysfunction", "type": "condition",
              "tests": [], "flag": "any"},
             {"id": "atherosclerosis", "label": "Accelerated Atherosclerosis", "type": "organ_effect",
              "tests": ["carotid imt", "coronary calcium"], "flag": "high"},
             {"id": "anemia_chronic", "label": "Anemia of Chronic Disease", "type": "condition",
-             "tests": ["hemoglobin", "hematocrit", "ferritin"], "flag": "low"},
+             "tests": ["hemoglobin", "hematocrit"], "flag": "low"},
         ],
         "edges": [
             {"source": "il6_high", "target": "crp_high",
@@ -214,9 +218,9 @@ CASCADE_CHAINS = [
         "name": "Liver-Coagulation Cascade",
         "category": "Hepatology/Hematology",
         "nodes": [
-            {"id": "alt_high", "label": "Elevated ALT", "type": "biomarker",
+            {"id": "alt_high", "label": "Elevated ALT", "type": "biomarker", "start": True,
              "tests": ["alt", "alanine aminotransferase", "sgpt"], "flag": "high"},
-            {"id": "ast_high", "label": "Elevated AST", "type": "biomarker",
+            {"id": "ast_high", "label": "Elevated AST", "type": "biomarker", "start": True,
              "tests": ["ast", "aspartate aminotransferase", "sgot"], "flag": "high"},
             {"id": "albumin_low", "label": "Low Albumin", "type": "biomarker",
              "tests": ["albumin"], "flag": "low"},
@@ -247,7 +251,7 @@ CASCADE_CHAINS = [
         "name": "Vitamin D Deficiency Cascade",
         "category": "Endocrine/Immunology",
         "nodes": [
-            {"id": "vitd_deficient", "label": "Low Vitamin D", "type": "biomarker",
+            {"id": "vitd_deficient", "label": "Low Vitamin D", "type": "biomarker", "start": True,
              "tests": ["vitamin d", "25-hydroxy", "25-oh vitamin d", "cholecalciferol"],
              "flag": "low"},
             {"id": "calcium_low_d", "label": "Low Calcium", "type": "biomarker",
@@ -279,14 +283,14 @@ CASCADE_CHAINS = [
         "name": "B12 Deficiency Cascade",
         "category": "Hematology/Neurology",
         "nodes": [
-            {"id": "b12_low", "label": "Low Vitamin B12", "type": "biomarker",
+            {"id": "b12_low", "label": "Low Vitamin B12", "type": "biomarker", "start": True,
              "tests": ["vitamin b12", "b12", "cobalamin"], "flag": "low"},
             {"id": "homocysteine_high", "label": "Elevated Homocysteine", "type": "biomarker",
              "tests": ["homocysteine"], "flag": "high"},
             {"id": "mma_high", "label": "Elevated Methylmalonic Acid", "type": "biomarker",
              "tests": ["methylmalonic acid", "mma"], "flag": "high"},
             {"id": "megaloblastic", "label": "Megaloblastic Anemia", "type": "condition",
-             "tests": ["mcv", "hemoglobin"], "flag": "high"},
+             "tests": ["mcv"], "flag": "high"},
             {"id": "neuro_b12", "label": "Peripheral Neuropathy", "type": "organ_effect",
              "tests": [], "flag": "any"},
             {"id": "cv_risk_b12", "label": "Cardiovascular Risk", "type": "organ_effect",
@@ -310,9 +314,9 @@ CASCADE_CHAINS = [
         "name": "Renin-Angiotensin-Aldosterone Cascade",
         "category": "Cardiology/Nephrology",
         "nodes": [
-            {"id": "renin_high", "label": "Elevated Renin", "type": "biomarker",
+            {"id": "renin_high", "label": "Elevated Renin", "type": "biomarker", "start": True,
              "tests": ["renin", "plasma renin"], "flag": "high"},
-            {"id": "aldosterone_high", "label": "Elevated Aldosterone", "type": "biomarker",
+            {"id": "aldosterone_high", "label": "Elevated Aldosterone", "type": "biomarker", "start": True,
              "tests": ["aldosterone"], "flag": "high"},
             {"id": "sodium_retain", "label": "Sodium Retention", "type": "condition",
              "tests": ["sodium"], "flag": "high"},
@@ -341,7 +345,7 @@ CASCADE_CHAINS = [
         "name": "Uric Acid Cascade",
         "category": "Rheumatology/Nephrology",
         "nodes": [
-            {"id": "uric_high", "label": "Elevated Uric Acid", "type": "biomarker",
+            {"id": "uric_high", "label": "Elevated Uric Acid", "type": "biomarker", "start": True,
              "tests": ["uric acid", "urate"], "flag": "high"},
             {"id": "gout_attack", "label": "Gout / Crystal Arthropathy", "type": "condition",
              "tests": [], "flag": "any"},
@@ -371,73 +375,49 @@ class BiomarkerCascadeEngine:
 
     def analyze(self, profile_data: dict) -> dict:
         """
-        Returns D3-compatible directed graph of biomarker cascades.
-
-        Output:
+        The chains that start from the patient's results, as a directed graph:
         {
             "nodes": [
-                {"id": "cortisol_high", "label": "Elevated Cortisol",
-                 "type": "biomarker", "patient_has": true,
-                 "patient_value": "28 mcg/dL", "cascade": "Cortisol-Metabolic"},
+                {"id": "egfr_low", "label": "Low eGFR", "type": "biomarker",
+                 "patient_has": True, "patient_test": "eGFR", "patient_value": "78 mL/min",
+                 "patient_flag": "low", "related_test": None, "cascade": "CKD-Mineral Bone Cascade", ...},
             ],
-            "edges": [
-                {"source": "cortisol_high", "target": "insulin_resist",
-                 "mechanism": "..."},
-            ],
+            "edges": [{"source": "egfr_low", "target": "phosphorus_high", "mechanism": "..."}],
             "active_cascades": [
-                {"name": "Cortisol-Metabolic Cascade", "category": "...",
-                 "active_nodes": 3, "total_nodes": 6},
+                {"name": "CKD-Mineral Bone Cascade", "title": "Low eGFR", "question": "My eGFR (78 ...",
+                 "category": "...", "active_nodes": 2, "total_nodes": 7},
             ],
         }
         """
-        timeline = profile_data.get("clinical_timeline", {})
-        labs = timeline.get("labs", [])
-
-        # Build lab lookup: lowered name → {value, unit, flag, date}
-        lab_lookup = self._build_lab_lookup(labs)
-
-        all_nodes = []
-        all_edges = []
-        active_cascades = []
+        lab_lookup = self._build_lab_lookup(profile_data.get("clinical_timeline", {}).get("labs", []))
+        all_nodes, all_edges, active_cascades = [], [], []
 
         for chain in CASCADE_CHAINS:
-            chain_nodes = []
-            active_count = 0
+            matches = {step["id"]: self._match_node(step, lab_lookup) for step in chain["nodes"]}
+            begin = [step["id"] for step in chain["nodes"] if self._may_start(step, matches[step["id"]])]
+            if not begin:
+                continue
+            after = self._after(begin, chain["edges"])
+            shown = [step for step in chain["nodes"] if step["id"] in begin or step["id"] in after]
+            on_top = [step for step in shown if step["id"] not in after]
 
-            for node_def in chain["nodes"]:
-                patient_match = self._match_node(node_def, lab_lookup)
-                node = {
-                    "id": node_def["id"],
-                    "label": node_def["label"],
-                    "type": node_def["type"],
-                    "cascade": chain["name"],
-                    "category": chain["category"],
-                    "patient_has": patient_match is not None,
-                    "patient_value": patient_match.get("display") if patient_match else None,
-                    "patient_flag": patient_match.get("flag") if patient_match else None,
-                }
-                chain_nodes.append(node)
-                if patient_match:
-                    active_count += 1
+            nodes = [self._node(chain, step, matches[step["id"]]) for step in shown]
+            ids = {step["id"] for step in shown}
+            all_nodes.extend(nodes)
+            all_edges.extend(
+                {**edge, "cascade": chain["name"]}
+                for edge in chain["edges"] if edge["source"] in ids and edge["target"] in ids
+            )
+            active_cascades.append({
+                "name": chain["name"],
+                "title": " and ".join(step["label"] for step in on_top),
+                "question": self._question([(step["flag"], matches[step["id"]]) for step in on_top]),
+                "category": chain["category"],
+                "active_nodes": sum(node["patient_has"] for node in nodes),
+                "total_nodes": len(nodes),
+            })
 
-            # Only include cascades where at least 1 node matches patient data
-            if active_count > 0:
-                all_nodes.extend(chain_nodes)
-                for edge in chain["edges"]:
-                    all_edges.append({
-                        "source": edge["source"],
-                        "target": edge["target"],
-                        "mechanism": edge["mechanism"],
-                        "cascade": chain["name"],
-                    })
-                active_cascades.append({
-                    "name": chain["name"],
-                    "category": chain["category"],
-                    "active_nodes": active_count,
-                    "total_nodes": len(chain["nodes"]),
-                })
-
-        # Sort cascades by active node count descending
+        # The chains with the most of the patient's own results come first
         active_cascades.sort(key=lambda c: -c["active_nodes"])
 
         logger.info(
@@ -453,6 +433,60 @@ class BiomarkerCascadeEngine:
 
     # ── Helpers ───────────────────────────────────────
 
+    @staticmethod
+    def _may_start(step: dict, match: Optional[dict]) -> bool:
+        """A flagged result starts its chain, unless the step asks for one below a limit."""
+        if not step.get("start") or not match:
+            return False
+        if "below" not in step:
+            return True
+        number = re.search(r"\d+(?:\.\d+)?", match["display"])
+        if not number:
+            return False
+        value = float(number.group())
+        return value < step["below"] or (value == step["below"] and "<" in match["display"])
+
+    @staticmethod
+    def _after(begin: list, edges: list) -> set:
+        """Every step that follows the given ones."""
+        after, waiting = set(), list(begin)
+        while waiting:
+            step = waiting.pop()
+            following = {edge["target"] for edge in edges if edge["source"] == step} - after
+            after |= following
+            waiting.extend(following)
+        return after
+
+    @staticmethod
+    def _node(chain: dict, step: dict, match: Optional[dict]) -> dict:
+        """A measured value is in the records. An interpretation only has a result to look at."""
+        measured = step["type"] == "biomarker"
+        own, related = (match or {}, {}) if measured else ({}, match or {})
+        return {
+            "id": step["id"],
+            "label": step["label"],
+            "type": step["type"],
+            "cascade": chain["name"],
+            "category": chain["category"],
+            "patient_has": bool(own),
+            "patient_test": own.get("test"),
+            "patient_value": own.get("display"),
+            "patient_flag": own.get("flag"),
+            "related_test": related.get("test"),
+            "related_value": related.get("display"),
+            "related_flag": related.get("flag"),
+        }
+
+    @staticmethod
+    def _question(starts: list) -> str:
+        """What to ask the doctor, from the patient's own results."""
+        results = " and ".join(f"{match['test']} of {match['display']}" for _, match in starts)
+        if len(starts) == 1:
+            where = f"is {'below' if starts[0][0] == 'low' else 'above'} its range"
+        else:
+            where = "are outside their ranges"
+        return f"My {results} {where}. What else should we check with that in mind, and how often?"
+
     def _build_lab_lookup(self, labs: list) -> dict:
         """Build lookup: test name key → its newest result."""
         lookup = {}
@@ -461,6 +495,7 @@ class BiomarkerCascadeEngine:
             if not name or name in lookup:
                 continue
             lookup[name] = {
+                "test": lab.get("name") or lab.get("test_name"),
                 "value": lab.get("value", lab.get("value_text", "")),
                 "unit": lab.get("unit", ""),
                 "flag": lab_flag(lab).lower(),
@@ -498,6 +533,6 @@ class BiomarkerCascadeEngine:
             else:
                 matched = expected_flag in ("high", "low") and match["direction"] == expected_flag
             if matched:
-                return {"display": match["display"], "flag": match["flag"]}
+                return {"test": match["test"], "display": match["display"], "flag": match["flag"]}
 
         return None

@@ -217,14 +217,19 @@ def test_report_renders_all_deep_insights_with_provenance(tmp_path):
             biomarker_cascades=snapshot("biomarker_cascades", {
                 "active_cascades": [{
                     "name": "Chronic Inflammation Cascade",
-                    "active_nodes": 2,
-                    "total_nodes": 6,
+                    "title": "Elevated CRP",
+                    "question": "My CRP (12 mg/L) is above its range. What else should we check?",
+                    "active_nodes": 1,
+                    "total_nodes": 3,
                 }],
                 "nodes": [{
+                    "id": "crp_high",
                     "cascade": "Chronic Inflammation Cascade",
                     "label": "Elevated CRP",
                     "patient_has": True,
+                    "patient_test": "CRP",
                     "patient_value": "12 mg/L",
+                    "related_test": None,
                 }],
             }),
             pgx_collision_map=snapshot("pgx_collisions", {
@@ -258,7 +263,7 @@ def test_report_renders_all_deep_insights_with_provenance(tmp_path):
 
     assert "8b. Deep Clinical Insight Maps" in full_text
     assert "Systemic Vasculitis" in full_text
-    assert "Chronic Inflammation Cascade" in full_text
+    assert "Elevated CRP — CRP: 12 mg/L" in full_text
     assert "CYP2D6 + Codeine" in full_text
     assert "HbA1c — rising trend" in full_text
     assert "test_records.pdf, p.9, medgemma-27b" in full_text

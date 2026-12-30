@@ -1,10 +1,11 @@
 /**
  * Biomarker Cascades
  *
- * Shows how one abnormal value can lead to the next: the causes on top,
- * what they can lead to below, joined by arrows. One cascade at a time.
- * Red = abnormal in the patient's records. Gray = not in the records.
- * Pressing a step shows its value and how it is connected.
+ * What can go along with a lab result outside its range, in general. A chain starts
+ * from a result in the patient's records, on top; what can go along with it stands
+ * below, joined by arrows. One chain at a time.
+ * Red = in the records and outside its range. Gray = general knowledge.
+ * Pressing a step shows its value and why doctors look at it.
  */
 
 var BiomarkerCascades = {
@@ -59,7 +60,7 @@ var BiomarkerCascades = {
 
         var subtitle = document.createElement("div");
         subtitle.className = "cascade-subtitle";
-        subtitle.textContent = "How your lab results connect — and what they could lead to";
+        subtitle.textContent = "What can go along with a lab result outside its range, in general. It doesn\u2019t say that you have it.";
         titleWrap.appendChild(subtitle);
 
         var closeBtn = document.createElement("button");
@@ -79,7 +80,7 @@ var BiomarkerCascades = {
         if (!data.active_cascades || data.active_cascades.length === 0) {
             var empty = document.createElement("div");
             empty.className = "cascade-empty";
-            empty.textContent = "No active biomarker cascades detected in your lab results. This view will show connections when abnormal lab values are present.";
+            empty.textContent = "None of the results these chains start from is outside its range in your records.";
             content.appendChild(empty);
             overlay.appendChild(content);
             document.body.appendChild(overlay);
@@ -92,7 +93,7 @@ var BiomarkerCascades = {
 
         var listTitle = document.createElement("div");
         listTitle.className = "cascade-list-title";
-        listTitle.textContent = "Matching your lab results";
+        listTitle.textContent = "Starting from your lab results";
         leftPanel.appendChild(listTitle);
 
         for (var i = 0; i < data.active_cascades.length; i++) {
@@ -104,12 +105,13 @@ var BiomarkerCascades = {
 
             var itemName = document.createElement("div");
             itemName.className = "cascade-item-name";
-            itemName.textContent = cascade.name;
+            itemName.textContent = cascade.title;
             item.appendChild(itemName);
 
             var itemMeta = document.createElement("div");
             itemMeta.className = "cascade-item-meta";
-            itemMeta.textContent = cascade.active_nodes + " of " + cascade.total_nodes + " steps match your lab results \u2014 " + cascade.category;
+            itemMeta.textContent = this._startsOf(cascade.name).map(function(d) { return self._valueText(d); }).join("; ")
+                + " \u2014 " + cascade.category;
             item.appendChild(itemMeta);
 
             (function(cascadeName) {
@@ -147,7 +149,7 @@ var BiomarkerCascades = {
 
         var body = document.createElement("div");
         body.className = "cascade-partner-body";
-        body.textContent = "These cascades show how one lab result can affect others over time. Red steps match an abnormal value in your lab results. Gray steps are effects to watch for. Your doctor visit printout will include these connections.";
+        body.textContent = "Red: a result in your records that\u2019s outside its range. Gray: what can go along with it, in general, mostly when a result is far outside its range. An arrow doesn\u2019t say that this is what happened to you. It\u2019s a conversation starter for your doctor, not a diagnosis. Your doctor visit printout includes these chains.";
         partnerNote.appendChild(body);
 
         overlay.appendChild(partnerNote);
@@ -155,6 +157,17 @@ var BiomarkerCascades = {
         document.body.appendChild(overlay);
 
         this._showCascade(data.active_cascades[0].name);
+    },
+
+    _part: function(name) {
+        function ofChain(d) { return d.cascade === name; }
+        return { nodes: this._data.nodes.filter(ofChain), edges: this._data.edges.filter(ofChain) };
+    },
+
+    /** The patient's own results that a chain starts from. */
+    _startsOf: function(name) {
+        var part = this._part(name);
+        return this._levels(part.nodes, part.edges)[0];
     },
 
     _showCascade: function(name) {
@@ -165,8 +178,7 @@ var BiomarkerCascades = {
             item.setAttribute("aria-pressed", chosen ? "true" : "false");
         });
 
-        var nodes = this._data.nodes.filter(function(n) { return n.cascade === name; });
-        var edges = this._data.edges.filter(function(e) { return e.cascade === name; });
+        var nodes = this._part(name).nodes, edges = this._part(name).edges;
         var panel = document.getElementById("cascade-graph");
         panel.textContent = "";
         var stage = mapPart("div", "map-stage cascade-steps");
@@ -176,9 +188,7 @@ var BiomarkerCascades = {
             level.forEach(function(d) {
                 var box = boxes[d.id] = mapPart("button",
                     "cascade-step" + (d.patient_has ? " is-present" : ""), d.label);
-                if (d.patient_has && d.patient_value) {
-                    box.appendChild(mapPart("span", "cascade-step-value", self._valueText(d)));
-                }
+                if (self._valueText(d)) box.appendChild(mapPart("span", "cascade-step-value", self._valueText(d)));
                 box.setAttribute("aria-pressed", "false");
                 box.addEventListener("click", function() {
                     Object.keys(boxes).forEach(function(id) {
@@ -191,16 +201,21 @@ var BiomarkerCascades = {
             stage.appendChild(row);
         });
         panel.appendChild(stage);
+        var ask = mapPart("p", "cascade-ask");
+        ask.appendChild(mapPart("strong", "", "Ask your doctor: "));
+        ask.appendChild(document.createTextNode(
+            this._data.active_cascades.find(function(c) { return c.name === name; }).question));
+        panel.appendChild(ask);
         drawLinks(stage, edges.filter(function(e) { return boxes[e.source] && boxes[e.target]; })
             .map(function(e) { return { from: boxes[e.source], to: boxes[e.target] }; }), true);
 
         var detail = document.getElementById("cascade-detail");
         detail.textContent = "";
         detail.appendChild(mapPart("div", "cascade-detail-empty",
-            "Press a step to see what it can lead to and why."));
+            "Press a step to read why doctors look at it."));
     },
 
-    /** The steps in rows: each one below everything that leads to it. */
+    /** The steps in rows: each one below everything it can go along with. */
     _levels: function(nodes, edges) {
         var depth = {};
         nodes.forEach(function(n) { depth[n.id] = 0; });
@@ -213,25 +228,28 @@ var BiomarkerCascades = {
         nodes.forEach(function(n) {
             (levels[depth[n.id]] = levels[depth[n.id]] || []).push(n);
         });
-        // Side by side in the order of what leads to them, so that fewer arrows cross.
+        // Side by side in the order of the steps above them, so that fewer arrows cross.
         levels = levels.filter(Boolean);
         levels.forEach(function(level, i) {
             if (!i) return;
             var place = {};
             level.forEach(function(n) {
-                var causes = edges.filter(function(e) { return e.target === n.id; })
+                var above = edges.filter(function(e) { return e.target === n.id; })
                     .map(function(e) { return levels[i - 1].findIndex(function(c) { return c.id === e.source; }); })
                     .filter(function(at) { return at >= 0; });
-                place[n.id] = causes.reduce(function(a, b) { return a + b; }, 0) / (causes.length || 1);
+                place[n.id] = above.reduce(function(a, b) { return a + b; }, 0) / (above.length || 1);
             });
             level.sort(function(a, b) { return place[a.id] - place[b.id]; });
         });
         return levels;
     },
 
+    /** The patient's result for a step, by the test's own name. For an interpretation: the result doctors look at. */
     _valueText: function(d) {
-        var flag = LabResults.flagText(d.patient_flag, false).toLowerCase();
-        return d.patient_value + (flag ? ", " + flag : "");
+        var test = d.patient_test || d.related_test;
+        if (!test) return "";
+        var flag = LabResults.flagText(d.patient_flag || d.related_flag, false).toLowerCase();
+        return test + ": " + (d.patient_value || d.related_value) + (flag ? ", " + flag : "");
     },
 
     _showNodeDetail: function(d, data) {
@@ -261,12 +279,6 @@ var BiomarkerCascades = {
 
         panel.appendChild(header);
 
-        // Cascade name
-        var cascadeLabel = document.createElement("div");
-        cascadeLabel.className = "cascade-detail-cascade";
-        cascadeLabel.textContent = "Part of: " + d.cascade;
-        panel.appendChild(cascadeLabel);
-
         // Find incoming and outgoing edges
         var incoming = [];
         var outgoing = [];
@@ -281,14 +293,14 @@ var BiomarkerCascades = {
         if (incoming.length > 0) {
             var inTitle = document.createElement("div");
             inTitle.className = "cascade-detail-section";
-            inTitle.textContent = "Caused by:";
+            inTitle.textContent = "Why doctors look at it, in general:";
             panel.appendChild(inTitle);
 
             for (var j = 0; j < incoming.length; j++) {
                 var srcNode = this._findNode(data.nodes, incoming[j].source);
                 var mech = document.createElement("div");
                 mech.className = "cascade-detail-mech";
-                mech.textContent = (srcNode ? srcNode.label : "?") + " \u2192 " + incoming[j].mechanism;
+                mech.textContent = (srcNode ? srcNode.label : "?") + " \u2014 " + incoming[j].mechanism;
                 panel.appendChild(mech);
             }
         }
@@ -296,7 +308,7 @@ var BiomarkerCascades = {
         if (outgoing.length > 0) {
             var outTitle = document.createElement("div");
             outTitle.className = "cascade-detail-section";
-            outTitle.textContent = "Can lead to:";
+            outTitle.textContent = "What can go along with it, in general:";
             panel.appendChild(outTitle);
 
             for (var k = 0; k < outgoing.length; k++) {
@@ -312,9 +324,11 @@ var BiomarkerCascades = {
         var reassure = document.createElement("div");
         reassure.className = "cascade-reassure";
         if (d.patient_has) {
-            reassure.textContent = "This value is flagged in your records. I\u2019ll include the downstream connections in your doctor visit printout.";
+            reassure.textContent = "This result is outside its range in your records. Your doctor visit printout names it, with the question above.";
+        } else if (d.related_test) {
+            reassure.textContent = "Doctors look at this result for it: " + this._valueText(d) + ". That alone doesn\u2019t mean that you have it.";
         } else {
-            reassure.textContent = "This hasn\u2019t shown up in your records yet \u2014 it\u2019s something your doctor may want to monitor.";
+            reassure.textContent = "This isn\u2019t in your records. Whether it matters for you is a question for your doctor.";
         }
         panel.appendChild(reassure);
     },

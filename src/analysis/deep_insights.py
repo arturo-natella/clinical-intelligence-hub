@@ -37,7 +37,8 @@ INSIGHT_FIELDS = {
 # is computed again even though the record itself has not changed.
 INSIGHT_ENGINE_VERSIONS = {
     "snowball": 2,
-    "biomarker_cascades": 2,
+    # 3: a chain starts from a flagged result and looks forward only (December 30, 2026).
+    "biomarker_cascades": 3,
     "pgx_collisions": 1,
     "trajectories": 2,
     # 4: one rule per condition instead of a count of matches (December 28, 2026).

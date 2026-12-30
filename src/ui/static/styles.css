@@ -1326,7 +1326,7 @@ input[type="radio"] {
 .ax-around h5 { margin: 0 0 4px; font-size: 14px; font-weight: 600; color: var(--text-secondary); }
 .ax-around ul, .ax-checks ul { margin: 0; padding: 0; list-style: none; font-size: 15px; line-height: 1.45; color: var(--text-primary); }
 .ax-around li { padding: 3px 0; overflow-wrap: anywhere; }
-.ax-ask { margin: 14px 0 0; padding: 11px 14px; border-radius: 8px; background: rgba(10, 172, 35, 0.1); font-size: 15px; line-height: 1.5; color: var(--text-primary); }
+.ax-ask, .cascade-ask { margin: 14px 0 0; padding: 11px 14px; border-radius: 8px; background: rgba(10, 172, 35, 0.1); font-size: 15px; line-height: 1.5; color: var(--text-primary); }
 .ax-sum { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px 32px; margin-top: 18px; }
 .narrow-window .ax-sum { grid-template-columns: minmax(0, 1fr); }
 .ax-sum p { margin: 6px 0 0; font-size: 15px; line-height: 1.5; color: var(--text-primary); }
@@ -3140,7 +3140,7 @@ div.map-item.is-lit { background: var(--accent-primary-12); }
     margin-top: 3px;
 }
 
-/* Right panel: the steps of the chosen cascade, causes on top */
+/* Right panel: the steps of the chosen chain, the patient's own results on top */
 .cascade-graph-panel {
     min-width: 0;
     padding: 28px 24px;
@@ -3156,6 +3156,8 @@ div.map-item.is-lit { background: var(--accent-primary-12); }
 }
 
 .cascade-steps .map-line { stroke: #8a8a8a; }
+
+.cascade-ask { max-width: 920px; margin: 28px auto 0; }
 
 .cascade-level {
     position: relative;
@@ -3242,12 +3244,6 @@ div.map-item.is-lit { background: var(--accent-primary-12); }
 .cascade-detail-value {
     color: var(--text-primary);
     font-size: 14px;
-}
-
-.cascade-detail-cascade {
-    font-size: 13px;
-    color: var(--text-muted);
-    margin: 4px 0 8px;
 }
 
 .cascade-detail-section {
