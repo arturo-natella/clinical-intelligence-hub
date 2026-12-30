@@ -2072,7 +2072,7 @@ var App = {
         var grid = document.createElement("div");
         grid.className = "lab-detail-grid";
         App._appendLabDetailField(grid, "Date", formatDate(lab.test_date));
-        App._appendLabDetailField(grid, lab.typical_range ? "Typical Range" : "Reference Range", App._formatLabReferenceRange(lab.reference_low, lab.reference_high, lab.unit));
+        App._appendLabDetailField(grid, lab.typical_range ? "Typical Range" : "Reference Range", App._labRange(lab));
         App._appendLabDetailField(grid, "Provider", lab.provider);
         App._appendLabDetailField(grid, "Facility", lab.facility);
         App._appendLabDetailField(grid, "LOINC", lab.loinc_code);
@@ -2233,6 +2233,12 @@ var App = {
 
     _isFlaggedLab: function(flag) {
         return LabResults.isFlagged(flag);
+    },
+
+    /** The range beside a result, and where it comes from when it may be the app's own (loinc.is_typical_range). */
+    _labRange: function(lab) {
+        var range = App._formatLabReferenceRange(lab.reference_low, lab.reference_high, lab.unit);
+        return range && lab.typical_range ? range + " (from this app's own table; the range your lab uses can differ)" : range;
     },
 
     _formatLabReferenceRange: function(low, high, unit) {
@@ -4186,7 +4192,7 @@ var Timeline = {
         } else if (event.type === "lab") {
             Timeline._appendListField(grid, "Result", LabResults.resultText(event, true));
             Timeline._appendListField(grid, "Flag", App._normalizedFlagLabel(event.flag));
-            Timeline._appendListField(grid, event.typical_range ? "Typical Range" : "Reference Range", Timeline._formatReferenceRange(event.reference_low, event.reference_high, event.unit));
+            Timeline._appendListField(grid, event.typical_range ? "Typical Range" : "Reference Range", App._labRange(event));
             Timeline._appendListField(grid, "Provider", event.provider);
             Timeline._appendListField(grid, "Facility", event.facility);
         } else if (event.type === "diagnosis") {
@@ -4401,22 +4407,6 @@ var Timeline = {
                 return part !== null && part !== undefined && String(part).trim() !== "";
             })
             .join(" ");
-    },
-
-    _formatReferenceRange: function(low, high, unit) {
-        if (low == null && high == null) return "";
-
-        var range = "";
-        if (low != null && high != null) {
-            range = low + " to " + high;
-        } else if (low != null) {
-            range = ">= " + low;
-        } else {
-            range = "<= " + high;
-        }
-
-        if (unit) range += " " + unit;
-        return range;
     },
 };
 

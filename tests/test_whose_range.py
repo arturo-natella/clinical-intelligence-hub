@@ -123,6 +123,20 @@ def test_the_chart_page_writes_it():
     assert json.loads(answer.stdout) == ["Typical range 4 to 5.6 %", "Range 4 to 5.6 %"]
 
 
+def test_the_labs_page_says_where_a_typical_range_comes_from():
+    if not shutil.which("node"):
+        pytest.skip("node is not installed")
+    labs = [{"reference_low": 4, "reference_high": 5.6, "unit": "%", "typical_range": typical} for typical in (True, False)]
+    script = f"""const vm = require("vm"), fs = require("fs"), page = {{document: {{addEventListener() {{}}}}, window: {{}}}};
+        vm.createContext(page);
+        vm.runInContext(fs.readFileSync({json.dumps(str(STATIC / "app.js"))}, "utf8"), page);
+        console.log(vm.runInContext('JSON.stringify({json.dumps([*labs, {"typical_range": True}])}.map(App._labRange))', page));"""
+    answer = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=30)
+    assert answer.returncode == 0, answer.stderr[-800:]
+    assert json.loads(answer.stdout) == [
+        "4 to 5.6 % (from this app's own table; the range your lab uses can differ)", "4 to 5.6 %", ""]
+
+
 def test_no_page_calls_every_range_the_labs():
     for name in ("app.js", "js/trajectories.js", "js/dashboard_charts.js"):
         text = (STATIC / name).read_text(encoding="utf-8")
