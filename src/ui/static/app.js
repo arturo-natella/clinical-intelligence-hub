@@ -417,6 +417,7 @@ var App = {
 
             $("passphrase-modal").style.display = "none";
 
+            App._visitPrepSince = null;
             App._profiles = result.profiles || [];
             App._demoMode = Boolean(result.demo_mode);
             App._demoWasPersisted = Boolean(result.demo_was_persisted);
@@ -574,6 +575,7 @@ var App = {
                 body: JSON.stringify({ name: name }),
             });
 
+            App._visitPrepSince = null;
             App._activeProfileId = result.profile_id;
             App._activeProfileName = name;
             App._demoMode = false;
@@ -593,6 +595,7 @@ var App = {
         try {
             await api("/api/profiles/" + profileId + "/activate", { method: "POST" });
             var p = App._profiles.find(function(p) { return p.id === profileId; });
+            App._visitPrepSince = null;
             App._activeProfileId = profileId;
             App._activeProfileName = p ? p.name : "Profile";
             App._demoMode = false;
@@ -626,6 +629,7 @@ var App = {
         }
         try {
             await api("/api/vault/reset", { method: "POST" });
+            App._visitPrepSince = null;
             $("passphrase-error").textContent = "";
             $("passphrase-error").style.display = "none";
             $("passphrase-input").value = "";
@@ -766,6 +770,7 @@ var App = {
         }
         try {
             var result = await api("/api/demo-data", { method: "POST" });
+            App._visitPrepSince = null;
             App._setDemoMode(
                 Boolean(result.demo_mode),
                 Boolean(result.demo_was_persisted)
@@ -787,6 +792,7 @@ var App = {
         }
         try {
             await api("/api/demo-data/exit", { method: "POST" });
+            App._visitPrepSince = null;
             App._setDemoMode(false, false);
             window.location.reload();
         } catch (e) {
@@ -3470,7 +3476,8 @@ var App = {
 
     // ── Visit Prep ──────────────────────────────────────
 
-    // The day the front sheet starts from, when the person changed it. Kept in memory only.
+    // The day the front sheet starts from, when the person changed it. Kept in memory only,
+    // and forgotten when another profile opens.
     _visitPrepSince: null,
 
     prepareForVisit: async function() {

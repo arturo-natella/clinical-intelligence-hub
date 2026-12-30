@@ -553,17 +553,26 @@ class VisitPrepGenerator:
         sheet = sections.get("front_sheet")
         if sheet:
             gray = RGBColor(128, 128, 128)
+
+            def tight(text="", before=0):
+                """A paragraph set close to the next, so a short sheet keeps to one page."""
+                p = doc.add_paragraph(text)
+                p.paragraph_format.space_before = Pt(before)
+                p.paragraph_format.space_after = Pt(2)
+                p.paragraph_format.line_spacing = 1.0
+                return p
+
             doc.add_heading(sheet["title"], level=1)
-            doc.add_paragraph().add_run(sheet["subtitle"]).font.color.rgb = gray
+            tight().add_run(sheet["subtitle"]).font.color.rgb = gray
             for section in sheet["sections"]:
-                doc.add_paragraph().add_run(section["heading"]).bold = True
+                tight(before=6).add_run(section["heading"]).bold = True
                 for line in section["lines"]:
                     mark = {"out": "● ", "in": "○ "}.get(line["mark"], "")
-                    p = doc.add_paragraph(mark + line["text"])
+                    p = tight(mark + line["text"])
                     if line["source"]:
                         p.add_run(f"  {line['source']}").font.color.rgb = gray
                 if section["note"]:
-                    doc.add_paragraph().add_run(section["note"]).font.color.rgb = gray
+                    tight().add_run(section["note"]).font.color.rgb = gray
             doc.add_page_break()
 
         # Narrative (if available)

@@ -2929,6 +2929,12 @@ div.map-item.is-lit { background: var(--accent-primary-12); }
     width: auto;
 }
 
+/* As large as the date box beside it */
+.visit-prep-since-row .btn {
+    min-height: 48px;
+    font-size: 16px;
+}
+
 /* Counter-evidence star section */
 .visit-prep-evidence {
     background: rgba(168, 130, 255, 0.06);

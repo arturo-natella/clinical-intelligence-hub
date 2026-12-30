@@ -1421,3 +1421,36 @@ def test_the_date_box_waits_for_the_button_or_enter():
         assert event not in code, event
     assert 'go.addEventListener("click", apply)' in code
     assert 'input.addEventListener("keydown"' in code and 'event.key !== "Enter"' in code
+
+def test_the_sheets_paragraphs_are_set_tight_in_word_and_the_rest_is_not(tmp_path):
+    generator, sections = _sample_prep("2025-09-01")
+    path = generator.generate_docx(sections, tmp_path / "prep.docx")
+    sheet = _before_the_page_break(path)
+    title = next(i for i, p in enumerate(sheet) if p.text.startswith("Since "))
+    headings = {section["heading"] for section in sections["front_sheet"]["sections"]}
+    body = [p for p in sheet[title + 1:] if p.text]
+    assert len(body) > 30 and headings <= {p.text for p in body}
+    for paragraph in body:
+        space = paragraph.paragraph_format
+        assert space.space_before.pt == (6 if paragraph.text in headings else 0), paragraph.text
+        assert space.space_after.pt == 2 and space.line_spacing == 1, paragraph.text
+    rest = Document(str(path)).paragraphs[len(sheet) + 1:]
+    assert rest and all(p.paragraph_format.space_after is None for p in rest)
+
+@pytest.mark.parametrize("function, after", [
+    ("unlock: async function", "_showMainUI: function"),
+    ("createProfile: async function", "activateProfile: async function"),
+    ("activateProfile: async function", "deleteProfile: async function"),
+    ("resetVault: async function", "// ── View Navigation"),
+    ("loadDemoData: async function", "exitDemoData: async function"),
+    ("exitDemoData: async function", "loadPersistenceStatus: async function")])
+def test_the_chosen_day_is_forgotten_wherever_the_open_profile_changes(function, after):
+    code = _screen_between(function, after)
+    assert code.count("App._visitPrepSince = null;") == 1
+    # Only once the change went through: after the request, before anything is redrawn.
+    assert code.index("await api(") < code.index("App._visitPrepSince = null;") < code.index("} catch (e)")
+
+def test_the_show_button_is_as_large_as_the_date_box():
+    styles = Path("src/ui/static/styles.css").read_text()
+    rule = re.search(r"\.visit-prep-since-row \.btn \{(.*?)\}", styles, re.S)[1]
+    assert "font-size: 16px" in rule and "min-height: 48px" in rule
