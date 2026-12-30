@@ -219,6 +219,7 @@ def test_report_renders_all_deep_insights_with_provenance(tmp_path):
                 }],
                 "about": "Conditions worth asking about.",
                 "left_out_text": "Conditions left out: 102.",
+                "emergencies": "This app doesn't watch for emergencies.",
             }),
             biomarker_cascades=snapshot("biomarker_cascades", {
                 "active_cascades": [{

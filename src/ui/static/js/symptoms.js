@@ -428,6 +428,14 @@ var Symptoms = {
         }
     },
 
+    /** The words of snowball_engine.NO_WATCH, where a symptom is written down. */
+    _emergencyNote: function() {
+        var note = document.createElement("p");
+        note.className = "emergency-note";
+        note.textContent = "This app doesn't watch for emergencies. If something is sudden or severe, call 911. If you think about harming yourself, call or text 988, at any hour.";
+        return note;
+    },
+
     _buildWizardCard1: function(container) {
         var self = this;
         var card = document.createElement("div");
@@ -576,6 +584,7 @@ var Symptoms = {
         inputRow.appendChild(input);
         card.appendChild(inputRow);
         card.appendChild(archiveHint);
+        card.appendChild(this._emergencyNote());
 
         var actions = document.createElement("div");
         actions.className = "wizard-actions";
@@ -1120,6 +1129,7 @@ var Symptoms = {
         actions.appendChild(cancelBtn);
         actions.appendChild(saveAnotherBtn);
         actions.appendChild(saveBtn);
+        card.appendChild(this._emergencyNote());
         card.appendChild(actions);
 
         container.appendChild(card);

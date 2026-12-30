@@ -338,6 +338,21 @@ def test_what_cant_wait_stands_first():
     assert first["found_count"] < second["found_count"]
 
 
+def test_no_line_about_911_is_no_all_clear(tmp_path):
+    """Known depression and suicidal thoughts: a known condition isn't listed, so 988 stood nowhere."""
+    from src.analysis.snowball_engine import NO_WATCH
+
+    data, _ = deep_insights.compute_deep_insight({"clinical_timeline": {
+        "diagnoses": [{"name": "Major depressive disorder", "status": "Active"}],
+        "symptoms": [symptom("Suicidal thoughts"), symptom("Insomnia"), symptom("Depressed mood")]}}, "snowball", force=True)
+    assert not [condition for condition in data["ranked_conditions"] if condition["worth_asking"]]
+    assert data["emergencies"] == NO_WATCH and NO_WATCH in _printed(data, tmp_path)
+    assert "data.emergencies" in (ROOT / "src/ui/static/js/snowball.js").read_text()
+    # Where symptoms are written down: the form for a new one and the one for each entry
+    forms = (ROOT / "src/ui/static/js/symptoms.js").read_text()
+    assert NO_WATCH in forms and forms.count("appendChild(this._emergencyNote())") == 2
+
+
 def test_the_page_shows_it_in_the_list_and_beside_the_question():
     page = (ROOT / "src/ui/static/js/snowball.js").read_text()
     assert page.count("right_away") >= 2

@@ -271,5 +271,6 @@ var SnowballDx = {
             panel.appendChild(item);
         });
         panel.appendChild(mapPart('div', 'snowball-left-out', data.left_out_text));
+        panel.appendChild(mapPart('div', 'emergency-note', data.emergencies));
     },
 };

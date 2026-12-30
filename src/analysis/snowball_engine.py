@@ -1533,6 +1533,12 @@ NOTHING_TO_ASK = (
     "That is no all-clear."
 )
 
+# Always shown: a line about 911 beside some conditions must not make its absence an all-clear.
+NO_WATCH = (
+    "This app doesn't watch for emergencies. If something is sudden or severe, call 911. "
+    "If you think about harming yourself, call or text 988, at any hour."
+)
+
 
 def _left_out_text(left_out: dict) -> str:
     parts = [text for count, text in (
@@ -1599,7 +1605,7 @@ class SnowballEngine:
         return {
             **self._build_graph(ranked), "ranked_conditions": ranked, "left_out": left_out,
             "about": ABOUT if any(result["worth_asking"] for result in ranked) else NOTHING_TO_ASK,
-            "left_out_text": _left_out_text(left_out),
+            "left_out_text": _left_out_text(left_out), "emergencies": NO_WATCH,
         }
 
     def _can_have(self, cond_id: str) -> bool:

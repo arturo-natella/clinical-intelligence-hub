@@ -2158,6 +2158,13 @@ div.map-item.is-lit { background: var(--accent-primary-12); }
     line-height: 1.5;
     color: var(--text-muted);
 }
+.emergency-note {
+    margin: 16px 0 0;
+    font-size: 14px;
+    line-height: 1.5;
+    text-wrap: pretty;
+    color: var(--text-secondary);
+}
 .snowball-detail-why {
     font-size: 12px;
     color: var(--text-secondary);

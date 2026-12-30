@@ -1156,6 +1156,7 @@ class ReportBuilder:
         if len(worth_asking) > 10:
             self._doc.add_paragraph(f"{len(worth_asking) - 10} more are in the app, under Differential Dx.")
         self._doc.add_paragraph(data["left_out_text"])
+        self._doc.add_paragraph(data["emergencies"])
         self._add_deep_insight_sources(snapshot)
 
     @staticmethod

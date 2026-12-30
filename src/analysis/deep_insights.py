@@ -37,9 +37,9 @@ INSIGHT_FIELDS = {
 # Raised when an engine's rules change, so a result saved by the earlier rules
 # is computed again even though the record itself has not changed.
 INSIGHT_ENGINE_VERSIONS = {
-    # 4: three findings in entries of their own, read with "no" and "denies", and conditions
+    # 5: three findings in entries of their own, read with "no" and "denies", and conditions
     # noticed by every name records have for them (December 30, 2026).
-    "snowball": 4,
+    "snowball": 5,
     # 4: a chain starts from a result outside its range and looks forward only, and results
     # without a range are named (December 30, 2026).
     "biomarker_cascades": 4,
