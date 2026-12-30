@@ -443,7 +443,7 @@ def _result_line(lab: dict, mark: str) -> dict:
     elif lab["first_on_file"]:
         text = f"{name}: {now}, range {limits}, first result on file."
     elif before is None:
-        text = (f"{name}: {now}, range {limits}. An earlier result is on file in another unit or with no day, "
+        text = (f"{name}: {now}, range {limits}. Another result is on file in another unit or with no day, "
                 "so the two are not compared.")
     else:
         text = f"{name}: {before['value']} → {now}, range {limits}."

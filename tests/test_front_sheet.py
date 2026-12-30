@@ -793,7 +793,7 @@ _AWAY = "Results that moved away from their range"
 def test_an_earlier_result_that_is_not_compared_stops_first_on_file(earlier, order):
     labs = [earlier, _lab("Glucose", 180, "2025-10-01", 70, 99)][::order]
     assert _lines(_built(labs=labs), _AWAY) == [
-        "Glucose: 180, range 70 to 99 mg/dL. An earlier result is on file in another unit or with no day, "
+        "Glucose: 180, range 70 to 99 mg/dL. Another result is on file in another unit or with no day, "
         "so the two are not compared."]
 
 
