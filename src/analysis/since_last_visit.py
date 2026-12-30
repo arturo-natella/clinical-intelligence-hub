@@ -480,9 +480,12 @@ def _without_days(entries: list) -> tuple:
     entry is passed over only when another of the same medicine reads as a copy of it.
     Each entry is (medicine, (start, stop), whether it is marked ended, whether it reads as ended).
     """
+    of_medicine = {}
+    for medicine, days, _, ended in entries:
+        of_medicine.setdefault(medicine, set()).add((days, ended))
     undated, stopped = set(), set()
     for medicine, (start, stop), marked, ended in entries:
-        others = [(days, reads) for name, days, _, reads in entries if name == medicine]
+        others = of_medicine[medicine]
         if not start and not stop and not any(any(days) and reads == ended for days, reads in others):
             undated.add(medicine)
         if marked and not stop and not any(days[1] and start in (None, days[0]) for days, _ in others):
