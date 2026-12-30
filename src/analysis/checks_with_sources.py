@@ -6,6 +6,7 @@ asks for it, and each entry here carries that source, which someone opened.
 Nothing is said about a check without one.
 """
 
+import re
 from calendar import monthrange
 from datetime import date
 
@@ -22,24 +23,27 @@ def _ada(section: str, article: str) -> dict:
 CHECKS = [
     {"when": {"kind": "diagnosis", "phrases": ["type 2 diabetes"]},
      "check": "A urine albumin result",
-     "found_in": {"labs": ["urine albumin", "microalbumin", "albumin creatinine ratio", "uacr"]},
+     "found_in": {"labs": ["urine albumin", "microalbumin", "albumin creatinine ratio", "uacr",
+                           "albumin creat", "alb creat", "microalb", "urine alb"]},
      "months": 12,
      "source": _ada("11, recommendation 11.1a", "PMC12690176")},
     {"when": {"kind": "diagnosis", "phrases": ["diabetic retinopathy"]},
      "check": "A dilated eye exam",
-     "found_in": {"procedures": ["dilated eye exam", "dilated retinal", "fundoscopy", "retinal exam"],
-                  "imaging": ["dilated eye exam", "dilated retinal", "fundoscopy", "retinal exam"]},
+     "found_in": dict.fromkeys(("procedures", "imaging"), [
+         "dilated eye exam", "dilated retinal", "fundoscopy", "retinal exam", "dilated fundus", "fundus exam",
+         "fundus photography", "ophthalmoscopy", "retinal screening", "retinal imaging", "diabetic eye exam"]),
      "months": 12,
      "source": _ada("12, recommendation 12.5", "PMC12690177")},
     {"when": {"kind": "diagnosis", "phrases": ["diabetic peripheral neuropathy", "diabetic neuropathy"]},
      "check": "A nerve or foot check",
-     "found_in": {"procedures": ["foot exam", "monofilament", "nerve conduction"],
-                  "imaging": ["foot exam", "monofilament", "nerve conduction"]},
+     "found_in": dict.fromkeys(("procedures", "imaging"), [
+         "foot exam", "monofilament", "nerve conduction", "foot examination", "diabetic foot",
+         "electromyography", "emg", "neuropathy screening"]),
      "months": 12,
      "source": _ada("12, recommendation 12.17", "PMC12690177")},
     {"when": {"kind": "medicine", "phrases": ["metformin"]},
      "check": "A vitamin B12 result",
-     "found_in": {"labs": ["vitamin b12", "b12", "cobalamin"]},
+     "found_in": {"labs": ["vitamin b12", "b12", "cobalamin", "b 12"]},
      "months": None,
      "source": _ada("9", "PMC12690185")},
 ]
@@ -73,6 +77,8 @@ def _matching_days(timeline: dict, found_in: dict, today: date) -> list:
             else:
                 texts = [str(record.get(key) or "") for key in ("name", "description", "modality")]
                 day = _iso_day(record.get(_DAY_FIELDS[section]))
+            # "Albumin-Creatinine" and "Albumin/Creatinine" are the same words as written apart.
+            texts = [re.sub(r"[-/]", " ", text) for text in texts]
             if any(mentions(text, word) for text in texts for word in words):
                 days.append(day)
     return [day for day in days if day is None or day <= today.isoformat()]

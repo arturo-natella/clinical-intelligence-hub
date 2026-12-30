@@ -446,3 +446,26 @@ def test_the_earliest_start_of_several_active_records_is_used():
 def test_the_first_listed_condition_is_the_one_it_applies_to():
     timeline = {"diagnoses": [{"name": "Type 2 diabetes with nephropathy"}, {"name": "Type 2 Diabetes"}]}
     assert checks.not_found(timeline, TODAY)[0]["applies"] == "Type 2 diabetes with nephropathy"
+
+
+@pytest.mark.parametrize("name", ["Albumin-Creatinine Ratio", "Albumin/Creat Ratio, Urine", "Microalb/Creat Ratio"])
+def test_other_spellings_of_the_urine_albumin_result_count(name):
+    assert checks.not_found(_diabetes({"name": name, "value": 12, "test_date": "2025-06-01"}), TODAY) == []
+
+
+def test_b_12_written_with_a_hyphen_counts():
+    timeline = {"medications": [{"name": "Metformin"}], "labs": [{"name": "Vitamin B-12", "value": 400}]}
+    assert checks.not_found(timeline, TODAY) == []
+
+
+def test_a_dilated_fundus_exam_counts_as_the_eye_check():
+    timeline = {"diagnoses": [{"name": "Diabetic Retinopathy"}],
+                "procedures": [{"name": "Dilated Fundus Exam", "procedure_date": "2025-06-01"}]}
+    assert checks.not_found(timeline, TODAY) == []
+
+
+def test_a_blood_albumin_or_another_b_vitamin_does_not_count():
+    albumin = {"name": "Albumin", "value": 4.1, "test_date": "2025-06-01"}
+    assert [f["check"] for f in checks.not_found(_diabetes(albumin), TODAY)] == ["A urine albumin result"]
+    timeline = {"medications": [{"name": "Metformin"}], "labs": [{"name": "Vitamin B6", "value": 20}]}
+    assert [f["check"] for f in checks.not_found(timeline, TODAY)] == ["A vitamin B12 result"]
