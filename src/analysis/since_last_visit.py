@@ -157,25 +157,35 @@ def _run(series) -> Optional[dict]:
 
 
 def _standing(lab) -> tuple:
-    """How strongly a result speaks for its day: outside first, then further out, then higher."""
+    """How strongly a result speaks for its day: outside, then measurable, then further out,
+    then higher. The result text settles the rest, so stored order does not."""
     number = plain_number(lab)
-    return _outside(lab), _distance(lab), float("-inf") if number is None else number
+    return (_outside(lab), _measurable(lab), _distance(lab),
+            float("-inf") if number is None else number, lab_result_text(lab, include_unit=False))
 
 
 def _once(results) -> list:
     """The results with one stored twice (same day, unit and result) counted once.
 
     The copy kept is one that can be measured, then one that names its source.
+    It is flagged if any copy is; the stored records are left as they are.
     """
     def worth(lab):
         return _measurable(lab), _source(lab) is not None, _standing(lab)
 
-    kept = {}
+    copies = {}
     for lab in results:
         key = (_lab_day(lab), unit_key(lab), lab_result_text(lab, include_unit=False))
-        if key not in kept or worth(lab) > worth(kept[key]):
-            kept[key] = lab
-    return list(kept.values())
+        copies.setdefault(key, []).append(lab)
+
+    once = []
+    for group in copies.values():
+        kept = max(group, key=worth)
+        flags = [lab_flag(lab) for lab in group if is_flagged(lab_flag(lab))]
+        if flags and not is_flagged(lab_flag(kept)):
+            kept = {**kept, "flag": max(flags)}
+        once.append(kept)
+    return once
 
 
 def lab_changes(labs: list, since: str, today: Optional[date] = None) -> dict:
@@ -185,8 +195,9 @@ def lab_changes(labs: list, since: str, today: Optional[date] = None) -> dict:
     in one unit are compared. A result with no plain date cannot be placed, so
     it is left out, as is one dated after today. Results are compared day to
     day, never within a day, since nothing says which came first: each day is
-    stood for by the result furthest outside its range. Where the result before cannot
-    be measured, a result now outside its range is listed with compared False.
+    stood for by one result, an outside one first (see _standing). Where the
+    result before cannot be measured, a result now outside its range is listed
+    with compared False.
     """
     latest = (today or date.today()).isoformat()
     found = {"moved_away": [], "moved_toward": [], "unchanged_outside": [],

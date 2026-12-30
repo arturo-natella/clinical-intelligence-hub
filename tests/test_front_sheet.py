@@ -179,3 +179,21 @@ def test_among_measurable_copies_the_one_with_a_source_is_kept():
     sourced["provenance"] = {"source_file": "panel.pdf", "source_page": 2}
     for found in _both_orders([], [plain, sourced]):
         assert found["moved_away"][0]["source"] == {"file": "panel.pdf", "page": 2}
+
+def test_a_flag_is_not_dropped_with_the_copy_that_loses():
+    ranged, flagged = _lab("Iron", 85, "2025-07-01", 70, 100), _lab("Iron", 85, "2025-07-01", flag="H")
+    for found in _both_orders([], [ranged, flagged]):
+        assert _names(found["moved_away"]) == ["Iron"]
+        assert found["moved_away"][0]["range"] == "70 to 100 mg/dL"
+    assert ranged["flag"] == ""
+
+def test_a_result_that_can_be_measured_stands_for_its_day():
+    pair = [_lab("Iron", 80, "2025-07-01", 70, 100), _lab("Iron", 95, "2025-07-01")]
+    for found in _both_orders([_lab("Iron", 60, "2025-01-01", 70, 100)], pair):
+        line = found["moved_toward"][0]
+        assert line["now"]["value"] == "80" and line["also_that_day"] == ["95"]
+        assert not found["no_range"]
+
+def test_two_results_without_numbers_give_one_line_in_either_order():
+    first, second = _both_orders([], [_lab("Culture", v, "2025-07-01") for v in ("Positive", "Negative")])
+    assert first == second and _names(first["no_range"]) == ["Culture"]
