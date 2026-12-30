@@ -18,6 +18,9 @@ from src.analysis.environmental_sources import (
     get_environmental_source_catalog,
     summarize_environmental_sources,
 )
+from src.analysis.flag_questions import lab_name, question_for_flag
+from src.models import is_negated_status
+from src.standardization.record_categories import is_flagged, lab_flag, lab_result_text, latest_results
 
 logger = logging.getLogger("CIH-Environmental")
 
@@ -244,7 +247,7 @@ GEOGRAPHIC_RISKS = [
         "relevant_conditions": ["cancer", "diabetes", "cardiovascular"],
         "relevant_labs": [],
         "action": (
-            "If you use well water in the Southwest, consider having "
+            "If your water comes from a private well, consider having "
             "it tested for arsenic."
         ),
     },
@@ -576,6 +579,12 @@ GEOGRAPHIC_RISKS = [
 
 # ── Environmental Risk Engine ─────────────────────────────
 
+# A topic lines up with the records when one condition on its list is there, or two other things
+# are. One everyday symptom isn't enough: tiredness alone stands on nearly every list.
+_LINES_UP = 0.3
+_NO_REASON = "That it lines up with your records doesn't show that one has to do with the other."
+
+
 def _is_same_test(one: str, other: str) -> bool:
     """A short name counts only as a word of its own: "ast" is not part of "fasting glucose"."""
     short, long = sorted((one, other), key=len)
@@ -656,8 +665,8 @@ class EnvironmentalRiskEngine:
 
         for risk in matching_risks:
             score, reasons = self._score_relevance(risk, clinical_corpus)
-            if score > 0:
-                personalized_count += 1
+            lines_up = score >= _LINES_UP
+            personalized_count += lines_up
 
             scored_risks.append({
                 "name": risk["name"],
@@ -666,15 +675,17 @@ class EnvironmentalRiskEngine:
                 "description": risk["description"],
                 "action": risk["action"],
                 "symptoms_to_watch": risk["symptoms_to_watch"],
-                "personalized": score > 0,
+                "personalized": lines_up,
                 "relevance_score": score,
-                "relevance_reasons": reasons,
+                "relevance_reasons": reasons if lines_up else [],
+                "note": _NO_REASON if lines_up else "",
+                "question": question_for_flag({"category": "Environmental Risk", "title": risk["name"]}) if lines_up else "",
             })
 
         # Sort: personalized first, then by severity
         severity_order = {"high": 0, "moderate": 1, "low": 2}
         scored_risks.sort(key=lambda r: (
-            0 if r["relevance_score"] > 0 else 1,
+            0 if r["personalized"] else 1,
             severity_order.get(r["severity"], 3),
             -r["relevance_score"],
         ))
@@ -707,7 +718,7 @@ class EnvironmentalRiskEngine:
 
     def _get_location(self, profile_data: dict) -> Optional[str]:
         """Extract location from profile demographics."""
-        demographics = profile_data.get("demographics", {})
+        demographics = profile_data.get("demographics") or {}
         return demographics.get("location", "")
 
     def _normalize_state(self, location: str) -> str:
@@ -772,85 +783,36 @@ class EnvironmentalRiskEngine:
     # ── Clinical Corpus ───────────────────────────────────
 
     def _build_clinical_corpus(self, profile_data: dict) -> dict:
-        """Build a lookup of patient's clinical data for relevance scoring."""
-        timeline = profile_data.get("clinical_timeline", {})
-        corpus = {
-            "conditions": set(),
-            "symptoms": set(),
-            "labs": set(),
+        """What a topic's list is compared with, as the records write it. What a medicine is for
+        is no condition, and a result inside its range says nothing."""
+        timeline = profile_data.get("clinical_timeline") or {}
+
+        def entries(key):
+            return [entry for entry in timeline.get(key) or [] if isinstance(entry, dict)]
+
+        return {
+            "conditions": {dx["name"]: dx["name"] for dx in entries("diagnoses")
+                           if dx.get("name") and not is_negated_status(dx.get("status"), dx["name"])},
+            "symptoms": {symptom["symptom_name"]: symptom["symptom_name"] for symptom in entries("symptoms")
+                         if symptom.get("symptom_name")},
+            "labs": {lab_name(lab): f"{lab_name(lab)} {lab_result_text(lab)}" for lab in latest_results(entries("labs"))
+                     if lab_name(lab) and is_flagged(lab_flag(lab))},
         }
 
-        # Diagnoses
-        for dx in timeline.get("diagnoses", []):
-            name = dx.get("name", "").lower()
-            if name:
-                corpus["conditions"].add(name)
-
-        # Symptoms
-        for sym in timeline.get("symptoms", []):
-            name = sym.get("symptom_name", "").lower()
-            if name:
-                corpus["symptoms"].add(name)
-
-        # Lab names
-        for lab in timeline.get("labs", []):
-            name = lab.get("name", "").lower()
-            if name:
-                corpus["labs"].add(name)
-
-        # Medications (some relevant conditions inferred from meds)
-        for med in timeline.get("medications", []):
-            reason = (med.get("reason") or "").lower()
-            if reason:
-                corpus["conditions"].add(reason)
-
-        return corpus
-
-    def _score_relevance(self, risk: dict,
-                         corpus: dict) -> tuple[float, list[str]]:
-        """
-        Score how relevant a geographic risk is to the patient.
-
-        Returns (score 0.0-1.0, list of reasons).
-        Score 0 = general risk only, >0 = personalized match.
-        """
-        score = 0.0
-        reasons = []
-
-        # Check condition matches
-        for cond in risk.get("relevant_conditions", []):
-            cond_lower = cond.lower()
-            for patient_cond in corpus["conditions"]:
-                if cond_lower in patient_cond or patient_cond in cond_lower:
-                    score += 0.4
-                    reasons.append(
-                        f"Your condition '{patient_cond}' is associated "
-                        f"with this risk"
-                    )
-                    break
-
-        # Check symptom matches
-        for symp in risk.get("symptoms_to_watch", []):
-            symp_lower = symp.lower()
-            for patient_symp in corpus["symptoms"]:
-                if symp_lower in patient_symp or patient_symp in symp_lower:
-                    score += 0.2
-                    reasons.append(
-                        f"You track '{patient_symp}', which is a symptom "
-                        f"to watch for this risk"
-                    )
-                    break
-
-        # Check lab matches
-        for lab in risk.get("relevant_labs", []):
-            lab_lower = lab.lower()
-            for patient_lab in corpus["labs"]:
-                if _is_same_test(lab_lower, patient_lab):
-                    score += 0.1
-                    reasons.append(
-                        f"Your lab history includes '{patient_lab}', "
-                        f"which is relevant to this risk"
-                    )
-                    break
-
+    def _score_relevance(self, risk: dict, corpus: dict) -> tuple[float, list[str]]:
+        """How much of a topic's list the records hold (0.0 to 1.0), and what that is."""
+        score, reasons = 0.0, []
+        for wanted, kind, weight, where in (
+            ("relevant_conditions", "conditions", 0.4, "In your records"),
+            ("symptoms_to_watch", "symptoms", 0.2, "In your symptom log"),
+            ("relevant_labs", "labs", 0.1, "Outside the range"),
+        ):
+            found = []
+            for word in risk.get(wanted, []):
+                name = next((name for name in corpus[kind] if _is_same_test(word.lower(), name.lower())), None)
+                if name and corpus[kind][name] not in found:
+                    found.append(corpus[kind][name])
+            if found:
+                score += weight * len(found)
+                reasons.append(f"{where}: {', '.join(found)}")
         return min(score, 1.0), reasons

@@ -78,3 +78,22 @@ def test_every_chart_is_drawn_again_when_its_width_changes():
     assert len(charts) >= 3
     for chart in charts:
         assert "drawToWidth(" in chart.read_text(encoding="utf-8"), chart.name
+
+
+def test_a_warning_about_two_medicines_names_both(sample):
+    """The list says "Metoprolol Succinate" and the warning "Metoprolol": the page named only the insulin."""
+    if not shutil.which("node"):
+        pytest.skip("node is not installed")
+    from src.analysis.visit_prep import VisitPrepGenerator
+    shown = app_module._profile_data
+    medicines = VisitPrepGenerator()._medication_review(shown["clinical_timeline"], shown["analysis"])
+    script = (STATIC / "app.js").read_text(encoding="utf-8")
+    script = script[script.index("_vpWarnings: function"):script.index("_vpQuestions: function")]
+    answer = subprocess.run(["node", "-e", f"""
+        const document = {{createElement: () => ({{}})}};
+        const page = {{_vpTable: () => ({{shown: [], appendChild(node) {{ this.shown.push(node.textContent); }}}}), {script}}};
+        console.log(JSON.stringify(page._vpMeds({json.dumps(medicines)}).shown));"""],
+                            capture_output=True, text=True, check=True)
+    names = [warning.split(":")[0].removeprefix("\u26a0 ") for warning in json.loads(answer.stdout)]
+    assert sorted(names) == ["Lisinopril + Aspirin", "Metformin + Insulin Glargine", "Metformin + Lisinopril",
+                             "Metoprolol Succinate + Insulin Glargine"]

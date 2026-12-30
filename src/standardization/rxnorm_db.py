@@ -19,10 +19,29 @@ This module ships with a curated seed of ~300 commonly prescribed medications.
 
 import csv
 import logging
+import re
+from functools import lru_cache
 from pathlib import Path
 from typing import Optional
 
 logger = logging.getLogger("CIH-RxNormDB")
+
+
+# "Glucophage XR" is Glucophage that works longer, and "Motrin IB" is Motrin. "Tylenol PM" and "Claritin-D"
+# hold a second medicine and stay apart.
+_LONGER = re.compile(r"[ -](?:xl|xr|er|sr|cr|cd|la|cc|dr|ec|ib)$")
+
+
+@lru_cache(maxsize=1)
+def _own_names() -> dict:
+    names = RxNormLocalDB()._name_index
+    return {**{_LONGER.sub("", name): medicine for name, medicine in names.items()}, **names}
+
+
+def generic_name(name: str) -> str:
+    """The medicine behind a name on the app's own list: "coumadin" is "warfarin". Empty for any other name."""
+    name = " ".join(str(name or "").lower().split())
+    return _own_names().get(name) or _own_names().get(_LONGER.sub("", name), "")
 
 
 class RxNormLocalDB:

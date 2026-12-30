@@ -22,7 +22,8 @@ function escapeHtml(text) {
     return div.innerHTML;
 }
 
-function severityBadge(severity) {
+// label: what stands on it instead of the rating
+function severityBadge(severity, label) {
     const s = escapeHtml((severity || "info").toLowerCase());
     const map = {
         critical: "badge-critical",
@@ -32,7 +33,7 @@ function severityBadge(severity) {
         info: "badge-info",
     };
     const cls = map[s] || "badge-info";
-    return '<span class="badge ' + cls + '">' + s.toUpperCase() + "</span>";
+    return '<span class="badge ' + cls + '">' + (label ? escapeHtml(label.toUpperCase()) : s.toUpperCase()) + "</span>";
 }
 
 function formatDate(dateStr) {
@@ -232,32 +233,30 @@ function glossaryKeyInText(paddedText, key) {
         || paddedText.indexOf(" " + key + "es ") !== -1;
 }
 
-function getClinicalGlossaryEntry(text) {
-    var normalized = normalizeLabGlossaryKey(text);
-    if (!normalized) return null;
-    var padded = " " + normalized + " ";
-
-    var labKeys = Object.keys(LAB_GLOSSARY);
-    for (var i = 0; i < labKeys.length; i++) {
-        if (glossaryKeyInText(padded, labKeys[i])) {
-            return LAB_GLOSSARY[labKeys[i]].summary;
-        }
-    }
-
-    var clinicalKeys = Object.keys(CLINICAL_GLOSSARY);
-    for (var j = 0; j < clinicalKeys.length; j++) {
-        if (glossaryKeyInText(padded, clinicalKeys[j])) {
-            return CLINICAL_GLOSSARY[clinicalKeys[j]];
-        }
-    }
-    return null;
+// The first word of the lists above that a text names, and what it means
+function glossaryMatch(text) {
+    var padded = " " + normalizeLabGlossaryKey(text) + " ";
+    var named = function(key) { return glossaryKeyInText(padded, key); };
+    var key = Object.keys(LAB_GLOSSARY).find(named);
+    if (key) return { key: key, summary: LAB_GLOSSARY[key].summary };
+    key = Object.keys(CLINICAL_GLOSSARY).find(named);
+    return key ? { key: key, summary: CLINICAL_GLOSSARY[key] } : null;
 }
 
+function getClinicalGlossaryEntry(text) {
+    var match = glossaryMatch(text);
+    return match && match.summary;
+}
+
+// Names the word it explains, as the text writes it: "ALT" can stand in a finding about the liver
 function plainLanguageHtml(text) {
-    var explanation = getClinicalGlossaryEntry(text);
-    if (!explanation) return "";
-    return '<div class="plain-language-note"><strong>In plain English:</strong> '
-        + escapeHtml(explanation) + "</div>";
+    var match = glossaryMatch(text);
+    if (!match) return "";
+    var written = String(text).match(new RegExp(match.key.split(" ").join("[^a-z0-9]+"), "i"));
+    var term = written ? written[0] : match.key;
+    if (/^[a-z]+\b/.test(term)) term = term.charAt(0).toUpperCase() + term.slice(1);  // but "eGFR" stays
+    return '<div class="plain-language-note"><strong>' + escapeHtml(term) + ", in plain English:</strong> "
+        + escapeHtml(match.summary) + "</div>";
 }
 
 function labelizeKey(key) {
@@ -290,6 +289,15 @@ async function api(path, options) {
 function safeSetHtml(element, html) {
     if (typeof element === "string") element = $(element);
     if (element) element.innerHTML = html;
+}
+
+/** A page whose request failed says so. Left as it was, it would read as "nothing found". */
+function sayNotLoaded(place, what) {
+    if (typeof place === "string") place = $(place);
+    if (!place) return;
+    var line = '<div style="color:var(--text-muted); text-align:center; padding:40px;">'
+        + escapeHtml(what) + " could not be loaded. Open this page again to try once more.</div>";
+    safeSetHtml(place, place.tagName === "TBODY" ? '<tr><td colspan="6">' + line + "</td></tr>" : line);
 }
 
 function updateSettingStatus(elementId, configured, configuredLabel) {
@@ -1416,7 +1424,7 @@ var App = {
             if (data.pgx_collisions > 0) {
                 var pgxBadge = $("kpi-pgx-badge");
                 if (pgxBadge) {
-                    pgxBadge.textContent = data.pgx_collisions + " drug-gene alert" + (data.pgx_collisions > 1 ? "s" : "");
+                    pgxBadge.textContent = data.pgx_collisions + (data.pgx_collisions > 1 ? " with gene results" : " with a gene result");
                     pgxBadge.style.display = "inline-block";
                 }
             }
@@ -1458,7 +1466,9 @@ var App = {
             if (data.pgx_collisions > 0) {
                 var pgxEl = $("dash-pgx-alert");
                 if (pgxEl) {
-                    pgxEl.textContent = data.pgx_collisions + " drug-gene interaction" + (data.pgx_collisions > 1 ? "s" : "") + " detected";
+                    pgxEl.textContent = data.pgx_collisions > 1
+                        ? data.pgx_collisions + " medicines have a gene result to ask about. See the PGx map under Medications."
+                        : "One medicine has a gene result to ask about. See the PGx map under Medications.";
                     pgxEl.style.display = "block";
                 }
             }
@@ -1509,7 +1519,7 @@ var App = {
                 } else if (data.flags_outside_range > 0) {
                     urgencyMsg = "Results outside their range are not rated here. Ask your doctor what they mean.";
                 } else if (data.flags_count > 0) {
-                    urgencyMsg = "No urgent findings. Review the rest at your convenience.";
+                    urgencyMsg = "None of these is marked critical or high. That is no all-clear: ask your doctor what they mean.";
                 }
                 urgencyEl.textContent = urgencyMsg;
                 urgencyEl.style.display = urgencyMsg ? "block" : "none";
@@ -1580,13 +1590,16 @@ var App = {
             $("upload-card").style.display = App._pipelineRunning ? "none" : "block";
             $("files-card").style.display = App.uploadedFiles.length ? "block" : "none";
         } catch (e) {
-            // No data yet, keep defaults
+            App._resetDashboardCards();
+            sayNotLoaded("dash-ai-narrative", "Your dashboard");
+            ["dash-blood-panel", "dash-lab-trends"].forEach(function(id) { sayNotLoaded(id, "Your lab results"); });
         }
     },
 
     // ── Medications ───────────────────────────────────
 
     loadMedications: async function() {
+        $("interactions-card").style.display = "none";  // nothing stays from somebody else's list
         try {
             var results = await Promise.all([
                 api("/api/medications"),
@@ -1650,7 +1663,9 @@ var App = {
                 }
                 safeSetHtml("interactions-list", iHtml);
             }
-        } catch (e) { /* no data */ }
+        } catch (e) {
+            sayNotLoaded("meds-active-body", "Your medicines");
+        }
     },
 
     // ── Labs ──────────────────────────────────────────
@@ -1681,11 +1696,13 @@ var App = {
             // into a single row with a trend, instead of N separate alerts.
             var groups = App._groupLabsByName(normalizedLabs);
 
-            // Sort: groups whose latest reading is flagged first, then by latest date.
+            // Sort: groups whose latest reading is flagged or outside its range first, then by latest date.
+            var place = function(group) {  // what can't wait first, then what is off
+                if (App._rowNotes(group).length) return 0;
+                return App._isFlaggedLab(group.latest.flag) || group.latest.outside ? 1 : 2;
+            };
             groups.sort(function(a, b) {
-                var aFlag = App._isFlaggedLab(a.latest.flag) ? 0 : 1;
-                var bFlag = App._isFlaggedLab(b.latest.flag) ? 0 : 1;
-                if (aFlag !== bFlag) return aFlag - bFlag;
+                if (place(a) !== place(b)) return place(a) - place(b);
                 return (b.latest.test_date || "").localeCompare(a.latest.test_date || "");
             });
 
@@ -1693,7 +1710,9 @@ var App = {
                 App._appendGroupedLabRow(tbody, groups[i], normalizedLabs);
             }
             tidyTable(tbody.closest("table"));
-        } catch (e) { /* no data */ }
+        } catch (e) {
+            sayNotLoaded("labs-body", "Your lab results");
+        }
     },
 
     _normalizeLabRecord: function(lab, index) {
@@ -1708,6 +1727,10 @@ var App = {
             date: true,
             reference_low: true,
             reference_high: true,
+            typical_range: true,
+            outside: true,
+            newest: true,
+            row_note: true,
             ordering_provider: true,
             provider: true,
             lab_facility: true,
@@ -1739,6 +1762,10 @@ var App = {
             test_date: lab.test_date || lab.date || "",
             reference_low: lab.reference_low,
             reference_high: lab.reference_high,
+            typical_range: lab.typical_range,
+            outside: lab.outside || "",
+            newest: lab.newest,
+            row_note: lab.row_note || "",
             provider: lab.ordering_provider || lab.provider || "",
             facility: lab.lab_facility || lab.facility || "",
             loinc_code: lab.loinc_code || "",
@@ -1780,8 +1807,8 @@ var App = {
         for (var oi = 0; oi < order.length; oi++) {
             var g = buckets[order[oi]];
             g.entries.sort(function(a, b) {
-                var ad = a.test_date || "";
-                var bd = b.test_date || "";
+                var ad = LabResults.resultDay(a);
+                var bd = LabResults.resultDay(b);
                 if (ad === bd) return 0;
                 if (!ad) return 1;
                 if (!bd) return -1;
@@ -1797,6 +1824,13 @@ var App = {
             out.push(g);
         }
         return out;
+    },
+
+    // The entries of a test that have something to say below its row, the newest first
+    _rowNotes: function(group) {
+        return group.entries.filter(function(entry) { return entry.row_note; }).sort(function(a, b) {
+            return (b === group.latest) - (a === group.latest);
+        });
     },
 
     _appendGroupedLabRow: function(tbody, group, allLabs) {
@@ -1884,7 +1918,7 @@ var App = {
 
         var flagCell = document.createElement("td");
         // "Not flagged" only for the entry's own result, never a listed outcome.
-        flagCell.appendChild(App._buildLabFlagBadge(lab.flag, LabResults.hasResult(lab, false)));
+        flagCell.appendChild(App._buildLabFlagBadge(lab.flag, LabResults.hasResult(lab, false), lab.outside));
         mainRow.appendChild(flagCell);
 
         var dateCell = document.createElement("td");
@@ -1915,6 +1949,17 @@ var App = {
         });
 
         tbody.appendChild(mainRow);
+        App._rowNotes(group).forEach(function(entry) {
+            var noteRow = document.createElement("tr"), noteCell = document.createElement("td");
+            var note = document.createElement("div");  // the table colors its own cells
+            noteCell.colSpan = 6;
+            noteCell.style.padding = "0";
+            note.className = LabResults.isCritical(entry.flag) ? "critical-note" : "visit-prep-warning";
+            note.textContent = "\u26a0 " + entry.row_note;
+            noteCell.appendChild(note);
+            noteRow.appendChild(noteCell);
+            tbody.appendChild(noteRow);
+        });
         tbody.appendChild(detailRow);
     },
 
@@ -1972,7 +2017,7 @@ var App = {
     _buildSparkline: function(history, latest) {
         var nums = [];
         for (var i = history.length - 1; i >= 0; i--) {
-            if (latest && !LabResults.sameUnit(history[i], latest)) continue;
+            if (!LabResults.resultDay(history[i]) || latest && !LabResults.sameUnit(history[i], latest)) continue;
             var n = App._numericLabValue(history[i]);
             if (n != null) nums.push(n);
         }
@@ -2054,7 +2099,7 @@ var App = {
         var grid = document.createElement("div");
         grid.className = "lab-detail-grid";
         App._appendLabDetailField(grid, "Date", formatDate(lab.test_date));
-        App._appendLabDetailField(grid, "Reference Range", App._formatLabReferenceRange(lab.reference_low, lab.reference_high, lab.unit));
+        App._appendLabDetailField(grid, lab.typical_range ? "Typical Range" : "Reference Range", App._labRange(lab));
         App._appendLabDetailField(grid, "Provider", lab.provider);
         App._appendLabDetailField(grid, "Facility", lab.facility);
         App._appendLabDetailField(grid, "LOINC", lab.loinc_code);
@@ -2183,20 +2228,25 @@ var App = {
         container.appendChild(block);
     },
 
-    _buildLabFlagBadge: function(flag, hasResult) {
+    _buildLabFlagBadge: function(flag, hasResult, outside) {
         var wrapper = document.createElement("span");
         var text = LabResults.flagText(flag, hasResult);
+        // An INR on warfarin can be "Normal" for people without it, and below its goal
+        if ((text === "Not flagged" || text === "Normal") && outside) text = outside;
         if (!text) return wrapper;  // no result and no flag: nothing to badge
 
-        if (text === "HIGH") {
+        var flagged = LabResults.isFlagged(flag);
+        if (LabResults.isCritical(flag)) {
+            wrapper.className = "badge badge-critical";
+        } else if (flagged && /\bhigh\b/i.test(text)) {  // also "High (H*)"
             wrapper.className = "badge badge-high";
-        } else if (text === "LOW") {
+        } else if (text === outside || flagged && /\blow\b/i.test(text)) {
             wrapper.className = "badge badge-moderate";
         } else if (text === "Normal") {
             wrapper.className = "badge badge-active";
         } else if (text === "Not flagged") {
             wrapper.className = "badge badge-info";
-        } else if (!LabResults.isFlagged(flag)) {
+        } else if (!flagged) {
             wrapper.className = "badge badge-active";  // "Not detected", "Non-reactive"
         } else {
             wrapper.className = "badge badge-warning";
@@ -2208,27 +2258,26 @@ var App = {
     _normalizedFlagLabel: function(flag) {
         var text = LabResults.flagText(flag, false);
         if (!text || text === "Normal") return "";
-        if (text === "HIGH") return "High";
-        if (text === "LOW") return "Low";
-        return text;
+        // "HIGH" and "CRITICAL LOW" as words: "High", "Critical Low"
+        return /^(CRITICAL|CRITICALLY|ABNORMAL|HIGH|LOW| )+$/.test(text)
+            ? text.toLowerCase().replace(/\b[a-z]/g, function(first) { return first.toUpperCase(); }) : text;
     },
 
     _isFlaggedLab: function(flag) {
         return LabResults.isFlagged(flag);
     },
 
+    /** The range beside a result, and where it comes from when it may be the app's own (loinc.is_typical_range). */
+    _labRange: function(lab) {
+        var range = App._formatLabReferenceRange(lab.reference_low, lab.reference_high, lab.unit);
+        return range && lab.typical_range ? range + " (from this app's own table; the range your lab uses can differ)" : range;
+    },
+
     _formatLabReferenceRange: function(low, high, unit) {
         if (low == null && high == null) return "";
-        var range = "";
-        if (low != null && high != null) {
-            range = low + " to " + high;
-        } else if (low != null) {
-            range = ">= " + low;
-        } else {
-            range = "<= " + high;
-        }
-        if (unit) range += " " + unit;
-        return range;
+        unit = unit ? " " + unit : "";
+        if (low == null) return "up to " + high + unit;
+        return low + (high == null ? unit + " or more" : " to " + high + unit);
     },
 
     _compactLabParts: function(parts) {
@@ -2306,7 +2355,9 @@ var App = {
                     + "</div>";
             }
             safeSetHtml(container, html);
-        } catch (e) { /* no data */ }
+        } catch (e) {
+            sayNotLoaded("imaging-list", "Your imaging studies");
+        }
     },
 
     // ── Genetics ──────────────────────────────────────
@@ -2338,7 +2389,9 @@ var App = {
             }
             safeSetHtml(tbody, html);
             tidyTable(tbody.closest("table"));
-        } catch (e) { /* no data */ }
+        } catch (e) {
+            sayNotLoaded("genetics-body", "Your genetic results");
+        }
     },
 
     // ── Flags & Patterns ──────────────────────────────
@@ -2407,9 +2460,7 @@ var App = {
 
                 html += '<div style="padding:16px 0; border-bottom:1px solid var(--border-faint);">'
                     + '<div style="display:flex; flex-wrap:wrap; align-items:center; gap:6px 12px; margin-bottom:8px;">'
-                    + (f.severity_label
-                        ? '<span class="badge badge-moderate">' + escapeHtml(f.severity_label.toUpperCase()) + "</span>"
-                        : severityBadge(f.severity))
+                    + severityBadge(f.severity, f.severity_label)
                     + '<span class="badge badge-info">' + escapeHtml(f.category || "") + "</span>"
                     + '<strong style="font-size:15px;">' + escapeHtml(f.title || "") + "</strong>"
                     + "</div>"
@@ -2422,7 +2473,9 @@ var App = {
                     + "</div>";
             }
             safeSetHtml(container, html);
-        } catch (e) { /* no data */ }
+        } catch (e) {
+            sayNotLoaded("flags-list", "Your flags");
+        }
     },
 
     // ── Cross-Disciplinary ────────────────────────────
@@ -2437,7 +2490,9 @@ var App = {
                 }
             }
             CrossDiscGraph.render("crossdisc-list", connections);
-        } catch (e) { /* no data */ }
+        } catch (e) {
+            sayNotLoaded("crossdisc-list", "The connections");
+        }
     },
 
     // ── Community Insights ────────────────────────────
@@ -2486,8 +2541,7 @@ var App = {
 
     loadCommunity: async function() {
         try {
-            var insights = await api("/api/community");
-            App.loadCommunitySearches();
+            var insights = await api("/api/community").finally(function() { App.loadCommunitySearches(); });
             var container = $("community-list");
             $("community-reports").hidden = !insights.length;
             if (!insights.length) return;
@@ -2531,7 +2585,11 @@ var App = {
                     + "</div>";
             }
             safeSetHtml(container, html);
-        } catch (e) { /* no data */ }
+        } catch (e) {
+            var reports = $("community-reports");
+            if (reports) reports.hidden = false;
+            sayNotLoaded("community-list", "Saved reports");
+        }
     },
 
     // ── Alerts ────────────────────────────────────────
@@ -2708,6 +2766,9 @@ var App = {
 
             if (!data || !data.risks || !data.risks.length) {
                 emptyState.style.display = "block";
+                emptyState.textContent = data && data.location
+                    ? "The app's list holds nothing for " + data.location + "."
+                    : "Set your location in Settings to see environmental health risks for your area.";
                 personalizedSection.style.display = "none";
                 regionalSection.style.display = "none";
                 return;
@@ -2722,7 +2783,7 @@ var App = {
             for (var i = 0; i < data.risks.length; i++) {
                 var risk = data.risks[i];
                 var card = document.createElement("div");
-                var personalized = Boolean(risk.personalized || (risk.relevance_score && risk.relevance_score > 0));
+                var personalized = Boolean(risk.personalized);
                 card.style.cssText = "background:var(--bg-raised); border-radius:12px; padding:16px; margin-bottom:12px; border-left:3px solid " + (personalized ? "var(--accent-primary)" : "var(--border-muted)") + ";";
 
                 var header = document.createElement("div");
@@ -2747,9 +2808,8 @@ var App = {
 
                 if (risk.relevance_reasons && risk.relevance_reasons.length) {
                     var reasons = document.createElement("div");
-                    reasons.style.cssText = "font-size:13px; color:var(--accent-amber); margin-bottom:8px;";
-                    reasons.textContent = "Why this may matter for you: "
-                        + risk.relevance_reasons.map(function(r) { return r.replace(/[.\s]+$/, "") + "."; }).join(" ");
+                    reasons.style.cssText = "font-size:14px; color:var(--text-primary); margin-bottom:8px;";
+                    reasons.textContent = risk.relevance_reasons.concat(risk.note).join(". ");
                     card.appendChild(reasons);
                 }
 
@@ -2767,6 +2827,14 @@ var App = {
                     card.appendChild(action);
                 }
 
+                if (risk.question) {
+                    var ask = document.createElement("p"), who = document.createElement("strong");
+                    ask.className = "ax-ask";
+                    who.textContent = "Ask your doctor: ";
+                    ask.append(who, risk.question);
+                    card.appendChild(ask);
+                }
+
                 if (personalized) {
                     personalizedList.appendChild(card);
                     hasPersonalized = true;
@@ -2778,6 +2846,7 @@ var App = {
             if (!hasPersonalized) personalizedSection.style.display = "none";
             if (!hasRegional) regionalSection.style.display = "none";
         } catch (e) {
+            sayNotLoaded("env-empty", "The environmental risks");
             $("env-empty").style.display = "block";
             $("env-personalized").style.display = "none";
             $("env-regional").style.display = "none";
@@ -3233,6 +3302,7 @@ var App = {
     // ── Questions for Doctor ──────────────────────────
 
     loadQuestions: async function() {
+        $("questions-card").style.display = "none";
         try {
             var questions = await api("/api/questions");
             var container = $("questions-list");
@@ -3257,7 +3327,10 @@ var App = {
                 }
                 safeSetHtml(container, html);
             }
-        } catch (e) { /* no data */ }
+        } catch (e) {
+            $("questions-card").style.display = "block";
+            sayNotLoaded("questions-list", "Your questions");
+        }
     },
 
     // ── Chat ──────────────────────────────────────────
@@ -3534,17 +3607,18 @@ var App = {
             container.appendChild(narCard);
         }
 
-        // Section: Counter-Evidence Summary (THE STAR)
+        // Section: What the doctor said
         var evidence = data.counter_evidence || [];
         if (evidence.length > 0) {
             var evCard = document.createElement("div");
             evCard.className = "visit-prep-section visit-prep-evidence";
             var evTitle = document.createElement("h3");
-            evTitle.textContent = "Counter-Evidence Summary";
+            evTitle.textContent = "What Your Doctor Said, and What You Rated";
             evCard.appendChild(evTitle);
             var evDesc = document.createElement("p");
             evDesc.className = "visit-prep-section-desc";
-            evDesc.textContent = "Data that challenges your doctor\u2019s claims about symptom causes.";
+            evDesc.textContent = "What your doctor said about a symptom, and what you rated each time you logged it. "
+                + "What the two mean together is a question for your doctor.";
             evCard.appendChild(evDesc);
 
             for (var ei = 0; ei < evidence.length; ei++) {
@@ -3571,10 +3645,7 @@ var App = {
         // Section: Flagged Labs
         var labs = data.flagged_labs || [];
         if (labs.length > 0) {
-            container.appendChild(
-                self._vpTable("Flagged Lab Results", ["Test", "Value", "Flag", "Trend", "Date"],
-                    labs.map(function(l) { return [l.name, l.result || LabResults.resultText(l, true), App._normalizedFlagLabel(l.flag), l.trend, formatDate(l.test_date)]; }))
-            );
+            container.appendChild(self._vpLabs(labs));
         }
 
         // Section: Medications
@@ -3592,10 +3663,9 @@ var App = {
         // Section: Patterns
         var patterns = data.patterns || [];
         if (patterns.length > 0) {
-            var tl = {"worsening": "\u2191 Worsening", "improving": "\u2193 Improving", "stable": "\u2192 Stable", "insufficient_data": "Too few entries"};
             container.appendChild(
-                self._vpTable("Symptom Patterns", ["Symptom", "Last 4 weeks", "Trend", "Most often at"],
-                    patterns.map(function(p) { return [p.name, p.freq_per_week ? p.freq_per_week + " a week" : "", tl[p.intensity_trend], clockText(p.peak_time_of_day)]; }))
+                self._vpTable("Symptom Patterns", ["Symptom", "Last 4 weeks", "Strength", "Most often at"],
+                    patterns.map(function(p) { return [p.name, p.last_four_weeks, p.strength, clockText(p.peak_time_of_day)]; }))
             );
         }
 
@@ -3617,14 +3687,8 @@ var App = {
         row.appendChild(claim);
         var d = document.createElement("div");
         d.className = "visit-prep-data";
-        d.textContent = "Your data: " + (ev.summary || "No data yet");
+        d.textContent = ev.summary;
         row.appendChild(d);
-        if (ev.verdict) {
-            var badge = document.createElement("span");
-            badge.className = "verdict-badge verdict-" + ev.verdict.toLowerCase().replace(/\s+/g, "-");
-            badge.textContent = ev.verdict;
-            row.appendChild(badge);
-        }
         return row;
     },
 
@@ -3632,7 +3696,7 @@ var App = {
         var card = document.createElement("div");
         card.className = "visit-prep-section";
         var t = document.createElement("h3");
-        t.textContent = "Recent Symptoms (Last 30 Days)";
+        t.textContent = "Recent Symptoms (Last 4 Weeks)";
         card.appendChild(t);
         for (var i = 0; i < symptoms.length; i++) {
             var s = symptoms[i];
@@ -3642,38 +3706,51 @@ var App = {
             n.textContent = s.name;
             row.appendChild(n);
             var info = document.createElement("span");
-            info.textContent = " \u2014 " + s.episode_count + (s.episode_count === 1 ? " entry, " : " entries, mostly ")
-                + (SymptomLandscape.STRENGTH[s.dominant_severity] || s.dominant_severity).toLowerCase();
+            info.textContent = " \u2014 " + s.entries;
             row.appendChild(info);
             card.appendChild(row);
             var cs = s.counter_stats || [];
             for (var j = 0; j < cs.length; j++) {
                 var c = document.createElement("div");
                 c.className = "visit-prep-counter-inline";
-                c.textContent = "Doctor says: " + cs[j].doctor_claim + " \u2192 " + (cs[j].summary || "");
+                c.textContent = "Your doctor said: \u201c" + cs[j].doctor_claim + "\u201d. " + cs[j].summary;
                 card.appendChild(c);
             }
         }
         return card;
     },
 
+    _vpLabs: function(labs) {
+        var card = this._vpTable("Flagged Lab Results", ["Test", "Value", "Flag", "Since last time", "Date"],
+            labs.map(function(l) { return [l.name, l.result || LabResults.resultText(l, true), App._normalizedFlagLabel(l.flag), l.trend, formatDate(l.test_date)]; }));
+        this._vpWarnings(card, labs.map(function(lab) {
+            return lab.note && labs.filter(function(l) { return l.note === lab.note; }).map(function(l) { return l.name; }).join(", ") + ": " + lab.note;
+        }), "critical-note");
+        return card;
+    },
+
+    // Each one once, however many rows it belongs to
+    _vpWarnings: function(card, texts, look) {
+        new Set(texts.filter(Boolean)).forEach(function(text) {
+            var w = document.createElement("div");
+            w.className = look || "visit-prep-warning";
+            w.textContent = "\u26a0 " + text;
+            card.appendChild(w);
+        });
+    },
+
     _vpMeds: function(meds) {
         var card = this._vpTable("Current Medications", ["Medication", "Dosage", "Frequency", "For"],
             meds.map(function(m) { return [m.name, m.dosage, m.frequency, m.reason]; }));
-        // A warning comes with each of its medicines: say it once, with their names.
-        var names = new Map();
+        // A warning comes with each of its medicines: say it once, with both names as the Word file has them.
+        // The list may write one of them differently ("Metoprolol Succinate" for "Metoprolol").
+        var warnings = [];
         meds.forEach(function(m) {
             (m.interactions || []).forEach(function(ix) {
-                if (!ix.description) return;
-                names.set(ix.description, (names.get(ix.description) || []).concat(m.name));
+                if (ix.description) warnings.push(ix.drugs + ": " + ix.description);
             });
         });
-        names.forEach(function(pair, description) {
-            var w = document.createElement("div");
-            w.className = "visit-prep-warning";
-            w.textContent = "\u26a0 " + pair.join(" and ") + ": " + description;
-            card.appendChild(w);
-        });
+        this._vpWarnings(card, warnings);
         return card;
     },
 
@@ -4149,7 +4226,7 @@ var Timeline = {
         } else if (event.type === "lab") {
             Timeline._appendListField(grid, "Result", LabResults.resultText(event, true));
             Timeline._appendListField(grid, "Flag", App._normalizedFlagLabel(event.flag));
-            Timeline._appendListField(grid, "Reference Range", Timeline._formatReferenceRange(event.reference_low, event.reference_high, event.unit));
+            Timeline._appendListField(grid, event.typical_range ? "Typical Range" : "Reference Range", App._labRange(event));
             Timeline._appendListField(grid, "Provider", event.provider);
             Timeline._appendListField(grid, "Facility", event.facility);
         } else if (event.type === "diagnosis") {
@@ -4364,22 +4441,6 @@ var Timeline = {
                 return part !== null && part !== undefined && String(part).trim() !== "";
             })
             .join(" ");
-    },
-
-    _formatReferenceRange: function(low, high, unit) {
-        if (low == null && high == null) return "";
-
-        var range = "";
-        if (low != null && high != null) {
-            range = low + " to " + high;
-        } else if (low != null) {
-            range = ">= " + low;
-        } else {
-            range = "<= " + high;
-        }
-
-        if (unit) range += " " + unit;
-        return range;
     },
 };
 

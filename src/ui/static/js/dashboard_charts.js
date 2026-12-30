@@ -53,13 +53,13 @@ var DashboardCharts = {
 
         shown.forEach(function(name, i) {
             var points = tests[name];
-            var last = points[points.length - 1], first = points[0];
+            var last = points[points.length - 1], first = points[0], newer = last.newer;
             var card = list.append("button").attr("type", "button").attr("class", "dash-trend")
                 .on("click", function() { self._renderTrend(containerId, tests, name, showAll); });
             card.append("span").attr("class", "dash-trend-name").text(name);
-            card.append("span").attr("class", "dash-trend-value").text(self._withUnit(last));
+            card.append("span").attr("class", "dash-trend-value").text(newer ? newer.text : self._withUnit(last));
             card.append("span").attr("class", "dash-trend-since")
-                .text("was " + first.value + " in " + formatDate(first.date.slice(0, 7)));
+                .text("was " + (newer ? last : first).value + " in " + formatDate((newer ? last : first).date.slice(0, 7)));
             card.append("span").attr("class", "dash-trend-line").attr("id", containerId + "-line-" + i);
             Sparkline.render(containerId + "-line-" + i, points, { height: 44, strokeWidth: 2 });
         });
@@ -86,9 +86,11 @@ var DashboardCharts = {
         var title = head.append("div");
         title.append("div").attr("class", "dash-trend-name").text(name);
         title.append("div").attr("class", "dash-trend-since").text(
-            self._withUnit(last) + " on " + formatDate(last.date)
+            (last.newer ? "Newest: " + last.newer.text + " on " + formatDate(last.newer.date)
+                + ". It isn't an exact number, so the line ends before it, with " : "")
+            + self._withUnit(last) + " on " + formatDate(last.date) + (last.marked ? ", marked " + last.marked : "")
             + (last.ref_low != null && last.ref_high != null
-                ? ". Reference range " + last.ref_low + " to " + last.ref_high : ""));
+                ? (last.typical ? ". Typical range " : ". Reference range ") + last.ref_low + " to " + last.ref_high : ""));
         head.append("button").attr("type", "button").attr("class", "btn btn-outline btn-sm")
             .on("click", function() { self.renderTrends(containerId, tests, showAll); })
             .text("Back to all tests");
@@ -262,22 +264,24 @@ var DashboardCharts = {
             var shown = LabResults.resultText(lab, true);
             var row = list.append("div").attr("class", "dash-row");
             row.append("div").attr("class", "dash-row-name").text(lab.test_name || lab.name || "?");
+            var inside = val >= lo && val <= hi, marked = LabResults.isFlagged(LabResults.labFlag(lab));
+            var flagShown = LabResults.flagText(lab.flag, true);
+            // A flag the result already says ("Non-reactive") is not repeated.
+            var withFlag = LabResults.labFlag(lab) && shown.toLowerCase().indexOf(flagShown.toLowerCase()) === -1
+                ? shown + " (" + flagShown + ")" : shown;
 
-            if (lo !== null && hi !== null && val !== null && !isNaN(lo) && !isNaN(hi) && hi > lo) {
+            // The range says nothing about an INR on warfarin
+            if (lo !== null && hi !== null && val !== null && !isNaN(lo) && !isNaN(hi) && hi > lo && !lab.own_goal) {
                 // The range is the middle of the track; far outside stays on its end
                 var at = Math.min(Math.max(((val - lo) / (hi - lo) + 0.4) / 1.8, 0), 1) * 100;
-                var color = val >= lo && val <= hi ? self.colors.inRange : self.colors.outRange;
+                var color = inside && !marked ? self.colors.inRange : self.colors.outRange;
                 var track = row.append("div").attr("class", "dash-row-track dash-row-range");
                 track.append("div").attr("class", "dash-range-band");
                 track.append("div").attr("class", "dash-range-dot").attr("style", "left:" + at + "%; background:" + color);
-                row.append("div").attr("class", "dash-row-value").text(shown);
+                row.append("div").attr("class", "dash-row-value").text(marked || !inside ? withFlag : shown);
             } else {
-                var flagShown = LabResults.flagText(lab.flag, true);
-                // A flag the result already says ("Non-reactive") is not repeated.
-                if (LabResults.labFlag(lab) && shown.toLowerCase().indexOf(flagShown.toLowerCase()) === -1) {
-                    shown += " (" + flagShown + ")";
-                }
-                row.append("div").attr("class", "dash-row-value dash-row-words").text(shown);
+                row.append("div").attr("class", "dash-row-value dash-row-words")
+                    .text(withFlag + (lab.outside ? " (" + lab.outside.toLowerCase() + ")" : ""));
             }
         });
     },

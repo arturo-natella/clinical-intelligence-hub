@@ -7,7 +7,7 @@ Generates a structured visit preparation sheet with:
   3. Flagged Labs (abnormal with trends)
   4. Questions to Ask
   5. Medication Review (with flagged interactions)
-  6. Counter-Evidence Summary (the killer section)
+  6. What the doctor said about a symptom, and what was rated when it was logged
   7. Symptom Patterns (frequency/severity trends)
 
 Can produce on-screen JSON or a formatted Word doc for printing.
@@ -15,20 +15,26 @@ Can produce on-screen JSON or a formatted Word doc for printing.
 
 import logging
 import json
+from collections import Counter
 from datetime import datetime, date, timedelta
 from pathlib import Path
 from typing import Optional
 
-from src.analysis.flag_questions import gaps_by_test, question_for_flag, question_for_gap
-from src.analysis.symptom_analytics import part_of_day, standout
+from src.analysis.flag_questions import (
+    asks_about, critical_note, gaps_by_test, in_order, lab_flags, lab_name, question_for_flag, question_for_gap,
+    unmarked_outside, with_critical_notes,
+)
+from src.analysis.interaction_timeline import medicine_pairs, question_for_pair
+from src.analysis.symptom_analytics import STRENGTHS, claim_ratings, part_of_day, standout, strength_over_time
 from src.local_llm import call_local_text_model
 from src.standardization.record_categories import (
     is_flagged,
     lab_flag,
     lab_result_text,
-    lab_test_key,
-    newest_results,
+    mark_text,
+    misdated,
     plain_number,
+    result_day,
     unit_key,
 )
 
@@ -86,72 +92,63 @@ class VisitPrepGenerator:
 
     # ── Section 2: Recent Symptoms ───────────────────────
 
-    def _recent_symptoms(self, timeline: dict, days: int = 30) -> list:
-        """Symptoms from the last N days, sorted by severity."""
+    @staticmethod
+    def _of_the_last_four_weeks(episode: dict) -> bool:
+        """The same four weeks as on the symptoms page (symptom_monitor)."""
+        today, day = date.today(), str(episode.get("episode_date") or episode.get("date_logged") or "")[:10]
+        return (today - timedelta(days=28)).isoformat() < day <= today.isoformat()
+
+    def _recent_symptoms(self, timeline: dict) -> list:
+        """Symptoms of the last four weeks with the strength of their entries, the strongest first."""
         symptoms = timeline.get("symptoms", [])
-        cutoff = (date.today() - timedelta(days=days)).isoformat()
         result = []
 
-        severity_order = {"high": 0, "mid": 1, "low": 2}
+        strengths = ("high", "strong"), ("mid", "moderate"), ("low", "mild"), (None, "without a rating")
 
         for sym in symptoms:
-            recent_episodes = []
-            for ep in sym.get("episodes", []):
-                ep_date = ep.get("episode_date") or ep.get("date_logged", "")
-                if isinstance(ep_date, str) and ep_date >= cutoff:
-                    recent_episodes.append(ep)
+            recent_episodes = [ep for ep in sym.get("episodes", []) if self._of_the_last_four_weeks(ep)]
 
             if recent_episodes:
-                # Compute dominant intensity
-                sev_counts = {"high": 0, "mid": 0, "low": 0}
-                for ep in recent_episodes:
-                    sev = ep.get("intensity", "mid")
-                    sev_counts[sev] = sev_counts.get(sev, 0) + 1
-                dominant = max(sev_counts, key=sev_counts.get)
+                rated = Counter(ep.get("intensity") if ep.get("intensity") in STRENGTHS else None
+                                for ep in recent_episodes)
+                said = [(rated[level], word) for level, word in strengths if rated[level]]
+                entries = (f"1 entry, {said[0][1]}" if len(recent_episodes) == 1 else
+                           f"{len(recent_episodes)} entries: " + ", ".join(f"{count} {word}" for count, word in said))
 
                 # Collect counter stats
-                counter_stats = self._compute_counter_stats_for_symptom(sym)
+                counter_stats = [row for row in self._rated(sym) if not row["archived"]]
 
                 result.append({
                     "name": sym.get("symptom_name", "Unknown"),
                     "episode_count": len(recent_episodes),
                     "total_episodes": len(sym.get("episodes", [])),
-                    "dominant_severity": dominant,
+                    "entries": entries,
+                    "strongest": max((STRENGTHS.get(level, 0) for level in rated), default=0),
                     "counter_stats": counter_stats,
                     "latest_episode": recent_episodes[-1] if recent_episodes else None,
                 })
 
-        # Sort by severity (high first)
-        result.sort(key=lambda x: severity_order.get(x["dominant_severity"], 9))
+        result.sort(key=lambda symptom: -symptom["strongest"])
         return result
 
     # ── Section 3: Flagged Labs ──────────────────────────
 
     def _flagged_labs(self, timeline: dict) -> list:
-        """Abnormal lab results with trend indicators."""
-        labs = timeline.get("labs", [])
-        flagged = []
+        """Results marked in the records, or outside their range without a mark, and whether they rose or fell."""
+        flagged, order = [], in_order(timeline)
+        unmarked = {id(entry["results"][0]): entry for entry in unmarked_outside(order)}
 
-        # One group per test, however its name is written.
-        lab_groups = {}
-        for lab in labs:
-            lab_groups.setdefault(lab_test_key(lab), []).append(lab)
-
-        for entries in lab_groups.values():
-            # Newest first, among entries with a result: a test listed without
-            # one never stands in for the latest measured result.
-            entries = newest_results(entries)
-            if not entries:
-                continue
-
+        # One row per test, however its name is written, and one for each result that no day puts in order.
+        for entries in order.to_judge():
             latest = entries[0]
-            if is_flagged(lab_flag(latest)):
-                # Unknown unless two plain numbers in one unit, from two days, compare.
+            outside = unmarked.get(id(latest))
+            if outside or is_flagged(lab_flag(latest)):
+                # Unknown unless two plain numbers in one unit, from two known days, compare.
                 trend = "—"
                 previous = entries[1] if len(entries) >= 2 else {}
                 v1, v2 = plain_number(latest), plain_number(previous)
                 if (v1 is not None and v2 is not None and unit_key(latest) == unit_key(previous)
-                        and latest.get("test_date") != previous.get("test_date")):
+                        and result_day(latest) != result_day(previous) != ""):
                     trend = "↑" if v1 > v2 * 1.05 else "↓" if v1 < v2 * 0.95 else "→"
 
                 flagged.append({
@@ -159,14 +156,16 @@ class VisitPrepGenerator:
                     "value": latest.get("value"),
                     "unit": latest.get("unit") or "",
                     "result": lab_result_text(latest),
-                    "flag": lab_flag(latest).lower(),
+                    "flag": (f"{outside['side']} {outside['of']}, {'marked ' + outside['mark'] if outside['mark'] else 'not marked'}"
+                             if outside else mark_text(latest)) + ", its date can't be right" * misdated(latest),
+                    "note": critical_note(latest),
                     "reference_range": latest.get("reference_range", ""),
                     "test_date": latest.get("test_date"),
                     "trend": trend,
                     "history_count": len(entries),
                 })
 
-        return flagged
+        return sorted(flagged, key=lambda row: not row["note"])
 
     # ── Section 4: Questions to Ask ──────────────────────
 
@@ -175,55 +174,71 @@ class VisitPrepGenerator:
     ) -> list:
         """Auto-generated questions from flags, interactions, symptoms,
         and missing negative monitoring gaps."""
-        questions = []
+        # What can't wait stands first
+        order, saved = in_order(timeline), analysis.get("questions_for_doctor", [])
+        known = with_critical_notes(analysis.get("flags"), order)
+        own = lab_flags(order, known)
+        questions = [{"source": "flag", "question": flag.get("question_for_doctor") or question_for_flag(flag, order)}
+                     for flag in known + own if flag.get("severity") == "critical" and flag.get("severity_label")]
 
         # From existing questions_for_doctor
-        for q in analysis.get("questions_for_doctor", []):
+        for q in saved:
             questions.append({"source": "analysis", "question": q})
 
-        # From flagged interactions
-        for ix in analysis.get("drug_interactions", []):
-            sev = ix.get("severity", "").lower()
-            if sev in ("high", "critical", "serious"):
-                drug_a = ix.get("drug_a", "?")
-                drug_b = ix.get("drug_b") or ix.get("gene", "?")
+        # From pairs of medicines taken now, and from a gene result that matters for one
+        for pair in medicine_pairs(timeline, analysis):
+            if pair["is_active"] and pair["interaction"]["severity"] in ("critical", "high"):
+                questions.append({"source": "interaction", "question": question_for_pair(pair)})
+        for ix in self._gene_interactions(analysis):
+            if str(ix.get("severity") or "").lower() in ("high", "critical", "serious"):
                 questions.append({
                     "source": "interaction",
                     "question": (
-                        f"I'm taking {drug_a} and {drug_b} together — "
-                        f"are there concerns about this combination?"
+                        f"I take {ix.get('drug_a') or 'a medicine'}, and my records hold a {ix['gene']} gene result. "
+                        f"Is it still the right medicine and dose for me?"
                     ),
                 })
 
         # From clinical flags — prefer the tailored per-flag question when the
         # analysis wrote one; high and critical flags without one get a question
         # made from the record. The others are added from the Flags page.
-        for flag in analysis.get("flags", []):
+        for flag in known:
+            if flag.get("severity_label"):
+                continue
             tailored = str(flag.get("question_for_doctor") or "").strip()
             if tailored:
                 questions.append({"source": "flag", "question": tailored})
                 continue
             sev = flag.get("severity", "").lower()
             if sev in ("high", "critical"):
-                questions.append({"source": "flag", "question": question_for_flag(flag, timeline)})
+                questions.append({"source": "flag", "question": question_for_flag(flag, order)})
 
-        # From counter-evidence
-        symptoms = timeline.get("symptoms", [])
-        for sym in symptoms:
-            for counter in sym.get("counter_definitions", []):
-                if counter.get("archived"):
-                    continue
-                stats = self._single_counter_stats(sym, counter)
-                if stats and stats.get("verdict") == "Strongly contradicts":
-                    questions.append({
-                        "source": "counter_evidence",
-                        "question": (
-                            f"You've said my {sym.get('symptom_name', '')} "
-                            f"are caused by {counter.get('doctor_claim', '')}. "
-                            f"My tracked data shows {stats.get('summary', '')}. "
-                            f"Could there be another explanation?"
-                        ),
-                    })
+        # One question for the results nothing above asks about. Each has its own on the Flags page
+        above, names, newest = {q.get("question") if isinstance(q, dict) else q for q in saved}, [], {}
+        for results in order.to_judge():
+            newest.setdefault(lab_name(results[0]), []).append(results[0])
+        asking = [flag for flag in known if flag.get("question_for_doctor") or str(flag.get("severity")).lower() in ("high", "critical")]
+        for flag in own:
+            if flag["severity"] == "critical" or flag["question_for_doctor"] in above:
+                continue
+            if flag.get("own_goal"):  # an INR on warfarin: the question is whether it is where it should be
+                questions.append({"source": "flag", "question": flag["question_for_doctor"]})
+            else:
+                names += [name for name in dict.fromkeys(flag["tests"]) if name not in names and not all(
+                    any(asks_about(found, lab) for found in asking) for lab in newest[name])]
+        if names:
+            listed = names[:5] + [f"{len(names) - 5} more"] * (len(names) > 5)
+            questions.append({"source": "flag", "question": (
+                f"One of my lab results is marked or outside a usual range: {names[0]}. "
+                "Does it need a closer look, and what could be behind it?" if len(names) == 1 else
+                f"Some of my lab results are marked or outside a usual range: {', '.join(listed[:-1])} and {listed[-1]}. "
+                "Which of them need a closer look, and what could be behind them?")})
+
+        # From what the doctor said about a symptom, and what was rated when it was logged
+        for sym in timeline.get("symptoms", []):
+            for row in self._rated(sym):
+                if row["question"]:
+                    questions.append({"source": "counter_evidence", "question": row["question"]})
 
         # From missing negative monitoring gaps
         if profile_data:
@@ -242,7 +257,10 @@ class VisitPrepGenerator:
                     type(e).__name__,
                 )
 
-        return questions
+        once = {}  # a finding without its value and the result itself lead to the same question
+        for question in questions:
+            once.setdefault(str(question["question"]), question)
+        return list(once.values())
 
     def asked(self, profile_data: dict) -> set:
         """The text of every question the visit prep holds."""
@@ -253,23 +271,31 @@ class VisitPrepGenerator:
 
     # ── Section 5: Medication Review ─────────────────────
 
+    @staticmethod
+    def _gene_interactions(analysis: dict) -> list:
+        """Saved entries about a gene result and a medicine, and not about two medicines."""
+        return [ix for ix in analysis.get("drug_interactions") or [] if ix.get("gene") and not ix.get("drug_b")]
+
     def _medication_review(self, timeline: dict, analysis: dict) -> list:
         """Current meds with any flagged interactions."""
         meds = timeline.get("medications", [])
-        interactions = analysis.get("drug_interactions", [])
 
         # Build interaction lookup
         ix_map = {}
-        for ix in interactions:
-            for drug in [ix.get("drug_a", ""), ix.get("drug_b", "")]:
-                drug_lower = drug.lower()
-                if drug_lower not in ix_map:
-                    ix_map[drug_lower] = []
-                ix_map[drug_lower].append({
-                    "drugs": " + ".join(d for d in (ix.get("drug_a"), ix.get("drug_b") or ix.get("gene")) if d),
-                    "severity": ix.get("severity"),
-                    "description": ix.get("description"),
-                })
+        for ix in self._gene_interactions(analysis):
+            ix_map.setdefault(str(ix.get("drug_a") or "").lower(), []).append({
+                "drugs": " + ".join(d for d in (ix.get("drug_a"), ix["gene"]) if d),
+                "severity": ix.get("severity"),
+                "description": ix.get("description"),
+            })
+        for pair in medicine_pairs(timeline, analysis):
+            if pair["is_active"]:
+                for drug in (pair["med_a"], pair["med_b"]):
+                    ix_map.setdefault(drug.lower(), []).append({
+                        "drugs": f"{pair['med_a']} + {pair['med_b']}",
+                        "severity": pair["interaction"]["severity"],
+                        "description": pair["interaction"]["description"],
+                    })
 
         result = []
         for med in meds:
@@ -286,26 +312,18 @@ class VisitPrepGenerator:
 
         return result
 
-    # ── Section 6: Counter-Evidence Summary ──────────────
+    # ── Section 6: What the Doctor Said ──────────────────
+
+    @staticmethod
+    def _rated(symptom: dict) -> list:
+        """What the doctor said about a symptom, with what was rated when it was logged. Nothing without a rating."""
+        rows = (claim_ratings(symptom, counter) for counter in symptom.get("counter_definitions") or [])
+        return [row for row in rows if row["summary"]]
 
     def _counter_evidence_summary(self, timeline: dict) -> list:
-        """Dedicated section: all counter-evidence with verdicts."""
-        symptoms = timeline.get("symptoms", [])
-        evidence = []
-
-        for sym in symptoms:
-            for counter in sym.get("counter_definitions", []):
-                stats = self._single_counter_stats(sym, counter)
-                if stats:
-                    evidence.append({
-                        "symptom": sym.get("symptom_name", ""),
-                        "doctor_claim": counter.get("doctor_claim", ""),
-                        "measure_type": counter.get("measure_type", ""),
-                        "archived": counter.get("archived", False),
-                        **stats,
-                    })
-
-        return evidence
+        """Everything a doctor said that was rated at least once, the archived ones too."""
+        return [{"symptom": row["symptom_name"], **row}
+                for sym in timeline.get("symptoms", []) for row in self._rated(sym)]
 
     # ── Section 7: Symptom Patterns ──────────────────────
 
@@ -319,40 +337,8 @@ class VisitPrepGenerator:
             if not episodes:
                 continue
 
-            # Frequency: episodes per week (last 4 weeks)
-            four_weeks_ago = (date.today() - timedelta(days=28)).isoformat()
-            recent = [
-                e for e in episodes
-                if (e.get("episode_date") or "") >= four_weeks_ago
-            ]
-            freq_per_week = round(len(recent) / 4, 1) if recent else 0
-
-            # Severity trend: compare first half vs second half
-            sorted_eps = sorted(
-                episodes,
-                key=lambda e: e.get("episode_date") or "",
-            )
-            sev_map = {"high": 3, "mid": 2, "low": 1}
-
-            if len(sorted_eps) >= 4:
-                mid = len(sorted_eps) // 2
-                first_avg = sum(
-                    sev_map.get(e.get("intensity"), 2)
-                    for e in sorted_eps[:mid]
-                ) / mid
-                second_avg = sum(
-                    sev_map.get(e.get("intensity"), 2)
-                    for e in sorted_eps[mid:]
-                ) / (len(sorted_eps) - mid)
-
-                if second_avg > first_avg + 0.3:
-                    trend = "worsening"
-                elif second_avg < first_avg - 0.3:
-                    trend = "improving"
-                else:
-                    trend = "stable"
-            else:
-                trend = "insufficient_data"
+            # Counted, not turned into a rate: one entry is no "0.2 a week"
+            recent = sum(map(self._of_the_last_four_weeks, episodes))
 
             # Time-of-day clustering
             tod_counts = {}
@@ -365,103 +351,13 @@ class VisitPrepGenerator:
             patterns.append({
                 "name": sym.get("symptom_name", ""),
                 "total_episodes": len(episodes),
-                "freq_per_week": freq_per_week,
-                "intensity_trend": trend,
+                "last_four_weeks": f"{recent} entr{'y' if recent == 1 else 'ies'}" if recent else "none logged",
+                "strength": {"stronger": "Later entries stronger", "milder": "Later entries milder",
+                             "same": "About the same"}.get(strength_over_time(episodes), "Too few entries"),
                 "peak_time_of_day": peak_time,
             })
 
         return patterns
-
-    # ── Counter-Evidence Helpers ─────────────────────────
-
-    def _compute_counter_stats_for_symptom(self, symptom: dict) -> list:
-        """Compute stats for all active counters on a symptom."""
-        stats = []
-        for counter in symptom.get("counter_definitions", []):
-            if counter.get("archived"):
-                continue
-            s = self._single_counter_stats(symptom, counter)
-            if s:
-                stats.append(s)
-        return stats
-
-    def _single_counter_stats(self, symptom: dict, counter: dict) -> Optional[dict]:
-        """Compute stats + verdict for one counter definition."""
-        cid = counter.get("counter_id")
-        mtype = counter.get("measure_type", "")
-        claim = counter.get("doctor_claim", "")
-        episodes = symptom.get("episodes", [])
-
-        # Collect values for this counter across all episodes
-        values = []
-        for ep in episodes:
-            cv = ep.get("counter_values", {})
-            if cid in cv:
-                values.append(cv[cid])
-
-        if not values:
-            return None
-
-        result = {
-            "doctor_claim": claim,
-            "measure_type": mtype,
-            "episode_count": len(values),
-            "total_episodes": len(episodes),
-        }
-
-        if mtype == "scale":
-            nums = [v for v in values if isinstance(v, (int, float))]
-            if nums:
-                avg = round(sum(nums) / len(nums), 1)
-                result["average"] = avg
-                result["summary"] = (
-                    f"Average {claim} level {avg}/5 "
-                    f"across {_episodes(len(nums))}"
-                )
-                # Verdict
-                if avg < 2.0:
-                    result["verdict"] = "Strongly contradicts"
-                elif avg < 3.0:
-                    result["verdict"] = "Weakly contradicts"
-                elif avg < 3.5:
-                    result["verdict"] = "Inconclusive"
-                else:
-                    result["verdict"] = "Supports claim"
-            else:
-                return None
-
-        elif mtype == "yes_no":
-            yes_count = sum(1 for v in values if v is True)
-            no_count = sum(1 for v in values if v is False)
-            total = yes_count + no_count
-            if total > 0:
-                no_pct = round(no_count / total * 100)
-                result["yes_count"] = yes_count
-                result["no_count"] = no_count
-                result["no_percentage"] = no_pct
-                result["summary"] = (
-                    f"{claim}: Yes {yes_count}, No {no_count} "
-                    f"({no_pct}% No across {_episodes(total)})"
-                )
-                if no_pct > 70:
-                    result["verdict"] = "Strongly contradicts"
-                elif no_pct > 50:
-                    result["verdict"] = "Weakly contradicts"
-                elif no_pct > 30:
-                    result["verdict"] = "Inconclusive"
-                else:
-                    result["verdict"] = "Supports claim"
-            else:
-                return None
-
-        elif mtype == "free_text":
-            result["entries"] = [str(v) for v in values[:10]]
-            result["summary"] = (
-                f"{len(values)} free-text entries for '{claim}'"
-            )
-            result["verdict"] = "Review needed"
-
-        return result
 
     # ── Local Narrative ──────────────────────────────────
 
@@ -501,7 +397,7 @@ class VisitPrepGenerator:
             logger.error("python-docx not installed")
             raise
         from src.report.lab_charts import CONVERSATION_STARTER, add_lab_charts
-        from src.report.one_axis import add_one_axis
+        from src.report.one_axis import add_one_axis, medicines_of
 
         doc = Document()
 
@@ -547,25 +443,18 @@ class VisitPrepGenerator:
         # Section 2: Recent Symptoms
         symptoms = sections.get("recent_symptoms", [])
         if symptoms:
-            doc.add_heading("Recent Symptoms (Last 30 Days)", level=1)
+            doc.add_heading("Recent Symptoms (Last 4 Weeks)", level=1)
             for sym in symptoms:
                 p = doc.add_paragraph()
                 run = p.add_run(
-                    f"{sym['name']} — {_episodes(sym['episode_count'])}, "
-                    f"severity: {sym['dominant_severity'].upper()}"
+                    f"{sym['name']} — {sym['entries']}"
                 )
                 run.bold = True
 
                 # Counter stats
                 for cs in sym.get("counter_stats", []):
-                    summary = cs.get("summary", "")
-                    verdict = cs.get("verdict", "")
                     p2 = doc.add_paragraph(style="List Bullet")
-                    p2.add_run(f"Doctor says: {cs.get('doctor_claim', '')} → ")
-                    run2 = p2.add_run(summary)
-                    run2.font.color.rgb = RGBColor(200, 160, 50)
-                    if verdict:
-                        p2.add_run(f"  [{verdict}]")
+                    p2.add_run(f"Your doctor said: “{cs['doctor_claim']}”. {cs['summary']}")
 
         # Section 3: Flagged Labs
         flagged = sections.get("flagged_labs", [])
@@ -577,20 +466,23 @@ class VisitPrepGenerator:
             hdr[0].text = "Test"
             hdr[1].text = "Value"
             hdr[2].text = "Flag"
-            hdr[3].text = "Trend"
+            hdr[3].text = "Since last time"
             hdr[4].text = "Date"
             for lab in flagged:
                 row = table.add_row().cells
                 row[0].text = lab.get("name", "")
                 row[1].text = lab.get("result") or lab_result_text(lab)
-                row[2].text = {"h": "High", "l": "Low"}.get(lab.get("flag", ""), lab.get("flag", ""))
+                row[2].text = lab.get("flag", "")
                 row[3].text = lab.get("trend") or "—"
                 row[4].text = lab.get("test_date", "") or "—"
+            for note in dict.fromkeys(lab["note"] for lab in flagged if lab.get("note")):
+                about = ", ".join(lab["name"] for lab in flagged if lab.get("note") == note)
+                doc.add_paragraph().add_run(f"⚠ {about}: {note}").bold = True
 
         # Section 3b: labs, medicines and symptoms on one page, then every test's course on the next
         timeline = sections.get("timeline") or {}
         shown = add_one_axis(doc, timeline, readings=sections.get("readings") or ())
-        add_lab_charts(doc, timeline.get("labs"), without=shown)
+        add_lab_charts(doc, timeline.get("labs"), without=shown, medicines=medicines_of(timeline))
 
         # Section 4: Medication Review
         meds = sections.get("medications", [])
@@ -620,13 +512,13 @@ class VisitPrepGenerator:
                 run.font.color.rgb = RGBColor(200, 80, 60)
                 p.add_run(description)
 
-        # Section 5: Counter-Evidence Summary (THE KILLER SECTION)
+        # Section 5: What the Doctor Said
         evidence = sections.get("counter_evidence", [])
         if evidence:
-            doc.add_heading("Counter-Evidence Summary", level=1)
+            doc.add_heading("What Your Doctor Said, and What You Rated", level=1)
             p = doc.add_paragraph(
-                "The following data tracks claims your doctor has made "
-                "about symptom causes, measured against your actual experience."
+                "What your doctor said about a symptom, and what you rated each time you logged it. "
+                "What the two mean together is a question for your doctor."
             )
             p.runs[0].font.italic = True
             p.runs[0].font.size = Pt(10)
@@ -634,30 +526,9 @@ class VisitPrepGenerator:
             for ev in evidence:
                 status = " (archived)" if ev.get("archived") else ""
                 p = doc.add_paragraph()
-                run = p.add_run(
-                    f"{ev.get('symptom', '')} — Doctor says: "
-                    f"{ev.get('doctor_claim', '')}{status}"
-                )
+                run = p.add_run(f"{ev['symptom']}: your doctor said “{ev['doctor_claim']}”{status}")
                 run.bold = True
-
-                summary = ev.get("summary", "")
-                verdict = ev.get("verdict", "")
-                p2 = doc.add_paragraph(style="List Bullet")
-                run2 = p2.add_run(f"Your data: {summary}")
-                run2.font.color.rgb = RGBColor(200, 160, 50)
-
-                if verdict:
-                    p3 = doc.add_paragraph(style="List Bullet")
-                    color = (
-                        RGBColor(60, 160, 60)
-                        if "contradicts" in verdict.lower()
-                        else RGBColor(200, 160, 50)
-                        if verdict == "Inconclusive"
-                        else RGBColor(200, 80, 60)
-                    )
-                    run3 = p3.add_run(f"Verdict: {verdict}")
-                    run3.bold = True
-                    run3.font.color.rgb = color
+                doc.add_paragraph(ev["summary"], style="List Bullet")
 
         # Section 6: Questions to Ask
         questions = sections.get("questions", [])
@@ -686,20 +557,14 @@ class VisitPrepGenerator:
             table.style = "Light Grid Accent 1"
             hdr = table.rows[0].cells
             hdr[0].text = "Symptom"
-            hdr[1].text = "Frequency"
-            hdr[2].text = "Trend"
-            hdr[3].text = "Peak Time"
+            hdr[1].text = "Last 4 weeks"
+            hdr[2].text = "Strength"
+            hdr[3].text = "Most often at"
             for pat in patterns:
                 row = table.add_row().cells
                 row[0].text = pat.get("name", "")
-                row[1].text = f"{pat.get('freq_per_week', 0)}/week"
-                trend_label = {
-                    "worsening": "↑ Worsening",
-                    "improving": "↓ Improving",
-                    "stable": "→ Stable",
-                    "insufficient_data": "— Too few episodes",
-                }.get(pat.get("intensity_trend", ""), "—")
-                row[2].text = trend_label
+                row[1].text = pat.get("last_four_weeks", "")
+                row[2].text = pat.get("strength", "")
                 row[3].text = (pat.get("peak_time_of_day") or "—").capitalize()
 
         # Disclaimer

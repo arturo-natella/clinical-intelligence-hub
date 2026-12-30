@@ -9,6 +9,7 @@
 **What differs from this document, on purpose:**
 - Every logged symptom is drawn at its date, whether or not somebody linked it to a medicine. Before, only linked ones were, so a record without links showed medicines alone.
 - No likelihood is named ("VERY HIGH", "25% of patients"). The five checks say what fits and what doesn't, and that only a doctor can say whether one thing caused the other.
+- No medicine is rated ("poor tolerability", "improved") and no symptom is called its side effect. The report's section "Your Medicines, Before and Now" (`src/report/treatment_response.py`) shows the lab values from before and now and what was logged, with what is missing.
 - The lab's own reference range is drawn, no treatment target. There is no forecast.
 - Readings come from the Health Tracker and from the records. No health device is connected.
 - A record that names a medicine without dates gets a ◇ around the day of that record, never a bar. Records read before 2026-12-28 have no medicine dates: the readers weren't asked for them.

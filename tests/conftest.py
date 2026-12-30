@@ -125,6 +125,19 @@ def pytest_collection_modifyitems(config, items):
             item.add_marker(skip)
 
 
+@pytest.fixture
+def on_december_30(monkeypatch):
+    """December 30, 2026 for the line about critical results: only one of the last year can't wait for a visit."""
+    from src.analysis import flag_questions
+
+    class Then(flag_questions.date):
+        @classmethod
+        def today(cls):
+            return cls(2026, 12, 30)
+
+    monkeypatch.setattr(flag_questions, "date", Then)
+
+
 @pytest.fixture(autouse=True)
 def _no_network(request):
     """Fail any test that tried to open a network connection."""

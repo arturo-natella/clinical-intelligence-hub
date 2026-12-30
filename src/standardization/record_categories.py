@@ -14,6 +14,7 @@ the browser in src/ui/static/js/lab_results.js.
 """
 
 from copy import deepcopy
+from datetime import date
 from decimal import Decimal
 from functools import lru_cache
 import re
@@ -217,13 +218,25 @@ _PLACEHOLDER_FLAGS = frozenset({
     "unflagged", "none flagged",
 })
 _DASHES = frozenset({"-", "--", "---", "\u2013", "\u2014", ".", "..", "...", "?", "??"})
-_HIGH_FLAGS = frozenset({"high", "h", "hh", "critical high", "high critical", "elevated", "\u2191", "\u25b2"})
-_LOW_FLAGS = frozenset({"low", "l", "ll", "critical low", "low critical", "\u2193", "\u25bc"})
+# Labs write a critical result as "HH", "CH", "Crit H", "Alert high" or with two arrows.
+_CRITICAL_HIGH = ("hh", "high critical", "crit high", "high crit", "crit h", "ch", "alert high", "high alert",
+                  "\u2191\u2191", "\u21c8", "\u25b2\u25b2")
+_CRITICAL_LOW = ("ll", "low critical", "crit low", "low crit", "crit l", "cl", "alert low", "low alert",
+                 "\u2193\u2193", "\u21ca", "\u25bc\u25bc")
+_HIGH_FLAGS = frozenset({"high", "h", "critical high", "panic high", "elevated", "hu", "\u2191", "\u25b2", *_CRITICAL_HIGH})
+_LOW_FLAGS = frozenset({"low", "l", "critical low", "panic low", "lu", "\u2193", "\u25bc", *_CRITICAL_LOW})
 # Flags that say a result is abnormal without saying which way.
 _ABNORMAL_FLAGS = frozenset({
     "abnormal", "abn", "a", "aa", "critical", "crit", "c", "positive", "pos", "reactive",
     "detected", "*", "**", "!", "!!",
 })
+_SHORT_FLAGS = {
+    **dict.fromkeys(("a", "abn", "*", "**", "!", "!!"), "Abnormal"), "aa": "Critically Abnormal",
+    "c": "Critical", "crit": "Critical", "n": "Normal", "nl": "Normal", "wnl": "Normal",
+    **dict.fromkeys(("h", "elevated", "\u2191", "\u25b2"), "High"), **dict.fromkeys(_CRITICAL_HIGH, "Critical High"),
+    **dict.fromkeys(("l", "\u2193", "\u25bc"), "Low"), **dict.fromkeys(_CRITICAL_LOW, "Critical Low"),
+    "hu": "Significantly High", "lu": "Significantly Low",
+}
 _BLANK_TEXTS = frozenset({"null", "na", "n a", "not applicable", "unknown", "tbd"})
 
 NO_RESULT_TEXT = "Result not recorded"
@@ -335,6 +348,33 @@ def lab_flag(lab) -> str:
     if not flag or flag in _DASHES or _flag_words(flag) in _PLACEHOLDER_FLAGS:
         return ""
     return flag
+
+
+def mark_differs(lab, low, high) -> bool:
+    """Whether a result is marked and its range says something else: "High" inside or below it, or without one."""
+    side = against(lab, low, high)
+    return is_flagged(lab_flag(lab)) and (
+        side in ("within", "") or {"high": "above", "low": "below"}.get(flag_direction(lab), side) != side)
+
+
+def _another_c(lab) -> bool:
+    """Whether a bare "C" stands beside a result inside its range: at some labs it means corrected, or a comment."""
+    return (flag_key(_field(lab, "flag")) == "c"
+            and against(lab, _field(lab, "reference_low"), _field(lab, "reference_high")) == "within")
+
+
+def mark_text(lab) -> str:
+    """The entry's flag in words: "High" for "H", "Critical Low" for "LL", any other as written.
+    "H*" and "!!" may say more at that lab than High and Abnormal, so the sign itself stays."""
+    flag = lab_flag(lab)
+    text = flag if _another_c(lab) else _SHORT_FLAGS.get(flag_key(flag), flag)
+    return f"{text} ({flag})" if text != flag and len(flag) > 1 and re.search(r"[*!]", flag) else text
+
+
+def marked_critical(lab) -> bool:
+    """Whether the records mark a result as critical, in any of the ways labs write it: "HH", "CL", "Panic low"."""
+    words = flag_key(mark_text(lab)).split()
+    return is_flagged(lab_flag(lab)) and bool({"critical", "critically", "panic"} & set(words)) and not {"not", "non"} & set(words)
 
 
 def flag_key(flag) -> str:
@@ -502,9 +542,40 @@ def plain_number(lab):
         return None
 
 
+def against(lab, low, high) -> str:
+    """'below', 'within' or 'above' a range, as far as the result tells: ">8.0" is above one that ends at 5.1,
+    while ">3" may lie within one that ends at 3.5. '' when it doesn't tell, or without a range."""
+    if low is None and high is None:
+        return ""
+    value, sign = plain_number(lab), ""
+    if value is None:
+        text = " ".join(_own_text(lab).lower().split()).replace("\u2265", ">=").replace("\u2264", "<=")
+        signed = _NUMBER_WITH_UNIT.fullmatch(text)
+        if not signed or not signed[1]:
+            return ""
+        sign, value = signed[1][0], float(signed[2].replace(",", ""))
+    if sign == "<":
+        return ("within" if high is None or value <= high else "") if not low else "below" if value <= low else ""
+    if sign == ">":
+        return ("within" if value >= low else "") if high is None else "above" if value >= high else ""
+    return "below" if low is not None and value < low else "above" if high is not None and value > high else "within"
+
+
+def beyond(lab, low, high) -> float:
+    """How far a result lies outside a range, as a share of the edge it passed: 0 inside it or when it doesn't tell,
+    and for ">8.0" a hair more than for 8.0."""
+    side = against(lab, low, high)
+    if side not in ("below", "above"):
+        return 0
+    value, edge = plain_number(lab), low if side == "below" else high
+    if value is None:
+        value = float(re.search(r"\d[\d,]*(?:\.\d+)?", _own_text(lab))[0].replace(",", ""))
+    return abs(value - edge) / (abs(edge) or 1) + (plain_number(lab) is None) * 1e-9
+
+
 def unit_key(lab) -> str:
     """The entry's unit for comparing two results: case, spaces and the micro sign ignored."""
-    return re.sub(r"\s+", "", _text(_field(lab, "unit")).lower()).replace("µ", "u").replace("μ", "u")
+    return re.sub(r"\s+", "", _text(_field(lab, "unit")).lower()).replace("µ", "u").replace("μ", "u").replace("percent", "%")
 
 
 def lab_result_token(lab) -> str:
@@ -545,20 +616,44 @@ def _date_key(lab) -> str:
     return value.isoformat() if hasattr(value, "isoformat") else _text(value)
 
 
-def newest_results(labs) -> list:
+def result_day(lab, today=None) -> str:
+    """The day that puts results in order: '' without one, and for one still to come, which was misread."""
+    day = _date_key(lab)
+    return "" if day[:10] > (today or date.today().isoformat()) else day
+
+
+def misdated(lab) -> bool:
+    """Whether the day of a result is still to come: somebody misread it."""
+    day = _date_key(lab)
+    return bool(re.match(r"\d{4}", day)) and not result_day(lab)
+
+
+def rank(lab, standing=None, today=None) -> tuple:
+    """What puts results in order, the highest first. standing: see newest_results."""
+    said = (standing or {}).get(id(lab))
+    if said is None:
+        try:
+            outside = beyond(lab, _field(lab, "reference_low"), _field(lab, "reference_high"))
+        except TypeError:  # a range saved as text
+            outside = 0
+        said = marked_critical(lab), is_flagged(lab_flag(lab)), outside
+    return result_day(lab, today), lab_has_result(lab, include_outcome=False), *said
+
+
+def newest_results(labs, standing=None) -> list:
     """Entries with a result, newest first.
 
     On one day an entry with a result of its own comes before one listed with
-    procedures, and a flagged one before an unflagged one, since nothing says
-    which came later; otherwise stored order is kept. Undated entries come last.
+    procedures, one marked critical before any other, a flagged one before an
+    unflagged one, and the farthest outside its range before the others, since
+    nothing says which came later; otherwise stored order is kept. Undated
+    entries come last, and those dated ahead with them.
+
+    standing: id(entry) -> what counts instead of its own mark and range, for
+    those that need the rest of the record (flag_questions.in_order).
     """
-    resulted = [lab for lab in labs if lab_has_result(lab)]
-    return sorted(
-        resulted,
-        key=lambda lab: (_date_key(lab), lab_has_result(lab, include_outcome=False),
-                         is_flagged(lab_flag(lab))),
-        reverse=True,
-    )
+    today = date.today().isoformat()
+    return sorted((lab for lab in labs if lab_has_result(lab)), key=lambda lab: rank(lab, standing, today), reverse=True)
 
 
 def latest_results(labs) -> list:

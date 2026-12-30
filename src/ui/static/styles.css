@@ -1326,7 +1326,7 @@ input[type="radio"] {
 .ax-around h5 { margin: 0 0 4px; font-size: 14px; font-weight: 600; color: var(--text-secondary); }
 .ax-around ul, .ax-checks ul { margin: 0; padding: 0; list-style: none; font-size: 15px; line-height: 1.45; color: var(--text-primary); }
 .ax-around li { padding: 3px 0; overflow-wrap: anywhere; }
-.ax-ask { margin: 14px 0 0; padding: 11px 14px; border-radius: 8px; background: rgba(10, 172, 35, 0.1); font-size: 15px; line-height: 1.5; color: var(--text-primary); }
+.ax-ask, .cascade-ask { margin: 14px 0 0; padding: 11px 14px; border-radius: 8px; background: rgba(10, 172, 35, 0.1); font-size: 15px; line-height: 1.5; color: var(--text-primary); }
 .ax-sum { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px 32px; margin-top: 18px; }
 .narrow-window .ax-sum { grid-template-columns: minmax(0, 1fr); }
 .ax-sum p { margin: 6px 0 0; font-size: 15px; line-height: 1.5; color: var(--text-primary); }
@@ -1335,6 +1335,7 @@ input[type="radio"] {
 .ax-checks li { position: relative; padding: 3px 0 3px 24px; }
 .ax-checks li::before { position: absolute; left: 2px; content: "–"; color: var(--text-muted); }
 .ax-checks li.ax-fits::before { content: "✓"; color: #6fd481; }
+.ax-checks li.ax-fits-open::before { content: "?"; }
 
 /* ── Health Timeline: a line for each day and kind ─────── */
 .tl-intro { margin: 0 0 14px; color: var(--text-secondary); font-size: 14px; }
@@ -2014,13 +2015,6 @@ div.map-item.is-lit { background: var(--accent-primary-12); }
     .snowball-detail { max-width: none; overflow: visible; }
 }
 
-.snowball-detail-empty {
-    color: var(--text-muted);
-    font-size: 13px;
-    text-align: center;
-    padding: 40px 16px;
-}
-
 .snowball-detail-card {
     animation: fadeIn 0.2s ease;
 }
@@ -2037,48 +2031,6 @@ div.map-item.is-lit { background: var(--accent-primary-12); }
     font-weight: 500;
     text-transform: uppercase;
     letter-spacing: 0.05em;
-    margin-bottom: 12px;
-}
-
-.snowball-confidence-bar {
-    position: relative;
-    height: 24px;
-    background: var(--bg-glass);
-    border-radius: 4px;
-    overflow: hidden;
-    margin-bottom: 12px;
-}
-
-.snowball-confidence-fill {
-    height: 100%;
-    border-radius: 4px;
-    transition: width 0.4s ease;
-}
-
-.snowball-confidence-label {
-    position: absolute;
-    right: 8px;
-    top: 50%;
-    transform: translateY(-50%);
-    font-size: 13px;
-    font-weight: 600;
-    color: white;
-    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
-}
-
-.snowball-detail-stat {
-    font-size: 13px;
-    color: var(--text-secondary);
-    margin-bottom: 12px;
-}
-
-.snowball-ruled-out {
-    background: rgba(240, 85, 69, 0.12);
-    color: var(--accent-crimson);
-    padding: 8px 12px;
-    border-radius: var(--radius-sm);
-    font-size: 12px;
-    font-weight: 500;
     margin-bottom: 12px;
 }
 
@@ -2153,12 +2105,6 @@ div.map-item.is-lit { background: var(--accent-primary-12); }
     text-align: left;
     cursor: pointer;
 }
-.snowball-ranked-tier {
-    font-size: 13px;
-    font-weight: 500;
-    flex-shrink: 0;
-    text-align: right;
-}
 .snowball-why-toggle {
     min-height: 32px;
     padding: 0 10px;
@@ -2187,17 +2133,37 @@ div.map-item.is-lit { background: var(--accent-primary-12); }
     border-left: 2px solid var(--border-faint);
 }
 .snowball-back { margin-bottom: 14px; }
-.snowball-more { margin-top: 12px; }
-.snowball-tier-badge {
-    display: inline-block;
-    font-size: 12px;
+.snowball-ask {
+    margin: 16px 0 0;
+    padding: 10px 12px;
+    background: var(--bg-glass);
+    border-radius: 8px;
+    font-size: 14px;
+    line-height: 1.5;
+    color: var(--text-primary);
+}
+.snowball-right-away {
+    margin: 8px 0 10px;
+    padding: 2px 0 2px 12px;
+    border-left: 3px solid var(--accent-red);
+    font-size: 14px;
     font-weight: 600;
-    padding: 3px 10px;
-    border: 1px solid;
-    border-radius: 12px;
-    margin-bottom: 10px;
-    letter-spacing: 0.5px;
-    text-transform: uppercase;
+    line-height: 1.5;
+    text-wrap: pretty;
+    color: var(--text-primary);
+}
+.snowball-left-out {
+    margin-top: 14px;
+    font-size: 13px;
+    line-height: 1.5;
+    color: var(--text-muted);
+}
+.emergency-note {
+    margin: 16px 0 0;
+    font-size: 14px;
+    line-height: 1.5;
+    text-wrap: pretty;
+    color: var(--text-secondary);
 }
 .snowball-detail-why {
     font-size: 12px;
@@ -2278,34 +2244,6 @@ div.map-item.is-lit { background: var(--accent-primary-12); }
     border-bottom: 1px solid var(--border-faint);
     font-style: italic;
     line-height: 1.4;
-}
-
-/* Detail panel nudge */
-.snowball-detail-nudge {
-    font-size: 13px;
-    color: var(--accent-amethyst);
-    margin-top: 6px;
-    margin-bottom: 10px;
-    font-style: italic;
-    line-height: 1.4;
-}
-
-/* Reassurance message — "I'll handle this for you" */
-.snowball-reassure {
-    font-size: 13px;
-    color: var(--accent-amethyst);
-    margin-top: 10px;
-    padding: 8px 10px;
-    background: rgba(139, 92, 246, 0.06);
-    border-radius: 8px;
-    line-height: 1.5;
-    font-style: italic;
-}
-
-/* Truncated missing list "more" indicator */
-.snowball-missing-more {
-    color: var(--text-muted);
-    font-style: italic;
 }
 
 /* D3 node styling */
@@ -2746,16 +2684,6 @@ div.map-item.is-lit { background: var(--accent-primary-12); }
 .symptom-subtab:hover { color: var(--text-primary); }
 
 /* ── Symptom Patterns ─────────────────────────────────── */
-.pattern-alert-bar {
-    background: rgba(200, 80, 60, 0.12);
-    border: 1px solid rgba(200, 80, 60, 0.25);
-    border-radius: 8px;
-    padding: 10px 16px;
-    font-size: 13px;
-    color: var(--accent-crimson);
-    margin-bottom: 12px;
-}
-
 .pattern-card {
     background: rgba(255,255,255,0.02);
     border: 1px solid var(--border-faint);
@@ -2764,32 +2692,20 @@ div.map-item.is-lit { background: var(--accent-primary-12); }
     margin-bottom: 10px;
 }
 
-.pattern-card-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    margin-bottom: 12px;
-}
-
-.pattern-card-title { font-weight: 600; font-size: 15px; }
-
-.pattern-badges { display: flex; gap: 6px; }
-
-.pattern-badge {
-    padding: 2px 10px;
-    border-radius: 12px;
-    font-size: 12px;
-    font-weight: 500;
-}
-
-.pattern-badge-worsening { background: rgba(180, 160, 100, 0.15); color: var(--accent-honey, #d4a84b); }
-.pattern-badge-improving { background: rgba(100, 180, 160, 0.15); color: var(--accent-forest, #5cb89c); }
-.pattern-badge-stable { background: rgba(128, 128, 128, 0.15); color: var(--text-muted); }
+.pattern-card-title { font-weight: 600; font-size: 16px; margin-bottom: 12px; }
 
 .pattern-stats-row { display: flex; gap: 24px; margin-bottom: 12px; }
 .pattern-stat { text-align: center; }
 .pattern-stat-value { font-size: 20px; font-weight: 600; color: var(--accent-amethyst); }
-.pattern-stat-label { font-size: 12px; color: var(--text-muted); text-transform: uppercase; }
+.pattern-stat-label { font-size: 13px; color: var(--text-muted); }
+
+.pattern-line, .pattern-note {
+    padding: 3px 0;
+    font-size: 14px;
+    line-height: 1.5;
+    color: var(--text-secondary);
+}
+.pattern-note { padding: 8px 0; color: var(--text-muted); }
 
 .pattern-sparkline {
     display: flex;
@@ -2816,39 +2732,6 @@ div.map-item.is-lit { background: var(--accent-primary-12); }
     width: 100%;
     text-align: right;
     margin-top: 2px;
-}
-
-.pattern-med-correlations { margin-top: 8px; }
-.pattern-med-badge { font-size: 13px; color: var(--accent-honey); padding: 4px 0; }
-
-.pattern-alerts { margin-top: 8px; border-top: 1px solid var(--border-faint); padding-top: 8px; }
-.pattern-alert { font-size: 13px; padding: 4px 0; }
-.pattern-alert-moderate { color: var(--accent-honey); }
-.pattern-alert-high { color: var(--accent-crimson); }
-
-.pattern-insight {
-    margin-top: 12px;
-    padding: 12px 14px;
-    background: rgba(140, 120, 180, 0.08);
-    border-left: 3px solid var(--accent-amethyst);
-    border-radius: 0 8px 8px 0;
-    font-size: 13px;
-    line-height: 1.5;
-    color: var(--text-secondary);
-}
-.pattern-insight p { margin: 0; }
-.pattern-insight-note {
-    margin-top: 6px !important;
-    font-size: 12px;
-    color: var(--text-muted);
-    font-style: italic;
-}
-
-.pattern-cluster-row {
-    font-size: 13px;
-    color: var(--text-secondary);
-    padding: 6px 0;
-    border-bottom: 1px solid rgba(255,255,255,0.04);
 }
 
 /* ── Quick Actions ─────────────────────────────────────── */
@@ -2929,39 +2812,6 @@ div.map-item.is-lit { background: var(--accent-primary-12); }
     margin-bottom: 6px;
 }
 
-.verdict-badge {
-    display: inline-block;
-    padding: 2px 10px;
-    border-radius: 12px;
-    font-size: 12px;
-    font-weight: 600;
-}
-
-.verdict-strongly-contradicts {
-    background: rgba(60, 180, 60, 0.15);
-    color: #5cd85c;
-}
-
-.verdict-weakly-contradicts {
-    background: rgba(60, 180, 60, 0.10);
-    color: #7be07b;
-}
-
-.verdict-inconclusive {
-    background: rgba(200, 160, 50, 0.15);
-    color: var(--accent-honey);
-}
-
-.verdict-supports-claim {
-    background: rgba(200, 80, 60, 0.15);
-    color: var(--accent-crimson);
-}
-
-.verdict-review-needed {
-    background: rgba(128, 128, 128, 0.15);
-    color: var(--text-muted);
-}
-
 /* Visit prep tables */
 .visit-prep-table {
     width: 100%;
@@ -3001,6 +2851,15 @@ div.map-item.is-lit { background: var(--accent-primary-12); }
     font-size: 13px;
     padding: 6px 12px;
     margin-top: 4px;
+}
+
+/* What can't wait until the next visit */
+.critical-note {
+    color: var(--accent-crimson);
+    font-size: 16px;
+    font-weight: 600;
+    line-height: 1.5;
+    padding: 8px 12px 12px;
 }
 
 /* Questions */
@@ -3140,7 +2999,30 @@ div.map-item.is-lit { background: var(--accent-primary-12); }
     margin-top: 3px;
 }
 
-/* Right panel: the steps of the chosen cascade, causes on top */
+.cascade-left-out {
+    padding: 14px 16px;
+    font-size: 13px;
+    line-height: 1.5;
+    text-align: left;
+    color: var(--text-secondary);
+}
+
+.cascade-left-out ul {
+    margin: 6px 0 0;
+    padding-left: 18px;
+    list-style: disc;
+}
+
+.cascade-left-out li + li {
+    margin-top: 6px;
+}
+
+.cascade-empty .cascade-left-out {
+    max-width: 560px;
+    margin: 16px auto 0;
+}
+
+/* Right panel: the steps of the chosen chain, the patient's own results on top */
 .cascade-graph-panel {
     min-width: 0;
     padding: 28px 24px;
@@ -3156,6 +3038,8 @@ div.map-item.is-lit { background: var(--accent-primary-12); }
 }
 
 .cascade-steps .map-line { stroke: #8a8a8a; }
+
+.cascade-ask { max-width: 920px; margin: 28px auto 0; }
 
 .cascade-level {
     position: relative;
@@ -3244,12 +3128,6 @@ div.map-item.is-lit { background: var(--accent-primary-12); }
     font-size: 14px;
 }
 
-.cascade-detail-cascade {
-    font-size: 13px;
-    color: var(--text-muted);
-    margin: 4px 0 8px;
-}
-
 .cascade-detail-section {
     font-size: 14px;
     font-weight: 600;
@@ -3308,7 +3186,7 @@ div.map-item.is-lit { background: var(--accent-primary-12); }
         border-bottom: 1px solid var(--border-faint);
         overflow: visible;
     }
-    .cascade-list-title { grid-column: 1 / -1; }
+    .cascade-list-title, .cascade-left-out { grid-column: 1 / -1; }
     .cascade-graph-panel { padding: 24px 16px; overflow: visible; }
     .cascade-level { gap: 12px; }
     .cascade-detail-panel { max-height: none; overflow: visible; }
@@ -3680,6 +3558,10 @@ div.map-item.is-lit { background: var(--accent-primary-12); }
     color: #5cd47f;
 }
 
+.traj-badge-watch {
+    background: rgba(240, 197, 80, 0.15);
+    color: var(--accent-honey);
+}
 .traj-badge-warn {
     background: rgba(239, 68, 68, 0.15);
     color: #ff8a7a;
@@ -3800,13 +3682,8 @@ div.map-item.is-lit { background: var(--accent-primary-12); }
 
 .traj-detail-warn {
     font-size: 14px;
-    color: #ff8a7a;
+    color: var(--accent-honey);
     width: 100%;
-}
-
-.traj-detail-safe {
-    font-size: 14px;
-    color: var(--accent-forest);
 }
 
 /* Partner note */
@@ -3865,12 +3742,12 @@ div.map-item.is-lit { background: var(--accent-primary-12); }
     padding: 4px 24px 8px 60px;
 }
 
-/* Each medication is a self-contained container (flex column).
-   Phase 2 adds a .side-effect-lane child below the bar row. */
+/* One medicine: its name in words, its doses as bars under the dates of the chart,
+   and what was logged with it. */
 .med-group {
     display: flex;
     flex-direction: column;
-    padding: 0 0 0 0;
+    padding: 0;
     min-height: 36px;
 }
 
@@ -3878,234 +3755,45 @@ div.map-item.is-lit { background: var(--accent-primary-12); }
     margin-top: 4px;
 }
 
-/* The name above its bar: the bars stand under the dates of the chart */
-.med-group-label {
+.med-group-label, .med-group-logged {
     padding: 4px 24px 0 60px;
     font-size: 14px;
+    line-height: 1.45;
     color: var(--text-secondary);
 }
 
-.med-group.has-flags .med-group-label { padding-bottom: 20px; }
+.med-group-label strong { color: var(--text-primary); }
 
-/* Horizontal lane that holds the bar + event lines */
-.treatment-lane {
+.dose-lane {
     position: relative;
-    height: 22px;
+    height: 30px;
 }
 
-/* The colored medication bar */
+.dose-bar {
+    position: absolute;
+    top: 5px;
+    height: 20px;
+    padding: 0 6px;
+    box-sizing: border-box;
+    overflow: hidden;
+    border-radius: 4px;
+    background: rgba(90, 143, 252, 0.32);
+    font-size: 12px;
+    line-height: 20px;
+    white-space: nowrap;
+    color: var(--text-primary);
+}
+
+/* Without a dose written in it, a bar is as wide as its time */
+.dose-bar:empty { padding: 0; }
+
+/* A bar of the timeline of two medicines taken together */
 .treatment-bar {
     position: absolute;
     top: 6px;
     height: 10px;
     border-radius: 4px;
     opacity: 0.85;
-}
-
-/* Dose change tick mark */
-.dose-tick {
-    position: absolute;
-    top: 0;
-    width: 2px;
-    height: 100%;
-    background: rgba(255, 255, 255, 0.45);
-    pointer-events: none;
-}
-
-/* Label above dose tick */
-.dose-tick-label {
-    position: absolute;
-    top: -16px;
-    transform: translateX(-50%);
-    font-size: 12px;
-    font-weight: 600;
-    color: var(--text-secondary);
-    white-space: nowrap;
-    pointer-events: none;
-}
-
-/* Dashed vertical event line (start/stop/dose change) */
-.event-line {
-    position: absolute;
-    top: 0;
-    width: 0;
-    height: 100%;
-    border-left: 1.5px dashed rgba(255, 255, 255, 0.18);
-    pointer-events: none;
-}
-
-/* Small flag label above event lines */
-.event-flag {
-    position: absolute;
-    top: -20px;
-    transform: translateX(-50%);
-    font-size: 12px;
-    font-weight: 500;
-    color: var(--text-muted);
-    background: var(--bg-raised);
-    border: 1px solid var(--border-faint);
-    border-radius: 4px;
-    padding: 1px 6px;
-    white-space: nowrap;
-    pointer-events: none;
-    z-index: 2;
-}
-
-/* ── Side Effect Overlay (Phase 2) ─────────────────────── */
-
-/* Container below treatment bar row, inside .med-group */
-.side-effect-label {
-    padding: 0 24px 0 60px;
-    font-size: 13px;
-    color: var(--text-muted);
-}
-
-/* Dot container (relative positioning for absolute dots) */
-.side-effect-dot-container {
-    position: relative;
-    height: 38px;
-}
-
-/* Wrapper for each dot + label pair */
-.se-dot-wrap {
-    position: absolute;
-    top: 4px;
-    transform: translateX(-50%);
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    cursor: pointer;
-    z-index: 1;
-}
-
-/* The dot itself */
-.se-dot {
-    display: inline-block;
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-    flex-shrink: 0;
-    transition: transform 0.15s ease, box-shadow 0.15s ease;
-}
-
-.se-dot:hover {
-    transform: scale(1.5);
-    box-shadow: 0 0 6px rgba(248, 81, 73, 0.4);
-}
-
-/* Severity variants */
-.se-dot.se-low {
-    background: rgba(248, 81, 73, 0.3);
-}
-.se-dot.se-mid {
-    background: rgba(248, 81, 73, 0.55);
-}
-.se-dot.se-high {
-    background: rgba(248, 81, 73, 0.85);
-}
-
-/* Small text label below the dot */
-.se-dot-label {
-    font-size: 12px;
-    color: var(--text-muted);
-    white-space: nowrap;
-    margin-top: 2px;
-    max-width: 80px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-}
-
-/* Tooltip — positioned absolute on body */
-.se-tooltip {
-    position: fixed;
-    z-index: 10000;
-    background: #1e1e1e;
-    border: 1px solid #3a3a3a;
-    border-radius: 10px;
-    padding: 14px 16px;
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
-    max-width: 320px;
-    min-width: 220px;
-    color: #f5f5f5;
-    font-size: 12px;
-    pointer-events: none;
-}
-
-/* "Discuss with your doctor" header */
-.se-tooltip-header {
-    font-size: 13px;
-    font-weight: 600;
-    color: #f5f5f5;
-    margin-bottom: 8px;
-    padding-bottom: 6px;
-    border-bottom: 1px solid #3a3a3a;
-}
-
-/* Symptom detail section */
-.se-tooltip-detail {
-    margin-bottom: 8px;
-}
-
-/* Likelihood badges */
-.likelihood-badge {
-    display: inline-block;
-    font-size: 12px;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.08em;
-    padding: 3px 10px;
-    border-radius: 4px;
-    margin-bottom: 4px;
-}
-
-.lh-very-high {
-    background: rgba(220, 38, 38, 0.25);
-    color: #f87171;
-    border: 1px solid rgba(220, 38, 38, 0.4);
-}
-
-.lh-high {
-    background: rgba(249, 115, 22, 0.25);
-    color: #fb923c;
-    border: 1px solid rgba(249, 115, 22, 0.4);
-}
-
-.lh-moderate {
-    background: rgba(234, 179, 8, 0.20);
-    color: #facc15;
-    border: 1px solid rgba(234, 179, 8, 0.35);
-}
-
-.lh-low {
-    background: rgba(96, 165, 250, 0.15);
-    color: #93c5fd;
-    border: 1px solid rgba(96, 165, 250, 0.30);
-}
-
-/* Factor checklist rows */
-.factor-row {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 13px;
-    line-height: 1.7;
-    color: var(--text-secondary);
-}
-
-.factor-check {
-    color: #4ade80;
-    font-weight: 700;
-    font-size: 12px;
-    width: 14px;
-    text-align: center;
-}
-
-.factor-x {
-    color: #6b7280;
-    font-weight: 600;
-    font-size: 12px;
-    width: 14px;
-    text-align: center;
 }
 
 /* ── Anomaly Indicators (Phase 4) ──────────────────────── */
@@ -4423,7 +4111,7 @@ div.map-item.is-lit { background: var(--accent-primary-12); }
     .sl-systems { flex-direction: column; flex-wrap: nowrap; }
 }
 
-/* ── Treatment Response Summary ─────────────────────────── */
+/* ── Each medicine, before and now ─────────────────────── */
 
 .traj-treatment-panel {
     max-height: 260px;
@@ -4457,38 +4145,15 @@ div.map-item.is-lit { background: var(--accent-primary-12); }
     margin-top: 8px;
 }
 
-.response-row {
-    display: flex;
-    gap: 24px;
-}
-
-.response-col {
-    flex: 1;
-}
-
-.response-label {
-    font-weight: 600;
-    font-size: 0.85rem;
-    color: var(--text-primary, #fff);
-    margin-bottom: 8px;
-}
-
 .response-item {
-    font-size: 0.8rem;
+    font-size: 14px;
+    line-height: 1.5;
     color: var(--text-secondary, #a3a3a3);
-    margin-bottom: 4px;
+    margin-bottom: 6px;
 }
 
-.response-good {
-    color: #10b981;
-}
-
-.response-warn {
-    color: #f0c550;
-}
-
-.response-bad {
-    color: #f85149;
+.response-name {
+    color: var(--text-primary, #fff);
 }
 
 .response-guide {
@@ -4498,9 +4163,8 @@ div.map-item.is-lit { background: var(--accent-primary-12); }
 }
 
 .response-guide-text {
-    font-size: 0.8rem;
-    color: var(--text-secondary);
-    font-style: italic;
+    font-size: 14px;
+    color: var(--text-primary);
     line-height: 1.5;
 }
 

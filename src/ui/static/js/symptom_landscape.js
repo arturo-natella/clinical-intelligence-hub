@@ -444,9 +444,10 @@ var SymptomLandscape = {
 
         var card = this._el("section", "card");
         card.appendChild(this._el("h2", "sl-heading", "Several symptoms at about the same time"));
-        card.appendChild(this._el("p", "sl-note", "Symptoms you logged within two weeks of each other. Discuss with your doctor because "
-            + "tracking symptom patterns over time can reveal connections that individual visits might miss."));
+        card.appendChild(this._el("p", "sl-note", "In each group, every entry was logged within two weeks of another one. "
+            + "That they came up together doesn't show why."));
         card.appendChild(list);
+        card.appendChild(this._el("p", "sl-note", "Ask your doctor: These came up around the same time. Could any of them belong together?"));
         return card;
     },
 
