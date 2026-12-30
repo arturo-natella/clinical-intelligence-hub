@@ -31,10 +31,17 @@ def test_a_flag_explains_itself_instead_of_repeating_its_title(report):
     assert report[at + 1].strip().startswith("eGFR dropped from 92 to 78")
 
 
-def test_a_symptom_says_how_strong_it_was(report):
-    during = [line for line in report if re.search(r"• .+ — (mild|moderate|strong) — \d{4}-\d\d-\d\d$", line)]
-    assert any("Muscle aches — mild" in line for line in during)
-    assert not [line for line in report if "— ? —" in line]
+def test_a_pair_of_medicines_shows_only_what_has_to_do_with_it(report):
+    pairs = report[report.index("7c. Medicines Taken Together"):report.index("8. Cross-Disciplinary Insights")]
+    assert not [line for line in pairs if "Muscle aches" in line], "nothing links them to one of these medicines"
+    pair = pairs[next(i for i, line in enumerate(pairs) if line.startswith("Metoprolol Succinate + Insulin Glargine")):][:8]
+    assert "Taken together since Jun 2023." in pair
+    assert next(line for line in pair if line.startswith("Logged in that time: ")).startswith(
+        "Logged in that time: Shaky before meals (linked by you to Insulin Glargine); "
+        "Dizziness on standing (your note names Metoprolol Succinate); ")
+    asked = [line for line in pairs if line.startswith("Ask your doctor: I take ")]
+    assert len(asked) == len([line for line in pairs if line.startswith("Taken together since")]) == 5
+    assert not [line for line in pairs if "should review whether" in line]
 
 
 def test_a_column_nobody_filled_is_left_out(report):

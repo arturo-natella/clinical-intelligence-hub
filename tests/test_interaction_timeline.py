@@ -332,48 +332,24 @@ def test_analyze_no_end_date_treated_as_active():
 
 # ── Symptom Correlation Tests ─────────────────────────────────
 
-def test_symptom_correlation_during_overlap():
-    """Symptoms during an overlap period should be correlated."""
-    analyzer = InteractionTimelineAnalyzer()
+def _during(symptoms, *medications):
+    medications = medications or (_med("Warfarin", "2024-01-01", "2024-12-31"), _med("Ibuprofen", "2024-03-01", "2024-06-30"))
+    zone, = InteractionTimelineAnalyzer().analyze(list(medications), [], symptoms, [])["overlap_zones"]
+    return {symptom["symptom_name"]: f"{symptom['why']}: {symptom['when']}" for symptom in zone["symptoms_during"]}
 
-    medications = [
-        _med("Warfarin", "2024-01-01", "2024-12-31"),
-        _med("Ibuprofen", "2024-03-01", "2024-06-30"),
-    ]
 
-    symptoms = [
-        _symptom("Nausea", [
-            ("2024-04-15", "mid"),   # During overlap
-            ("2024-08-01", "low"),   # After overlap
-        ]),
-        _symptom("Bruising", [
-            ("2024-05-10", "high"),  # During overlap
-        ]),
-    ]
-
-    result = analyzer.analyze(
-        medications=medications,
-        interactions=[],
-        symptoms=symptoms,
-        genetics=[],
-    )
-
-    zones = result["overlap_zones"]
-    assert len(zones) > 0
-
-    zone = zones[0]
-    symptom_names = [s["symptom_name"] for s in zone["symptoms_during"]]
-
-    # Symptoms during overlap period (Mar-Jun 2024) should be included
-    assert "Nausea" in symptom_names
-    assert "Bruising" in symptom_names
-
-    # Nausea episode in August should NOT be included
-    nausea_dates = [
-        s["episode_date"] for s in zone["symptoms_during"]
-        if s["symptom_name"] == "Nausea"
-    ]
-    assert "2024-08-01" not in nausea_dates
+def test_only_what_has_to_do_with_one_of_the_two_stands_beside_a_pair():
+    """Everything somebody logged in those years stood there: "Symptoms during overlap: 42" under each pair."""
+    linked = _symptom("Stomach pain", [("2024-04-15", "mid"), ("2024-05-15", "high"), ("2024-08-01", "low")])
+    for episode in linked["episodes"]:
+        episode["linked_medication_id"] = "ibuprofen"
+    noted = _symptom("Nosebleed", [("2024-04-20", "low")])
+    noted["episodes"][0]["description"] = "Since the new warfarin dose"
+    assert _during([linked, noted, _symptom("Bruising", [("2024-05-10", "high")]), _symptom("Earache", [("2024-05-11", "mid")])]) == {
+        "Stomach pain": "linked by you to Ibuprofen: twice, Apr 15, 2024 to May 15, 2024, the newest strong",
+        "Nosebleed": "your note names Warfarin: Apr 20, 2024, mild",
+        "Bruising": "on the app's list of side effects of Warfarin: May 10, 2024, strong",
+    }
 
 
 def test_symptom_no_episodes_during_overlap():

@@ -1414,7 +1414,7 @@ var InteractionTimeline = {
         if (zones.length === 0) {
             var empty = document.createElement("div");
             empty.className = "traj-empty";
-            empty.textContent = "No overlapping medications with known interactions were found. This is good news!";
+            empty.textContent = "The app's sources name nothing about taking your medicines together. That doesn't mean there is nothing to know.";
             content.appendChild(empty);
             overlay.appendChild(content);
             document.body.appendChild(overlay);
@@ -1734,7 +1734,7 @@ var InteractionTimeline = {
         var descText = zone.duration_days + " days overlap";
         if (zone.symptoms_during && zone.symptoms_during.length > 0) {
             descText += " \u2022 " + zone.symptoms_during.length + " symptom" +
-                (zone.symptoms_during.length > 1 ? "s" : "") + " during period";
+                (zone.symptoms_during.length > 1 ? "s" : "") + " logged with one of the two";
         }
         if (zone.pgx_flags && zone.pgx_flags.length > 0) {
             descText += " \u2022 PGx flag";
@@ -1833,15 +1833,14 @@ var InteractionTimeline = {
             sympH5.style.fontSize = "13px";
             sympH5.style.fontWeight = "600";
             sympH5.style.color = "var(--text-primary)";
-            sympH5.textContent = "Symptoms During Overlap";
+            sympH5.textContent = "Logged in That Time";
             panel.appendChild(sympH5);
 
             for (var si = 0; si < zone.symptoms_during.length; si++) {
                 var symp = zone.symptoms_during[si];
                 var sympDiv = document.createElement("div");
                 sympDiv.className = "interaction-symptom";
-                sympDiv.textContent = symp.symptom_name + " \u2014 " +
-                    symp.intensity + " \u2014 " + symp.episode_date;
+                sympDiv.textContent = symp.symptom_name + " (" + symp.why + "): " + symp.when;
                 panel.appendChild(sympDiv);
             }
         }
@@ -1877,13 +1876,8 @@ var InteractionTimeline = {
         // Doctor discussion guide
         var discuss = document.createElement("div");
         discuss.className = "interaction-discuss";
-        var discussText = "Discuss with your doctor: you are taking " +
-            zone.med_a + " and " + zone.med_b + " simultaneously";
-        if (zone.is_active) {
-            discussText += " and they currently overlap";
-        }
-        discussText += ". Your doctor should review whether this combination is appropriate for your situation.";
-        discuss.textContent = discussText;
+        discuss.textContent = "Ask your doctor: I " + (zone.is_active ? "take " : "took ") + zone.med_a + " and " +
+            zone.med_b + " together. Is there anything we should watch for?";
         panel.appendChild(discuss);
 
         document.body.appendChild(backdrop);

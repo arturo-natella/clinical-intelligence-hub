@@ -16,6 +16,8 @@ import logging
 from datetime import date, timedelta
 from typing import Optional
 
+from src.report.treatment_response import logged_with
+
 logger = logging.getLogger("CIH-InteractionTimeline")
 
 # ── Static Fallback Interaction Table ─────────────────────────
@@ -346,7 +348,7 @@ class InteractionTimelineAnalyzer:
                     overlap_start, overlap_end,
                     duration_days,
                     interaction: {description, severity, mechanism, source},
-                    symptoms_during: [{symptom_name, episode_date, severity}],
+                    symptoms_during: [{symptom_name, why, when}],
                     pgx_flags: [{gene, variant, impact, source}],
                 }],
                 interaction_summary: str,
@@ -365,9 +367,6 @@ class InteractionTimelineAnalyzer:
                 "interaction_summary": "Fewer than 2 medications on file. No interaction analysis needed.",
                 "pharmacogenomic_flags": [],
             }
-
-        # Parse symptom episodes into a flat date-indexed list
-        symptom_episodes = self._flatten_symptoms(symptoms)
 
         # Parse genetic variants
         pgx_map = self._build_pgx_map(genetics)
@@ -397,9 +396,8 @@ class InteractionTimelineAnalyzer:
             if interaction is None:
                 continue
 
-            # Correlate symptoms during overlap
-            symptoms_during = self._correlate_symptoms(
-                overlap_start, overlap_end, symptom_episodes
+            symptoms_during = logged_with(
+                symptoms, (med_a["display_name"], med_b["display_name"]), overlap_start, overlap_end
             )
 
             # Check PGx flags for both medications
@@ -624,63 +622,6 @@ class InteractionTimelineAnalyzer:
             }
 
         return index
-
-    # ── Symptom Correlation ───────────────────────────────────
-
-    def _flatten_symptoms(self, symptoms: list[dict]) -> list[dict]:
-        """
-        Flatten nested symptom data into a list of episode dicts
-        with date, name, and severity.
-        """
-        flat = []
-
-        for symptom in symptoms:
-            name = (
-                symptom.get("symptom_name")
-                or symptom.get("name")
-                or ""
-            ).strip()
-            if not name:
-                continue
-
-            episodes = symptom.get("episodes", [])
-            for ep in episodes:
-                ep_date = self._parse_date(ep.get("episode_date"))
-                if ep_date is None:
-                    continue
-
-                intensity = ep.get("intensity", "mid")
-                if isinstance(intensity, dict):
-                    intensity = intensity.get("value", "mid")
-
-                flat.append({
-                    "symptom_name": name,
-                    "episode_date": ep_date,
-                    "intensity": str(intensity),
-                })
-
-        return flat
-
-    def _correlate_symptoms(
-        self,
-        overlap_start: date,
-        overlap_end: date,
-        symptom_episodes: list[dict],
-    ) -> list[dict]:
-        """Find symptom episodes that occurred during the overlap period."""
-        correlated = []
-
-        for ep in symptom_episodes:
-            if overlap_start <= ep["episode_date"] <= overlap_end:
-                correlated.append({
-                    "symptom_name": ep["symptom_name"],
-                    "episode_date": str(ep["episode_date"]),
-                    "intensity": ep["intensity"],
-                })
-
-        # Sort by date
-        correlated.sort(key=lambda x: x["episode_date"])
-        return correlated
 
     # ── Pharmacogenomic Context ───────────────────────────────
 

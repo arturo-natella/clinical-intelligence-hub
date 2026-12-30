@@ -12,10 +12,11 @@ the number of entries in a symptom log doesn't say how well somebody gets along 
 import re
 from datetime import date, timedelta
 
+from src.analysis.side_effect_scorer import COMMON_SIDE_EFFECTS
 from src.report.lab_charts import measured_on, series
 from src.report.one_axis import (
-    _STRENGTH, _acts_on, _count, _day, _full, _key, _listing, _medicines, _off, _span, _unit, _when, _words, dosed_by_kidneys,
-    is_kidney_value,
+    _STRENGTH, _acts_on, _count, _day, _full, _key, _known, _listing, _medicines, _off, _same_symptom, _span, _unit, _when,
+    _words, dosed_by_kidneys, is_kidney_value,
 )
 from src.standardization.record_categories import matches_test, number_text
 
@@ -125,35 +126,67 @@ def _names(note, med) -> bool:
     return False
 
 
-def _felt(symptoms, med, today) -> list:
-    """(newest day, its strength, symptom, linked, text) for what the person logged with this medicine, newest first.
-
-    An entry counts when the person linked it to the medicine, or when the note names it.
-    """
+def _logged(symptoms, start, end) -> dict:
+    """symptom -> its entries of that time, oldest first: (day, strength, note, medicine it was linked to)."""
     rows = {}
     for symptom in symptoms or []:
         name = str(symptom.get("symptom_name") or symptom.get("name") or "").strip()
         for episode in symptom.get("episodes") or []:
             day = _day(episode.get("episode_date"))
-            note = ". ".join(str(episode[field]).strip(" .") for field in ("description", "triggers") if episode.get(field))
-            linked = _key(episode.get("linked_medication_id")) in med["known_as"]
-            if name and day and day <= today and (linked or _names(note, med)):
-                rows.setdefault(name, []).append((day, str(episode.get("intensity") or "").lower(), note, linked))
+            if name and day and start <= day <= end:
+                note = ". ".join(str(episode[field]).strip(" .") for field in ("description", "triggers") if episode.get(field))
+                rows.setdefault(name, []).append(
+                    (day, str(episode.get("intensity") or "").lower(), note, _key(episode.get("linked_medication_id"))))
+    return {name: sorted(entries, key=lambda entry: entry[0]) for name, entries in rows.items()}
+
+
+def when_logged(entries) -> str:
+    """"twice, Aug 2, 2024 to Aug 30, 2025, the newest strong"."""
+    first, (last, strength) = entries[0][0], entries[-1][:2]
+    word = _STRENGTH.get(strength, (0, ""))[1]
+    if len(entries) == 1:
+        return _full(last) + (f", {word}" if word else "")
+    return (f"{'twice' if len(entries) == 2 else _count(len(entries))}, {_full(first)} to {_full(last)}"
+            + (f", the newest {word}" if word else ""))
+
+
+def _felt(symptoms, med, today) -> list:
+    """(newest day, its strength, symptom, linked, text) for what the person logged with this medicine, newest first.
+
+    An entry counts when the person linked it to the medicine, or when the note names it.
+    """
     found = []
-    for name, entries in rows.items():
-        entries.sort(key=lambda entry: entry[0])
-        (first, *_), (last, strength, _, _) = entries[0], entries[-1]
-        linked = any(entry[3] for entry in entries)
-        word = _STRENGTH.get(strength, (0, ""))[1]
-        text = "linked by you: " if linked else "your note names it: "
-        if len(entries) == 1:
-            text += _full(last) + (f", {word}" if word else "")
-        else:
-            text += (f"{'twice' if len(entries) == 2 else _count(len(entries))}, {_full(first)} to {_full(last)}"
-                     + (f", the newest {word}" if word else ""))
+    for name, entries in _logged(symptoms, date.min, today).items():
+        entries = [entry for entry in entries if entry[3] in med["known_as"] or _names(entry[2], med)]
+        if not entries:
+            continue
+        linked = any(entry[3] in med["known_as"] for entry in entries)
         said = next((note for _, _, note, _ in reversed(entries) if note), "")
-        found.append((last, strength, name, linked, text + (f". “{said}”" if said else "")))
+        text = f"{'linked by you' if linked else 'your note names it'}: {when_logged(entries)}" + (f". “{said}”" if said else "")
+        found.append((*entries[-1][:2], name, linked, text))
     return sorted(found, key=lambda row: row[0], reverse=True)
+
+
+def logged_with(symptoms, names, start, end) -> list:
+    """What was logged while these medicines were taken together and has to do with one of them.
+
+    A symptom counts when it was linked to one of them, when a note names one, or when it is on the
+    app's list of side effects of one. Whatever else came up in those years says nothing about them.
+    """
+    medicines, found = [{"name": name, "known_as": {_key(name)}} for name in names], []
+    for symptom, entries in _logged(symptoms, start, end).items():
+        for rank, (why, fits) in enumerate((
+                ("linked by you to", lambda med, entry: entry[3] in med["known_as"]),
+                ("your note names", lambda med, entry: _names(entry[2], med)),
+                ("on the app's list of side effects of",
+                 lambda med, entry: any(_same_symptom(symptom, effect) for effect in _known(med, COMMON_SIDE_EFFECTS) or ())))):
+            of = [med for med in medicines if any(fits(med, entry) for entry in entries)]
+            if of:
+                mine = [entry for entry in entries if any(fits(med, entry) for med in of)]
+                found.append((rank, -mine[-1][0].toordinal(), {
+                    "symptom_name": symptom, "why": f"{why} {_listing([med['name'] for med in of])}", "when": when_logged(mine)}))
+                break
+    return [item for _, _, item in sorted(found, key=lambda row: row[:2])]
 
 
 def _since(med) -> str:
