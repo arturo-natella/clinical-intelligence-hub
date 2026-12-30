@@ -14,7 +14,7 @@ import re
 from typing import Optional
 
 _DASH = r"\-" "\u2010\u2011\u2013\u2014\u2212~"
-_NUMBER = r"(?:\d+(?:[.,]\d+)*|\.\d+)"
+_NUMBER = r"(?:\d+(?:[.,]\d+)*|(?<![a-z\d])\.\d+)"  # "Ref.70" is 70, not .70
 # A number stands on its own: not inside a longer one, a day or a phone number.
 _START = rf"(?<!\d)(?<!\d[.,/:{_DASH}])"
 _END = rf"(?!\d|[.,/:{_DASH}]\d)"
