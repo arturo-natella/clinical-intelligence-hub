@@ -1363,18 +1363,17 @@ var Symptoms = {
             sevSection.style.cssText = "margin-bottom:18px;";
             var sevLine = document.createElement("div");
             sevLine.style.cssText = "font-size:14px; color:var(--text-primary); margin-bottom:4px;";
-            sevLine.textContent = Symptoms._episodes(severity.total) + " logged — "
-                + severity.high + " strong, " + severity.mid + " moderate, "
-                + severity.low + " mild.";
+            sevLine.textContent = Symptoms._episodes(severity.total) + " logged: "
+                + severity.high + " strong, " + severity.mid + " moderate, " + severity.low + " mild"
+                + (severity.unrated ? ", " + severity.unrated + " without a rating." : ".");
             sevSection.appendChild(sevLine);
             var trendLine = document.createElement("div");
             trendLine.style.cssText = "font-size:13px; color:var(--text-muted);";
-            var trendWords = {
-                worsening: "Recent episodes have been stronger than earlier ones.",
-                improving: "Recent episodes have been milder than earlier ones.",
-                stable: "Intensity has held fairly steady over time."
-            };
-            trendLine.textContent = trendWords[severity.trend] || "";
+            trendLine.textContent = {
+                stronger: "Later entries were rated stronger than earlier ones.",
+                milder: "Later entries were rated milder than earlier ones.",
+                same: "Later entries were rated about as strong as earlier ones."
+            }[severity.strength] || "";
             sevSection.appendChild(trendLine);
             container.appendChild(sevSection);
         }

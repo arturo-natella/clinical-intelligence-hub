@@ -48,6 +48,24 @@ YESNO_THRESHOLDS = {
 }
 
 
+STRENGTHS = {"high": 3, "mid": 2, "low": 1}
+
+
+def strength_over_time(episodes: list) -> Optional[str]:
+    """Whether the later entries were rated "stronger" or "milder" than the earlier ones, or the "same".
+
+    An entry without a day or a rating doesn't count; under four that do, there is nothing to compare (None).
+    """
+    rated = [(SymptomAnalytics._parse_date(entry.get("episode_date")), STRENGTHS.get(str(entry.get("intensity")).lower()))
+             for entry in episodes]
+    levels = [level for _, level in sorted((pair for pair in rated if all(pair)), key=lambda pair: pair[0])]
+    if len(levels) < 4:
+        return None
+    half = len(levels) // 2
+    change = sum(levels[half:]) / (len(levels) - half) - sum(levels[:half]) / half
+    return "stronger" if change > 0.3 else "milder" if change < -0.3 else "same"
+
+
 PARTS_OF_DAY = ["morning", "afternoon", "evening", "night"]
 
 
@@ -410,23 +428,20 @@ class SymptomAnalytics:
                 result.append({
                     "symptom_name": name,
                     "symptom_id": s.get("symptom_id", ""),
-                    "high": 0, "mid": 0, "low": 0,
+                    "high": 0, "mid": 0, "low": 0, "unrated": 0,
                     "total": 0,
-                    "trend": "stable",
+                    "strength": None,
                 })
                 continue
 
             counts = {"high": 0, "mid": 0, "low": 0}
             for ep in episodes:
-                sev = (ep.get("intensity") or "mid").lower()
+                sev = str(ep.get("intensity")).lower()
                 if sev in counts:
                     counts[sev] += 1
 
-            total = sum(counts.values())
-            pcts = {k: round(v / total * 100, 1) if total else 0 for k, v in counts.items()}
-
-            # Trend: compare last 5 episodes to first 5
-            trend = self._compute_intensity_trend(episodes)
+            rated = sum(counts.values())
+            pcts = {k: round(v / rated * 100, 1) if rated else 0 for k, v in counts.items()}
 
             result.append({
                 "symptom_name": name,
@@ -434,39 +449,15 @@ class SymptomAnalytics:
                 "high": counts["high"],
                 "mid": counts["mid"],
                 "low": counts["low"],
-                "total": total,
+                "unrated": len(episodes) - rated,
+                "total": len(episodes),
                 "pct_high": pcts["high"],
                 "pct_mid": pcts["mid"],
                 "pct_low": pcts["low"],
-                "trend": trend,
+                "strength": strength_over_time(episodes),
             })
 
         return result
-
-    def _compute_intensity_trend(self, episodes: list) -> str:
-        """Compare recent vs earlier intensity."""
-        sev_map = {"high": 3, "mid": 2, "low": 1}
-        dated = []
-        for ep in episodes:
-            d = self._parse_date(ep.get("episode_date"))
-            sev = sev_map.get((ep.get("intensity") or "mid").lower(), 2)
-            if d:
-                dated.append((d, sev))
-
-        if len(dated) < 4:
-            return "stable"
-
-        dated.sort(key=lambda x: x[0])
-        half = len(dated) // 2
-        first_avg = sum(s for _, s in dated[:half]) / half
-        second_avg = sum(s for _, s in dated[half:]) / (len(dated) - half)
-
-        diff = second_avg - first_avg
-        if diff > 0.3:
-            return "worsening"
-        elif diff < -0.3:
-            return "improving"
-        return "stable"
 
     # ── 7. Episode Timeline ───────────────────────────────────
 

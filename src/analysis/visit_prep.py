@@ -15,12 +15,13 @@ Can produce on-screen JSON or a formatted Word doc for printing.
 
 import logging
 import json
+from collections import Counter
 from datetime import datetime, date, timedelta
 from pathlib import Path
 from typing import Optional
 
 from src.analysis.flag_questions import gaps_by_test, question_for_flag, question_for_gap
-from src.analysis.symptom_analytics import part_of_day, standout
+from src.analysis.symptom_analytics import STRENGTHS, part_of_day, standout, strength_over_time
 from src.local_llm import call_local_text_model
 from src.standardization.record_categories import (
     is_flagged,
@@ -87,12 +88,12 @@ class VisitPrepGenerator:
     # ── Section 2: Recent Symptoms ───────────────────────
 
     def _recent_symptoms(self, timeline: dict, days: int = 30) -> list:
-        """Symptoms from the last N days, sorted by severity."""
+        """Symptoms from the last N days with the strength of their entries, the strongest first."""
         symptoms = timeline.get("symptoms", [])
         cutoff = (date.today() - timedelta(days=days)).isoformat()
         result = []
 
-        severity_order = {"high": 0, "mid": 1, "low": 2}
+        strengths = ("high", "strong"), ("mid", "moderate"), ("low", "mild"), (None, "without a rating")
 
         for sym in symptoms:
             recent_episodes = []
@@ -102,12 +103,11 @@ class VisitPrepGenerator:
                     recent_episodes.append(ep)
 
             if recent_episodes:
-                # Compute dominant intensity
-                sev_counts = {"high": 0, "mid": 0, "low": 0}
-                for ep in recent_episodes:
-                    sev = ep.get("intensity", "mid")
-                    sev_counts[sev] = sev_counts.get(sev, 0) + 1
-                dominant = max(sev_counts, key=sev_counts.get)
+                rated = Counter(ep.get("intensity") if ep.get("intensity") in STRENGTHS else None
+                                for ep in recent_episodes)
+                said = [(rated[level], word) for level, word in strengths if rated[level]]
+                entries = (f"1 entry, {said[0][1]}" if len(recent_episodes) == 1 else
+                           f"{len(recent_episodes)} entries: " + ", ".join(f"{count} {word}" for count, word in said))
 
                 # Collect counter stats
                 counter_stats = self._compute_counter_stats_for_symptom(sym)
@@ -116,13 +116,13 @@ class VisitPrepGenerator:
                     "name": sym.get("symptom_name", "Unknown"),
                     "episode_count": len(recent_episodes),
                     "total_episodes": len(sym.get("episodes", [])),
-                    "dominant_severity": dominant,
+                    "entries": entries,
+                    "strongest": max((STRENGTHS.get(level, 0) for level in rated), default=0),
                     "counter_stats": counter_stats,
                     "latest_episode": recent_episodes[-1] if recent_episodes else None,
                 })
 
-        # Sort by severity (high first)
-        result.sort(key=lambda x: severity_order.get(x["dominant_severity"], 9))
+        result.sort(key=lambda symptom: -symptom["strongest"])
         return result
 
     # ── Section 3: Flagged Labs ──────────────────────────
@@ -319,40 +319,9 @@ class VisitPrepGenerator:
             if not episodes:
                 continue
 
-            # Frequency: episodes per week (last 4 weeks)
+            # Counted, not turned into a rate: one entry is no "0.2 a week"
             four_weeks_ago = (date.today() - timedelta(days=28)).isoformat()
-            recent = [
-                e for e in episodes
-                if (e.get("episode_date") or "") >= four_weeks_ago
-            ]
-            freq_per_week = round(len(recent) / 4, 1) if recent else 0
-
-            # Severity trend: compare first half vs second half
-            sorted_eps = sorted(
-                episodes,
-                key=lambda e: e.get("episode_date") or "",
-            )
-            sev_map = {"high": 3, "mid": 2, "low": 1}
-
-            if len(sorted_eps) >= 4:
-                mid = len(sorted_eps) // 2
-                first_avg = sum(
-                    sev_map.get(e.get("intensity"), 2)
-                    for e in sorted_eps[:mid]
-                ) / mid
-                second_avg = sum(
-                    sev_map.get(e.get("intensity"), 2)
-                    for e in sorted_eps[mid:]
-                ) / (len(sorted_eps) - mid)
-
-                if second_avg > first_avg + 0.3:
-                    trend = "worsening"
-                elif second_avg < first_avg - 0.3:
-                    trend = "improving"
-                else:
-                    trend = "stable"
-            else:
-                trend = "insufficient_data"
+            recent = len([e for e in episodes if (e.get("episode_date") or "") >= four_weeks_ago])
 
             # Time-of-day clustering
             tod_counts = {}
@@ -365,8 +334,9 @@ class VisitPrepGenerator:
             patterns.append({
                 "name": sym.get("symptom_name", ""),
                 "total_episodes": len(episodes),
-                "freq_per_week": freq_per_week,
-                "intensity_trend": trend,
+                "last_four_weeks": f"{recent} entr{'y' if recent == 1 else 'ies'}" if recent else "none logged",
+                "strength": {"stronger": "Later entries stronger", "milder": "Later entries milder",
+                             "same": "About the same"}.get(strength_over_time(episodes), "Too few entries"),
                 "peak_time_of_day": peak_time,
             })
 
@@ -551,8 +521,7 @@ class VisitPrepGenerator:
             for sym in symptoms:
                 p = doc.add_paragraph()
                 run = p.add_run(
-                    f"{sym['name']} — {_episodes(sym['episode_count'])}, "
-                    f"severity: {sym['dominant_severity'].upper()}"
+                    f"{sym['name']} — {sym['entries']}"
                 )
                 run.bold = True
 
@@ -686,20 +655,14 @@ class VisitPrepGenerator:
             table.style = "Light Grid Accent 1"
             hdr = table.rows[0].cells
             hdr[0].text = "Symptom"
-            hdr[1].text = "Frequency"
-            hdr[2].text = "Trend"
-            hdr[3].text = "Peak Time"
+            hdr[1].text = "Last 4 weeks"
+            hdr[2].text = "Strength"
+            hdr[3].text = "Most often at"
             for pat in patterns:
                 row = table.add_row().cells
                 row[0].text = pat.get("name", "")
-                row[1].text = f"{pat.get('freq_per_week', 0)}/week"
-                trend_label = {
-                    "worsening": "↑ Worsening",
-                    "improving": "↓ Improving",
-                    "stable": "→ Stable",
-                    "insufficient_data": "— Too few episodes",
-                }.get(pat.get("intensity_trend", ""), "—")
-                row[2].text = trend_label
+                row[1].text = pat.get("last_four_weeks", "")
+                row[2].text = pat.get("strength", "")
                 row[3].text = (pat.get("peak_time_of_day") or "—").capitalize()
 
         # Disclaimer

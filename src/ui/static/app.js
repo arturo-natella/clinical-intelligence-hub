@@ -3599,10 +3599,9 @@ var App = {
         // Section: Patterns
         var patterns = data.patterns || [];
         if (patterns.length > 0) {
-            var tl = {"worsening": "\u2191 Worsening", "improving": "\u2193 Improving", "stable": "\u2192 Stable", "insufficient_data": "Too few entries"};
             container.appendChild(
-                self._vpTable("Symptom Patterns", ["Symptom", "Last 4 weeks", "Trend", "Most often at"],
-                    patterns.map(function(p) { return [p.name, p.freq_per_week ? p.freq_per_week + " a week" : "", tl[p.intensity_trend], clockText(p.peak_time_of_day)]; }))
+                self._vpTable("Symptom Patterns", ["Symptom", "Last 4 weeks", "Strength", "Most often at"],
+                    patterns.map(function(p) { return [p.name, p.last_four_weeks, p.strength, clockText(p.peak_time_of_day)]; }))
             );
         }
 
@@ -3649,8 +3648,7 @@ var App = {
             n.textContent = s.name;
             row.appendChild(n);
             var info = document.createElement("span");
-            info.textContent = " \u2014 " + s.episode_count + (s.episode_count === 1 ? " entry, " : " entries, mostly ")
-                + (SymptomLandscape.STRENGTH[s.dominant_severity] || s.dominant_severity).toLowerCase();
+            info.textContent = " \u2014 " + s.entries;
             row.appendChild(info);
             card.appendChild(row);
             var cs = s.counter_stats || [];
