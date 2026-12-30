@@ -25,6 +25,7 @@ from src.analysis.flag_questions import (
     unmarked_outside, with_critical_notes,
 )
 from src.analysis.interaction_timeline import medicine_pairs, question_for_pair
+from src.analysis.since_last_visit import as_text, front_sheet
 from src.analysis.symptom_analytics import STRENGTHS, claim_ratings, part_of_day, standout, strength_over_time
 from src.local_llm import call_local_text_model
 from src.standardization.record_categories import (
@@ -51,8 +52,11 @@ class VisitPrepGenerator:
     def __init__(self, api_key: str = None):
         self._api_key = api_key
 
-    def generate(self, profile_data: dict) -> dict:
-        """Return structured visit prep with all sections as JSON."""
+    def generate(self, profile_data: dict, since: Optional[str] = None) -> dict:
+        """Return structured visit prep with all sections as JSON.
+
+        `since` is the day the front sheet starts from; without it one is suggested.
+        """
         timeline = profile_data.get("clinical_timeline", {})
         analysis = profile_data.get("analysis", {})
         demographics = profile_data.get("demographics", {})
@@ -70,6 +74,23 @@ class VisitPrepGenerator:
 
         # Local narrative summary (optional)
         sections["narrative"] = self._generate_narrative(sections)
+
+        # After the narrative, so what the local model is given stays as it was.
+        # A sheet that fails is reported as failed, and the rest of the page stands.
+        try:
+            sheet = front_sheet(profile_data, since)
+            asked = [self._question_text(q) for q in sections["questions"]]
+            sections["front_sheet"] = {**as_text(sheet, [text for text in asked if text]),
+                                       "start": sheet["start"], "choices": sheet["choices"]}
+            sections["front_sheet_error"] = False
+        except Exception as e:
+            # The type only: a message or traceback can carry text from a record.
+            logger.error(
+                "Front sheet failed; Visit Prep is returned without it (error_type=%s)",
+                type(e).__name__,
+            )
+            sections["front_sheet"] = None
+            sections["front_sheet_error"] = True
 
         return sections
 
@@ -262,12 +283,17 @@ class VisitPrepGenerator:
             once.setdefault(str(question["question"]), question)
         return list(once.values())
 
+    @staticmethod
+    def _question_text(entry: dict) -> str:
+        """An entry's question is a text, or a record holding the text under `question`."""
+        question = entry["question"]
+        return str(question.get("question") or "") if isinstance(question, dict) else question
+
     def asked(self, profile_data: dict) -> set:
         """The text of every question the visit prep holds."""
         questions = self._questions_to_ask(
             profile_data.get("analysis") or {}, profile_data.get("clinical_timeline") or {}, profile_data)
-        return {str(q["question"].get("question") or "") if isinstance(q["question"], dict) else q["question"]
-                for q in questions}
+        return {self._question_text(q) for q in questions}
 
     # ── Section 5: Medication Review ─────────────────────
 
@@ -397,7 +423,8 @@ class VisitPrepGenerator:
             logger.error("python-docx not installed")
             raise
         from src.report.lab_charts import CONVERSATION_STARTER, add_lab_charts
-        from src.report.one_axis import add_one_axis, medicines_of
+        from src.report.one_axis import add_one_axis, has_page, medicines_of
+        from src.report.one_axis import sheet as chart_sheet
 
         doc = Document()
 
@@ -417,6 +444,40 @@ class VisitPrepGenerator:
         run.font.size = Pt(10)
         run.font.color.rgb = RGBColor(128, 128, 128)
         doc.add_paragraph(CONVERSATION_STARTER).alignment = WD_ALIGN_PARAGRAPH.CENTER
+
+        # The front sheet, on its own page(s). Its closing line is the sentence just above,
+        # so it is not printed again.
+        sheet = sections.get("front_sheet")
+        if sheet:
+            gray = RGBColor(128, 128, 128)
+
+            def tight(text="", before=0):
+                """A paragraph set close to the next, so a short sheet keeps to one page."""
+                p = doc.add_paragraph(text)
+                p.paragraph_format.space_before = Pt(before)
+                p.paragraph_format.space_after = Pt(2)
+                p.paragraph_format.line_spacing = 1.0
+                return p
+
+            doc.add_heading(sheet["title"], level=1)
+            tight().add_run(sheet["subtitle"]).font.color.rgb = gray
+            for section in sheet["sections"]:
+                tight(before=6).add_run(section["heading"]).bold = True
+                for line in section["lines"]:
+                    mark = {"out": "● ", "in": "○ "}.get(line["mark"], "")
+                    p = tight(mark + line["text"])
+                    if line["source"]:
+                        p.add_run(f"  {line['source']}").font.color.rgb = gray
+                if section.get("urgent"):
+                    tight().add_run(f"⚠ {section['note']}").bold = True
+                elif section["note"]:
+                    tight().add_run(section["note"]).font.color.rgb = gray
+            # The chart's page is named only when this file holds it (see Section 3b).
+            chart, records = sheet.get("chart"), sections.get("timeline") or {}
+            if chart and has_page(chart_sheet(records, readings=sections.get("readings") or ())):
+                tight(before=6).add_run(chart["heading"]).bold = True
+                tight(chart["print"])
+            doc.add_page_break()
 
         # Narrative (if available)
         narrative = sections.get("narrative")

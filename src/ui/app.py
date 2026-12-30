@@ -4233,12 +4233,14 @@ def symptom_analytics_insights():
 
 # ── Visit Prep ─────────────────────────────────────────────────
 
-def _visit_prep_sections(generator) -> dict:
+def _visit_prep_sections(generator, since=None) -> dict:
     """The sections for the page and the Word file, each question as its text.
 
     A saved question is a text, or a record that holds the text with its reason.
+    `since` is the day the front sheet starts from; anything but a text counts as none.
     """
-    sections = generator.generate(_profile_data or {})
+    chosen = {"since": since} if isinstance(since, str) else {}
+    sections = generator.generate(_profile_data or {}, **chosen)
     for entry in sections.get("questions", []):
         if isinstance(entry["question"], dict):
             entry["question"] = entry["question"].get("question") or ""
@@ -4257,7 +4259,9 @@ def visit_prep():
         from src.report.lab_charts import MAX_CHARTS, series
         from src.report.one_axis import MAX_CARDS, has_page, sheet
 
-        sections = _visit_prep_sections(VisitPrepGenerator())
+        body = request.get_json(silent=True)
+        since = body.get("since") if isinstance(body, dict) else None
+        sections = _visit_prep_sections(VisitPrepGenerator(), since)
         timeline = (_profile_data or {}).get("clinical_timeline") or {}
         data = sheet(timeline)
         cards = {card["name"] for card in data["cards"][:MAX_CARDS] if card["points"]} if has_page(data) else set()
@@ -4280,7 +4284,7 @@ def visit_prep_download():
         from src.report.one_axis import readings_of
 
         generator = VisitPrepGenerator()
-        sections = _visit_prep_sections(generator)
+        sections = _visit_prep_sections(generator, request.args.get("since"))
 
         REPORTS_DIR.mkdir(parents=True, exist_ok=True)
         sections["timeline"] = (_profile_data or {}).get("clinical_timeline") or {}
