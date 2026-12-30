@@ -21,6 +21,8 @@ import logging
 from datetime import date, datetime, timedelta
 from typing import Optional
 
+from src.analysis.diagnostic_engine.pharmacogenomics import gene_result_types
+
 logger = logging.getLogger("CIH-SideEffectScorer")
 
 
@@ -956,7 +958,7 @@ class SideEffectScorer:
 
         for variant in genetics:
             gene = (variant.get("gene") or "").upper()
-            if not gene:
+            if not gene or not gene_result_types(variant):
                 continue
 
             # Check direct gene-drug pair

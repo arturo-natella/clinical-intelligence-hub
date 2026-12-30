@@ -105,8 +105,8 @@ var PgxMap = {
                 }
             } else {
                 var safeStat = document.createElement("span");
-                safeStat.className = "pgx-summary-stat pgx-stat-safe";
-                safeStat.textContent = "No collisions detected";
+                safeStat.className = "pgx-summary-stat";
+                safeStat.textContent = "Nothing on this app's list";
                 summaryBar.appendChild(safeStat);
             }
 
@@ -250,14 +250,15 @@ var PgxMap = {
         // Action
         var actionEl = document.createElement("div");
         actionEl.className = "pgx-detail-action";
-        actionEl.textContent = "Recommended action: " + edge.action;
+        actionEl.textContent = "To talk about with your doctor: " + edge.action;
         panel.appendChild(actionEl);
 
-        // Reassurance
-        var reassure = document.createElement("div");
-        reassure.className = "pgx-reassure";
-        reassure.textContent = "This finding will be included in your doctor visit printout with the full context your doctor needs.";
-        panel.appendChild(reassure);
+        if (edge.question) {
+            var ask = document.createElement("div");
+            ask.className = "pgx-reassure";
+            ask.textContent = "Ask your doctor: “" + edge.question + "” It's in your printout too.";
+            panel.appendChild(ask);
+        }
     },
 
     _showGeneDetail: function(gene, edges, nodeLookup) {
@@ -297,7 +298,7 @@ var PgxMap = {
         if (geneEdges.length === 0) {
             var safeMsg = document.createElement("div");
             safeMsg.className = "pgx-detail-safe";
-            safeMsg.textContent = "No collisions with your current medications. This gene was tested and your medications are compatible.";
+            safeMsg.textContent = "This app's list has nothing about this gene and the medicines you take. That doesn't mean it can't matter for them: ask your doctor or pharmacist.";
             panel.appendChild(safeMsg);
         } else {
             var collTitle = document.createElement("div");
@@ -357,7 +358,7 @@ var PgxMap = {
         if (drugEdges.length === 0) {
             var safeMsg = document.createElement("div");
             safeMsg.className = "pgx-detail-safe";
-            safeMsg.textContent = "No genetic interactions detected for this medication based on your tested genes.";
+            safeMsg.textContent = "This app's list has nothing about this medicine and your gene results. That doesn't mean they can't matter for it: ask your doctor or pharmacist.";
             panel.appendChild(safeMsg);
         } else {
             var collTitle = document.createElement("div");

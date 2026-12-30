@@ -19,6 +19,7 @@ from functools import lru_cache
 
 from src.analysis.anomaly_investigator import AnomalyInvestigator
 from src.analysis.med_lab_mapping import MED_LAB_EFFECTS, acts_on
+from src.analysis.diagnostic_engine.pharmacogenomics import gene_result_types
 from src.analysis.side_effect_scorer import COMMON_SIDE_EFFECTS, GENE_DRUG_RISK
 from src.models import is_negated_status
 from src.report.lab_charts import MIN_DAYS, _ticks as value_ticks, limits, measured_on, series
@@ -366,7 +367,7 @@ def _genes(timeline, med) -> list:
         gene, form = str(entry.get("gene") or "").upper(), str(entry.get("phenotype") or "")
         risk = next((text for (pair, drug), text in GENE_DRUG_RISK.items()
                      if pair == gene and any(_within(name, drug) for name in med["known_as"])), None)
-        if risk and not re.search(r"\b(normal|typical|extensive)\b", form, re.I):
+        if risk and gene_result_types(entry):
             result = ", ".join(part for part in (f"{gene} {entry.get('variant') or ''}".strip(), form) if part)
             found.append({"medicine": med["name"], "gene": gene, "text": f"{result}: {entry.get('implications') or risk}"})
     return found

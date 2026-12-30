@@ -1106,8 +1106,10 @@ _SAMPLE_ILLNESS = {
                      "status": "discontinued", "start_date": "2025-11-08", "end_date": "2025-11-15",
                      "prescriber": "Dr. Elena Vasquez", "reason": "Acute bronchitis"}],
 }
-# Two of the sample's gene texts say more than the gene test does.
+# Some of the sample's gene texts say more than the gene test does.
 _SAMPLE_GENE_TEXTS = {
+    "SLCO1B1": "One copy of the variant: decreased function. Statins can stay in the blood longer. The CPIC guideline allows up to 40 mg of atorvastatin to start with; the result is no reason to stop a statin.",
+    "SLC22A1": "One copy of the variant. This transporter helps bring metformin into the liver. Whether the variant changes how well metformin works isn't settled.",
     "ACE": "One copy of each form (I/D). ACE activity is usually in the middle range. Whether that changes the right dose of an ACE inhibitor isn't settled.",
     "MTHFR": "One copy of C677T. Folate is processed slightly more slowly. By itself this usually needs no treatment.",
 }
@@ -1158,7 +1160,7 @@ def _sample_to_open(today: date | None = None) -> dict:
                  "description": text, "linked_medication_id": medicine}
                 for i, (day, strength, text) in enumerate(episodes, 1)]})
     for gene in sample["clinical_timeline"]["genetics"]:
-        gene["implications"] = _SAMPLE_GENE_TEXTS.get(gene["gene"], gene["implications"])
+        gene["implications"] = gene["detail"] = _SAMPLE_GENE_TEXTS.get(gene["gene"], gene["implications"])
     # These quote trials and guidelines; the page and the report call them Reddit posts.
     sample["analysis"]["community_insights"] = [
         i for i in sample["analysis"]["community_insights"] if i.get("subreddit")]
@@ -1475,11 +1477,11 @@ def _build_demo_profile():
         },
         "analysis": {
             "flags": [
-                {"title": "HbA1c significantly above target", "severity": "critical", "category": "Lab Finding",
-                 "detail": "HbA1c 8.2% is well above the 7.0% ADA target (5.6% normal). It has come down from 9.4%, but is not at target yet.",
+                {"title": "HbA1c significantly above target", "severity": "high", "category": "Lab Finding",
+                 "detail": "HbA1c 8.2% is well above the 7.0% ADA target (5.6% normal). It came down from 9.4% in December 2024 to 7.8% in September 2025, and has gone up since.",
                  "evidence": [{"source": "Lab result", "date": "2025-12-01", "value": "HbA1c 8.2%"}]},
                 {"title": "Declining kidney function (eGFR trend)", "severity": "high", "category": "Trend Analysis",
-                 "detail": "eGFR dropped from 92 to 78 mL/min over 18 months (15% decline). Stage 2 CKD territory. Diabetes and high blood pressure are in the records too, and both are reasons to check the kidneys regularly.",
+                 "detail": "eGFR dropped from 92 to 78 mL/min over 18 months (15% decline). Diabetes and high blood pressure are in the records too, and both are reasons to check the kidneys regularly.",
                  "question_for_doctor": "My kidney filtration number has been declining for 18 months — should we adjust any of my medications or add kidney-protective treatment?",
                  "evidence": [{"source": "Lab trend", "date": "2025-12-01", "value": "eGFR 78 (was 92 in Jun 2024)"}]},
                 {"title": "LDL above diabetic target", "severity": "high", "category": "Lab Finding",
@@ -1487,22 +1489,22 @@ def _build_demo_profile():
                  "question_for_doctor": "My LDL cholesterol is still above target on my current statin — should we discuss a dose change or a different medication?",
                  "evidence": [{"source": "Lab result", "date": "2025-12-01", "value": "LDL 118 mg/dL"}]},
                 {"title": "Elevated triglycerides", "severity": "moderate", "category": "Lab Finding",
-                 "detail": "Triglycerides 195 mg/dL above 150 mg/dL reference range. Improving from 228 but still elevated. Part of metabolic syndrome picture.",
+                 "detail": "Triglycerides 195 mg/dL above 150 mg/dL reference range. Improving from 228 but still elevated.",
                  "evidence": [{"source": "Lab result", "date": "2025-12-01", "value": "TG 195 mg/dL"}]},
                 {"title": "Blood pressure above diabetic target", "severity": "moderate", "category": "Vital Sign",
                  "detail": "Systolic BP 138 mmHg exceeds the 130/80 mmHg target for diabetic patients. Improving trend (was 155 in March) but not at goal.",
                  "evidence": [{"source": "Vital signs", "date": "2025-12-01", "value": "SBP 138 mmHg"}]},
-                {"title": "Peripheral neuropathy progression", "severity": "moderate", "category": "Symptom Pattern",
+                {"title": "Tingling and numbness in the symptom log", "severity": "moderate", "category": "Symptom Pattern",
                  "detail": "Tingling in the feet is logged about once a month. Numbness in the hands is new in the log.",
                  "evidence": [{"source": "Symptom log", "date": "2025-12-01", "value": "5 episodes in 4 months"}]},
                 {"title": "Elevated hs-CRP — inflammatory marker", "severity": "moderate", "category": "Lab Finding",
-                 "detail": "hs-CRP 3.8 mg/L (reference <3.0) indicates elevated systemic inflammation. Associated with increased cardiovascular event risk.",
+                 "detail": "hs-CRP 3.8 mg/L (reference <3.0). It was drawn about three weeks after an acute bronchitis, and an infection can raise it for a while. A second test at a healthy time would tell more.",
                  "evidence": [{"source": "Lab result", "date": "2025-12-01", "value": "hs-CRP 3.8 mg/L"}]},
                 {"title": "HDL borderline low", "severity": "low", "category": "Lab Finding",
-                 "detail": "HDL 42 mg/dL, just above 40 mg/dL minimum. Target >50 for cardiovascular protection. Improving from 36.",
+                 "detail": "HDL 42 mg/dL, just above the 40 mg/dL below which it counts as low for men. It was 36 in January 2025.",
                  "evidence": [{"source": "Lab result", "date": "2025-12-01", "value": "HDL 42 mg/dL"}]},
                 {"title": "Mild hepatic steatosis on imaging", "severity": "low", "category": "Imaging Finding",
-                 "detail": "Fatty liver identified on abdominal ultrasound. Common in metabolic syndrome. Monitor ALT/AST trends.",
+                 "detail": "Fatty liver was seen on the abdominal ultrasound in June 2025. ALT and AST are the blood tests usually watched with it.",
                  "evidence": [{"source": "Imaging", "date": "2025-06-15", "value": "Abdominal US: mild steatosis"}]},
                 {"title": "Urine ACR not tested", "severity": "moderate", "category": "Monitoring Gap",
                  "missing_test": "Urine Albumin-to-Creatinine Ratio",
@@ -1516,19 +1518,19 @@ def _build_demo_profile():
                  "detail": "Annual monofilament and vibration testing recommended given peripheral neuropathy diagnosis."},
             ],
             "drug_gene_interactions": [
-                {"drug": "Metformin", "gene": "SLC22A1", "impact": "moderate", "severity": "moderate",
-                 "detail": "SLC22A1 rs622342 A/C variant reduces organic cation transporter 1 activity. Metformin hepatic uptake may be 20-30% lower. Consider monitoring response and dose optimization."},
-                {"drug": "Atorvastatin", "gene": "SLCO1B1", "impact": "high", "severity": "high",
-                 "detail": "SLCO1B1 rs4149056 T/C increases systemic statin exposure. 1.7x higher myopathy risk. CPIC recommends considering lower dose or alternative statin (e.g., rosuvastatin, pravastatin)."},
+                {"drug": "Metformin", "gene": "SLC22A1", "impact": "low", "severity": "low",
+                 "detail": "One copy of the SLC22A1 variant (rs622342 A/C). This transporter helps bring metformin into the liver. Whether the variant changes how well metformin works isn't settled."},
+                {"drug": "Atorvastatin", "gene": "SLCO1B1", "impact": "moderate", "severity": "moderate",
+                 "detail": "One copy of the SLCO1B1 variant (rs4149056 T/C): decreased function. Atorvastatin can stay in the blood longer. The CPIC guideline allows up to 40 mg to start with, the dose in these records, and asks to look out for muscle symptoms at that dose. The gene is no reason to stop or avoid a statin."},
             ],
             "drug_interactions": [
-                {"drug_a": "Metformin", "drug_b": "Insulin Glargine", "severity": "low",
+                {"drug_a": "Metformin", "drug_b": "Insulin Glargine", "source": "Sample data", "severity": "low",
                  "detail": "Additive hypoglycemic effect. Combined use is standard for T2DM but increases hypoglycemia risk. Ensure patient monitors blood glucose."},
-                {"drug_a": "Lisinopril", "drug_b": "Aspirin", "severity": "low",
+                {"drug_a": "Lisinopril", "drug_b": "Aspirin", "source": "Sample data", "severity": "low",
                  "detail": "NSAIDs/aspirin may reduce antihypertensive effect of ACE inhibitors. Low-dose aspirin 81mg has minimal impact."},
-                {"drug_a": "Metoprolol", "drug_b": "Insulin Glargine", "severity": "moderate",
+                {"drug_a": "Metoprolol", "drug_b": "Insulin Glargine", "source": "Sample data", "severity": "moderate",
                  "detail": "Beta-blockers may mask hypoglycemia symptoms (tachycardia, tremor). Patient should rely on other cues like sweating, hunger."},
-                {"drug_a": "Gabapentin", "drug_b": "Metformin", "severity": "low",
+                {"drug_a": "Gabapentin", "drug_b": "Metformin", "source": "Sample data", "severity": "low",
                  "detail": "Both renally cleared. With declining eGFR, monitor for gabapentin accumulation. Dose adjustment may be needed if eGFR drops below 60."},
             ],
             "cross_disciplinary": [
@@ -1557,7 +1559,7 @@ def _build_demo_profile():
                      "Triglycerides high, good cholesterol (HDL) low",
                      "Fatty liver found on imaging",
                  ],
-                 "question_for_doctor": "Several of my numbers are ones doctors look at for metabolic syndrome. Does that fit me? Could a GLP-1 medication like semaglutide help with the weight, blood sugar, and heart risk together instead of adding more separate medications?",
+                 "question_for_doctor": "Several of my numbers are ones doctors look at for metabolic syndrome. Does that fit me? Would a medicine like semaglutide be an option for my weight and blood sugar together, or do the changes in my eyes speak against it?",
                  "evidence_source": "NCEP ATP III Metabolic Syndrome Criteria, ADA/EASD Consensus Report, AASLD NAFLD Practice Guidelines",
                  "diagnostic_source": "AHA/NHLBI Scientific Statement on Metabolic Syndrome (Circulation 2005;112:2735-2752); ADA/EASD Consensus Report on T2DM Management (Diabetes Care 2022); AASLD Practice Guidance on NAFLD (Hepatology 2023)"},
                 {"title": "Eye changes and tingling feet", "severity": "moderate",
@@ -1578,7 +1580,7 @@ def _build_demo_profile():
                  "detail": "Recent RCTs show SGLT2 inhibitors reduce CKD progression by 30-40% and heart failure hospitalizations by 35% in T2DM patients with declining eGFR.",
                  "source": "CREDENCE/DAPA-CKD trials"},
                 {"title": "Statin-gene interaction awareness growing",
-                 "detail": "SLCO1B1 pharmacogenomic testing is increasingly recommended before high-dose statin therapy. Rosuvastatin or pravastatin have lower SLCO1B1 dependence.",
+                 "detail": "The guideline says which statin doses to start with when an SLCO1B1 result is known. The gene alone is no reason to stop or avoid a statin.",
                  "source": "CPIC Guideline 2022"},
                 {"title": "Continuous glucose monitoring improves HbA1c outcomes",
                  "detail": "CGM use in insulin-treated T2DM patients shows average 0.5-1.0% HbA1c reduction. Insurance coverage expanding in 2025.",
@@ -1593,7 +1595,7 @@ def _build_demo_profile():
                 {"title": "The Clinical Pharmacogenetics Implementation Consortium Guideline for SLCO1B1, ABCG2, and CYP2C9 genotypes and Statin-Associated Musculoskeletal Symptoms",
                  "authors": "Cooper-DeHoff RM et al", "journal": "Clinical pharmacology and therapeutics",
                  "year": 2022, "doi": "10.1002/cpt.2557", "pubmed_id": "35152405",
-                 "relevance": "Patient carries SLCO1B1 variant affecting atorvastatin metabolism"},
+                 "relevance": "Says which statin doses to start with when an SLCO1B1 result is known"},
                 {"title": "9. Pharmacologic Approaches to Glycemic Treatment: Standards of Care in Diabetes-2025",
                  "authors": "American Diabetes Association Professional Practice Committee", "journal": "Diabetes care",
                  "year": 2025, "doi": "10.2337/dc25-S009", "pubmed_id": "39651989",
@@ -1601,21 +1603,21 @@ def _build_demo_profile():
                 {"title": "Diabetic Neuropathy: A Position Statement by the American Diabetes Association",
                  "authors": "Pop-Busui R et al", "journal": "Diabetes care",
                  "year": 2017, "doi": "10.2337/dc16-2042", "pubmed_id": "27999003",
-                 "relevance": "Patient has active diabetic neuropathy with progression of symptoms"},
+                 "relevance": "Patient has diabetic neuropathy in the records, and tingling and numbness in the log"},
                 {"title": "Semaglutide 2·4 mg once a week in adults with overweight or obesity, and type 2 diabetes (STEP 2): a randomised, double-blind, double-dummy, placebo-controlled, phase 3 trial",
                  "authors": "Davies M et al", "journal": "Lancet (London, England)",
                  "year": 2021, "doi": "10.1016/S0140-6736(21)00213-0", "pubmed_id": "33667417",
-                 "relevance": "Patient has obesity + T2DM — GLP-1 RA may address both conditions"},
+                 "relevance": "A semaglutide trial in people with type 2 diabetes and overweight or obesity"},
             ],
             "questions_for_doctor": [
                 {"question": "Given my declining kidney function and cardiovascular risk, are there medication classes that could address both?",
                  "context": "eGFR dropped from 92 to 78 in 18 months. Multiple drug classes have evidence for slowing CKD progression in T2DM.",
                  "priority": "high"},
-                {"question": "My SLCO1B1 genetic variant increases statin side effect risk. Should we switch from atorvastatin to a different statin?",
-                 "context": "SLCO1B1 rs4149056 T/C — CPIC recommends considering rosuvastatin or pravastatin as alternatives.",
+                {"question": "I take atorvastatin 40 mg, I've logged muscle aches, and my gene test shows one copy of the SLCO1B1 variant. Is this dose still right for me?",
+                 "context": "For this result the CPIC guideline allows up to 40 mg to start with and asks to look out for muscle symptoms at that dose. The gene alone is no reason to stop a statin.",
                  "priority": "high"},
-                {"question": "Would a GLP-1 receptor agonist (semaglutide) be appropriate for combined weight loss and glucose control?",
-                 "context": "BMI 32.2, HbA1c 8.2%. GLP-1 RA could address obesity, improve HbA1c, and reduce cardiovascular risk.",
+                {"question": "Would a GLP-1 medicine such as semaglutide be an option for my weight and blood sugar, given the changes in my eyes?",
+                 "context": "BMI 32.2, HbA1c 8.2%. The label of semaglutide warns that diabetic eye disease can get worse, and the records name early retinopathy.",
                  "priority": "moderate"},
                 {"question": "Should I be using a continuous glucose monitor (CGM) given my insulin therapy?",
                  "context": "Currently on basal insulin with suboptimal control. CGM may help optimize dosing and catch hypoglycemia.",
@@ -4046,7 +4048,7 @@ def _prepare_demo_for_model(data: dict) -> dict:
         if "description" not in interaction:
             interaction["description"] = interaction.get("mechanism", "")
         if "source" not in interaction:
-            interaction["source"] = interaction.get("evidence_source", "Clinical database")
+            interaction["source"] = interaction.get("evidence_source", "Not stated")
 
     # Community insights: the report says patients wrote these on Reddit, so only
     # what names its subreddit belongs there. Add the other required fields.

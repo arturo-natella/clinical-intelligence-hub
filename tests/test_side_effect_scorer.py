@@ -472,3 +472,11 @@ class TestStaticDataCoverage:
         effects = COMMON_SIDE_EFFECTS.get("gabapentin", {})
         assert "dizziness" in effects
         assert "drowsiness" in effects
+
+
+@pytest.mark.parametrize("phenotype, matters", [
+    ("Normal Function", False), ("Decreased Function", True), ("Poor Function", True)])
+def test_a_normal_gene_result_is_no_sign_of_a_side_effect(phenotype, matters):
+    found = SideEffectScorer()._check_genetic_factors(
+        {"name": "Atorvastatin"}, [{"gene": "SLCO1B1", "variant": "rs4149056", "phenotype": phenotype}])
+    assert found["matched"] is matters

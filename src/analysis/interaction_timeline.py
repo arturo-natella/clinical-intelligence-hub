@@ -715,6 +715,7 @@ class InteractionTimelineAnalyzer:
         try:
             from src.analysis.diagnostic_engine.pharmacogenomics import (
                 PGX_INTERACTIONS,
+                advice_for,
                 gene_result_types,
             )
         except ImportError:
@@ -733,9 +734,9 @@ class InteractionTimelineAnalyzer:
                 patient_types = gene_result_types(patient_gene)
 
                 for phenotype_key, profile in profiles.items():
-                    affected_drugs = [d.lower() for d in profile["drugs_affected"]]
+                    listed = next((d for d in profile["drugs_affected"] if _drug_matches(drug_lower, d.lower())), None)
 
-                    if any(_drug_matches(drug_lower, ad) for ad in affected_drugs):
+                    if listed:
                         if phenotype_key in patient_types:
                             flags.append({
                                 "gene": gene,
@@ -744,7 +745,7 @@ class InteractionTimelineAnalyzer:
                                 "phenotype": patient_gene.get("phenotype", ""),
                                 "impact": profile["impact"],
                                 "severity": profile["severity"],
-                                "action": profile["action"],
+                                "action": advice_for(profile, listed),
                                 "source": "Pharmacogenomic Knowledge Base",
                             })
 

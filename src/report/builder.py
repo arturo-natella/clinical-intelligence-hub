@@ -237,7 +237,9 @@ class ReportBuilder:
         summary.add_run(f"Lab Results on File: {self._lab_count_text(timeline.labs)}\n")
         summary.add_run(f"Imaging Studies: {len(timeline.imaging)}\n")
         summary.add_run(f"Genetic Variants: {len(timeline.genetics)}\n")
-        summary.add_run(f"Allergies: {len(timeline.allergies)}")
+        named = [allergy.allergen + (f" ({allergy.reaction})" if allergy.reaction else "") for allergy in timeline.allergies]
+        summary.add_run("Allergies: " + (", ".join(named) or "nothing about allergies was found in these records. "
+                                                             "That doesn't mean there are none."))
 
     # ── Section 2: Health Timeline ────────────────────────────
 
@@ -1367,6 +1369,10 @@ class ReportBuilder:
                     self._doc.add_paragraph(
                         f"    Guideline discussion point: {collision['action']}"
                     )
+                if collision.get("question"):
+                    ask = self._doc.add_paragraph("    ")
+                    ask.add_run("Ask your doctor: ").bold = True
+                    ask.add_run(collision["question"])
         self._add_deep_insight_sources(snapshot)
 
     def _add_trajectory_insight(self, snapshot):
@@ -1500,7 +1506,7 @@ class ReportBuilder:
             "Pass 2: Gemini 3 Flash gap-filling (cloud, PII-redacted)",
             "Pass 3: Gemini 3 Flash pattern detection and cross-disciplinary analysis (cloud, PII-redacted)",
             "Pass 4: Gemini 3 Flash literature synthesis (cloud, PII-redacted)",
-            "Pass 5: Clinical validation (OpenFDA, RxNorm, PubMed, DrugBank)",
+            "Pass 5: Clinical validation (OpenFDA, RxNorm, PubMed, and the app's own list of genes and medicines)",
             "Pass 6: Report generation",
         ]
         for method in methods:
