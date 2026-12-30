@@ -473,13 +473,14 @@ def _dose_of(med) -> Optional[str]:
     return next((dose for dose in (med.get("dosage"), med.get("dose")) if _plain_dose(dose)), None)
 
 
-def _without_days(entries: list) -> tuple:
+def _without_days(entries: list, latest: str) -> tuple:
     """The medicines (name and dose) with an entry that has no day at all, and those with an
     ended entry that has no stop day.
 
     Counted entry by entry, since an older course says nothing of a newer one. An
     entry is passed over only when another of the same medicine reads as a copy of it,
-    ended or not as it is: an active entry's end day is not a stopped one's stop day.
+    ended or not as it is: an active entry's end day is not a stopped one's stop day,
+    and neither is a day after `latest`, which is still to come.
     Each entry is (medicine, (start, stop), whether it is marked ended, whether it reads as ended).
     """
     of_medicine = {}
@@ -491,7 +492,7 @@ def _without_days(entries: list) -> tuple:
         if not start and not stop and not any(any(days) and reads == ended for days, reads in others):
             undated.add(medicine)
         if marked and not stop and not any(
-                reads and days[1] and start in (None, days[0]) for days, reads in others):
+                reads and days[1] and days[1] <= latest and start in (None, days[0]) for days, reads in others):
             stopped.add(medicine)
     return undated, stopped
 
@@ -536,7 +537,7 @@ def medicine_changes(medications: list, since: str, today: Optional[date] = None
                     "reason": med.get("reason") or None,
                     "source": _source(med), "one_day": days[0] == days[1],
                 })
-    undated, stopped = _without_days(entries)
+    undated, stopped = _without_days(entries, latest)
     changes = [{key: value for key, value in change.items() if key != "one_day"}
                for change in _without_renewals(recorded)]
     on_file = _dose_changes(_listed_once(changes))

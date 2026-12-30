@@ -1434,6 +1434,17 @@ def test_an_active_end_day_is_never_the_stop_day_of_a_stopped_entry(end, before)
             assert told == before + ["1 stopped medicine has no stop day on file."]
 
 
+@pytest.mark.parametrize("status", ["prn", None, "discontinued"])
+@pytest.mark.parametrize("end, counted", [("2026-06-01", True), ("2025-12-13", True), ("2025-12-12", False)])
+def test_a_day_still_to_come_is_never_the_stop_day_of_a_stopped_entry(status, end, counted):
+    meds = [_med("Metformin", dose="500 mg", start_date="2019-01-05", end_date=end, status=status),
+            _med("Metformin", dose="500 mg", start_date="2019-01-05", status="discontinued")]
+    for stored in (meds, meds[::-1]):
+        lines = _lines(_built(medications=stored), "Medicines")
+        assert not any(line.startswith(_DENIED) for line in lines)
+        assert ("1 stopped medicine has no stop day on file." in lines) == counted
+
+
 def test_a_dose_that_is_only_spaces_is_no_dose():
     for fields in ({"dose": "  "}, {"dosage": " ", "dose": " "}):
         med = _med("Metformin", start_date="2025-10-05", status="active", **fields)
