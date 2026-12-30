@@ -1,0 +1,287 @@
+"""Whose reference range is stored with a lab result: the record's, or this app's own.
+
+"record" is set only where a new reading brings a range, "app" wherever the
+app's table fills one. What was saved before either was written down stays
+unknown. All records are synthetic.
+"""
+
+import json
+from copy import deepcopy
+from datetime import date
+
+import pytest
+
+import src.ui.app as ui
+from src.extraction.text_extractor import TextExtractor
+from src.models import LabResult, PatientProfile, Provenance
+from src.standardization.loinc import (
+    CODES_VERSION, LOINCDatabase, code_uncoded_labs, repair_saved_lab_codes,
+)
+from src.ui.pipeline import Pipeline
+
+SOURCE = "reference_range_source"
+
+
+def _lab(low=None, high=None, source=None, **fields):
+    return LabResult(**{"name": "Potassium", "value": 4.1, "unit": "mmol/L", "test_date": "2000-01-02",
+                        "reference_low": low, "reference_high": high, SOURCE: source,
+                        "provenance": Provenance(source_file="synthetic.pdf"), **fields})
+
+
+def _run(tmp_path, *readings, saved=()):
+    """The labs on file after each reading passes the pipeline's gate."""
+    pipeline = Pipeline(tmp_path, "synthetic-test-passphrase")
+    pipeline._profile = PatientProfile()
+    pipeline._profile.clinical_timeline.labs = list(saved)
+    for labs in readings:
+        pipeline._append_extraction_results({"labs": labs})
+    return pipeline._profile.clinical_timeline.labs
+
+
+def _range(lab):
+    return lab.reference_low, lab.reference_high, lab.reference_range_source
+
+
+# ── A new reading ─────────────────────────────────────────
+
+@pytest.mark.parametrize("low, high", [(3.4, 5.3), (3.5, 5.0), (None, 5.3), (0, 5.3)])
+def test_a_range_that_arrives_with_a_result_is_the_records(tmp_path, low, high):
+    # (3.5, 5.0) is the app's own range too: the record still printed it.
+    (lab,) = _run(tmp_path, [_lab(low, high)])
+    assert _range(lab) == (low, high, "record")
+
+
+def test_a_range_the_table_fills_is_the_apps(tmp_path):
+    (lab,) = _run(tmp_path, [_lab()])
+    assert _range(lab) == (3.5, 5.0, "app")
+
+
+def test_a_result_without_any_range_names_no_source(tmp_path):
+    (lab,) = _run(tmp_path, [_lab(name="Synthetic marker", unit="ng/mL")])
+    assert _range(lab) == (None, None, None)
+
+
+def test_the_source_survives_every_later_reading(tmp_path):
+    labs = _run(tmp_path, [_lab(3.4, 5.3)], [_lab(test_date="2000-02-03")], [_lab(test_date="2000-03-04")])
+    assert [lab.reference_range_source for lab in labs] == ["record", "app", "app"]
+
+
+def test_a_result_that_passes_the_gate_twice_keeps_the_apps_mark(tmp_path):
+    # The first pass filled the range in; the second must not take it for the record's.
+    again = _lab()
+    assert _range(_run(tmp_path, [again], [again])[0]) == (3.5, 5.0, "app")
+    assert _range(_run(tmp_path, [again])[0]) == (3.5, 5.0, "app")
+
+
+def test_a_fhir_range_is_the_records(tmp_path):
+    from src.extraction.fhir_parser import FHIRParser
+
+    def observation(value, **fields):
+        return {"resource": {"resourceType": "Observation", "effectiveDateTime": "2000-01-02",
+                             "code": {"text": "Potassium", "coding": [
+                                 {"system": "http://loinc.org", "code": "2823-3", "display": "Potassium"}]},
+                             "valueQuantity": {"value": value, "unit": "mmol/L"}, **fields}}
+
+    bundle = tmp_path / "synthetic.json"
+    bundle.write_text(json.dumps({"resourceType": "Bundle", "entry": [
+        observation(4.1, referenceRange=[{"low": {"value": 3.5}, "high": {"value": 5.0}}]), observation(4.4)]}))
+    labs = _run(tmp_path, FHIRParser("synthetic.json").parse_bundle(bundle)["labs"])
+    assert [_range(lab) for lab in labs] == [(3.5, 5.0, "record"), (3.5, 5.0, "app")]
+
+
+# ── A second copy of one result ───────────────────────────
+
+@pytest.mark.parametrize("saved, printed, kept", [
+    ((3.5, 5.0, "app"), (3.4, 5.3), (3.4, 5.3, "record")),
+    ((3.5, 5.0, "app"), (3.5, 5.0), (3.5, 5.0, "record")),
+    ((3.0, 6.0, "app"), (3.4, 5.3), (3.4, 5.3, "record")),     # filled from an older table
+    ((3.5, 5.0, None), (3.4, 5.3), (3.4, 5.3, "record")),
+    ((3.5, 5.0, None), (3.5, 5.0), (3.5, 5.0, "record")),      # now it is known
+    ((3.4, 5.3, None), (3.4, 5.3), (3.4, 5.3, "record")),
+    ((3.4, 5.3, None), (3.2, 5.5), (3.4, 5.3, None)),          # two ranges, neither the app's
+    ((3.5, 5.0, "record"), (3.4, 5.3), (3.5, 5.0, "record")),  # the first record's range stays
+    ((3.5, 5.0, None), (None, None), (3.5, 5.0, None)),        # nothing printed says nothing
+    ((3.5, 5.0, "record"), (None, None), (3.5, 5.0, "record")),
+])
+def test_a_second_copy_settles_whose_range_it_is(tmp_path, saved, printed, kept):
+    (lab,) = _run(tmp_path, [_lab(*printed)], saved=[_lab(*saved)])
+    assert _range(lab) == kept
+
+
+# ── Records saved before the source was written down ──────
+
+def _profile(version=CODES_VERSION, **lab):
+    return {"lab_codes_version": version, "clinical_timeline": {"labs": [
+        {"name": "Potassium", "value": 4.1, "unit": "mmol/L", "test_date": "2000-01-02", **lab}]}}
+
+
+@pytest.mark.parametrize("low, high", [(3.5, 5.0), (3.4, 5.3)])
+@pytest.mark.parametrize("version", [None, CODES_VERSION])
+def test_opening_older_records_guesses_no_source(monkeypatch, tmp_path, low, high, version):
+    monkeypatch.setattr(ui, "DATA_DIR", tmp_path)
+    opened = ui._prepare_loaded_profile(_profile(version, reference_low=low, reference_high=high))
+    (lab,) = opened["clinical_timeline"]["labs"]
+    assert (lab["reference_low"], lab["reference_high"]) == (low, high)
+    assert SOURCE not in lab
+
+
+@pytest.mark.parametrize("version", [None, CODES_VERSION])
+def test_a_range_filled_in_on_opening_is_the_apps(monkeypatch, tmp_path, version):
+    monkeypatch.setattr(ui, "DATA_DIR", tmp_path)
+    (lab,) = ui._prepare_loaded_profile(_profile(version))["clinical_timeline"]["labs"]
+    assert (lab["reference_low"], lab["reference_high"], lab[SOURCE]) == (3.5, 5.0, "app")
+
+
+def _repaired(source=None, **lab):
+    profile = _profile(None, **lab, **({SOURCE: source} if source else {}))
+    (lab,) = repair_saved_lab_codes(profile, LOINCDatabase())["clinical_timeline"]["labs"]
+    return lab["reference_low"], lab["reference_high"], lab.get(SOURCE)
+
+
+# Ranges an older table gave these two tests. Today's has another for the first and none for the second.
+_OLDER_TIBC = {"name": "TIBC", "loinc_code": "2500-7", "unit": "ug/dL", "reference_low": 12.0, "reference_high": 150.0}
+_OLDER_RBC = {"name": "RBC", "loinc_code": "789-8", "unit": "10^6/uL", "reference_low": 4.5, "reference_high": 5.5}
+
+
+@pytest.mark.parametrize("source", [None, "app"])
+def test_a_range_the_repair_replaces_is_the_apps_and_one_it_removes_has_no_source(source):
+    assert _repaired(source, **_OLDER_TIBC) == (250.0, 370.0, "app")
+    assert _repaired(source, **_OLDER_RBC) == (None, None, None)
+
+
+def test_a_repair_keeps_a_range_the_record_printed():
+    assert _repaired("record", **_OLDER_TIBC) == (12.0, 150.0, "record")
+    assert _repaired("record", **_OLDER_RBC) == (4.5, 5.5, "record")
+
+
+def test_a_lab_that_gets_its_code_later_keeps_the_records_range():
+    profile = code_uncoded_labs(_profile(reference_low=3.5, reference_high=5.0, **{SOURCE: "record"}), LOINCDatabase())
+    (lab,) = profile["clinical_timeline"]["labs"]
+    assert (lab["loinc_code"], lab[SOURCE]) == ("2823-3", "record")
+
+
+def test_the_source_is_saved_and_read_back():
+    profile = PatientProfile()
+    profile.clinical_timeline.labs = [_lab(3.4, 5.3, "record")]
+    read = PatientProfile.model_validate(json.loads(profile.model_dump_json()))
+    assert read.clinical_timeline.labs[0].reference_range_source == "record"
+
+
+# ── A printed range stands in the text that was read ──────
+
+def _read(text, low, high):
+    results = TextExtractor._empty_result()
+    TextExtractor.__new__(TextExtractor)._merge_results(results, {"labs": [
+        {"name": "Potassium", "value": 4.1, "unit": "mmol/L", "reference_low": low, "reference_high": high}]},
+        "synthetic.pdf", 1, text)
+    (lab,) = results["labs"]
+    return lab.reference_low, lab.reference_high
+
+
+@pytest.mark.parametrize("text, low, high", [
+    ("Potassium 4.1 mmol/L 3.5-5.1", 3.5, 5.1),
+    ("Potassium 4.1 mmol/L 3.50 - 5.10", 3.5, 5.1),
+    ("Potassium 4.1 (<5.1)", None, 5.1),
+    ("Potassium 4.1 (>= .5)", 0.5, None),
+    ("Platelets 245,000 150,000-400,000", 150000, 400000),
+    ("Kalium 4,1 mmol/l 3,5-5,1", 3.5, 5.1),
+    ("Base excess 1 -2 to +3", -2, 3),
+    ("Potassium 4.1 [3.5–5.1].", 3.5, 5.1),
+])
+def test_a_range_whose_numbers_stand_in_the_text_is_kept(text, low, high):
+    assert _read(text, low, high) == (low, high)
+
+
+@pytest.mark.parametrize("text, low, high", [
+    ("Potassium 4.1 mmol/L", 3.5, 5.1),
+    ("Potassium 4.1 mmol/L 3.5-5.3", 3.5, 5.1),   # one invented bound drops both
+    ("Potassium 4.1 mmol/L 13.5 - 15.1", 3.5, 5.1),  # part of a longer number is not the number
+    ("Potassium 4.1 mmol/L, year 2005", None, 200),
+    ("", 3.5, 5.1),
+])
+def test_a_range_the_text_does_not_hold_is_dropped(text, low, high):
+    assert _read(text, low, high) == (None, None)
+
+
+def test_a_low_of_zero_nobody_printed_is_left_out_and_the_printed_high_stays():
+    assert _read("LDL 118 mg/dL <100", 0, 100) == (None, 100)
+    assert _read("LDL 118 mg/dL 0-100", 0, 100) == (0, 100)
+    assert _read("LDL 118 mg/dL", 0, 100) == (None, None)
+
+
+def test_both_readers_check_against_the_text_they_read(monkeypatch):
+    from types import SimpleNamespace
+
+    import src.analysis.gemini_fallback as gemini
+
+    answer = {"labs": [{"name": name, "value": 4.1, "unit": "mmol/L", "reference_low": 3.5, "reference_high": high}
+                       for name, high in (("Potassium", 5.1), ("Sodium", 5.7))]}
+    text = "Potassium 4.1 mmol/L 3.5-5.1. Sodium 4.1 mmol/L. " + "Synthetic text. " * 5
+    expected = [(3.5, 5.1), (None, None)]
+
+    monkeypatch.setattr(TextExtractor, "_check_ollama", lambda self: True)
+    monkeypatch.setattr(TextExtractor, "_unload_model", lambda self: None)
+    extractor = TextExtractor()
+    monkeypatch.setattr(extractor, "_extract_chunk", lambda chunk: deepcopy(answer))
+    found = extractor.extract([{"page": 1, "text": text}], "synthetic.pdf")["labs"]
+    assert [(lab.reference_low, lab.reference_high) for lab in found] == expected
+
+    monkeypatch.setattr(gemini, "generate_content", lambda *a, **k: SimpleNamespace(text=json.dumps(answer)))
+    fallback = gemini.GeminiFallback.__new__(gemini.GeminiFallback)
+    fallback._client = object()
+    found = fallback.extract(text, "synthetic.pdf")["labs"]
+    assert [(lab.reference_low, lab.reference_high) for lab in found] == expected
+
+
+# ── The sample patient ────────────────────────────────────
+
+def _without_source(sample):
+    sample = deepcopy(sample)
+    for lab in sample["clinical_timeline"]["labs"]:
+        lab.pop(SOURCE, None)
+    return sample
+
+
+def test_the_opened_samples_ranges_are_its_records():
+    labs = ui._sample_to_open()["clinical_timeline"]["labs"]
+    assert labs and {lab[SOURCE] for lab in labs} == {"record"}
+
+
+def test_the_sample_an_older_release_saved_carries_no_source():
+    assert not any(SOURCE in lab for lab in ui._build_demo_profile()["clinical_timeline"]["labs"])
+
+
+@pytest.mark.parametrize("saved", [
+    ui._build_demo_profile,
+    lambda: ui._sample_to_open(),
+    lambda: _without_source(ui._sample_to_open()),
+    lambda: _without_source(ui._sample_to_open(date(2025, 12, 20))),
+    lambda: ui._sample_to_open(date(2025, 12, 20)),
+], ids=["older release", "today", "today without the source", "earlier year without it", "earlier year"])
+def test_every_saved_copy_of_the_sample_is_recognized(saved):
+    copy = saved()
+    before = deepcopy(copy)
+    assert ui._matches_builtin_demo_profile(copy) is True
+    assert copy == before, "looking must not change the copy"
+
+
+@pytest.mark.parametrize("change", [
+    lambda t: t["labs"][0].update(value="8.3"),
+    lambda t: t["labs"][0].update(reference_high=5.7),
+    lambda t: t["labs"][0].update(note="added"),
+    lambda t: t["labs"].append({"name": "Potassium", "value": 4.1, SOURCE: "record"}),
+    lambda t: t["labs"].pop(),
+    lambda t: t["medications"].pop(),
+    lambda t: t.update(labs=None),
+    lambda t: t.update(labs=["not a lab"]),
+])
+def test_a_copy_with_any_other_change_is_not_the_sample(change):
+    copy = ui._sample_to_open()
+    change(copy["clinical_timeline"])
+    assert ui._matches_builtin_demo_profile(copy) is False
+
+
+@pytest.mark.parametrize("timeline", [None, [], "text", {}])
+def test_a_profile_without_a_proper_timeline_is_not_the_sample(timeline):
+    profile = {"demographics": ui._build_demo_profile()["demographics"], "clinical_timeline": timeline}
+    assert ui._matches_builtin_demo_profile(profile) is False

@@ -309,6 +309,35 @@ def _contradicts(prop, seed_unit) -> bool:
     return bool(stated and seed and stated != seed)
 
 
+def range_source(before: tuple, after: tuple, source: Optional[str]) -> Optional[str]:
+    """Whose range is stored once `standardize` turned `before` into `after`.
+
+    A range it changed is the app's own, and a removed one is nobody's. One it
+    left as it was keeps its source, also when that is not known.
+    """
+    if after == before:
+        return source
+    return None if after == (None, None) else "app"
+
+
+def _standardize_saved(lab: dict, db: "LOINCDatabase", **options):
+    """Standardize a saved lab in place, writing only the fields whose value changes."""
+    before = lab.get("reference_low"), lab.get("reference_high")
+    source = lab.get("reference_range_source")
+    code, low, high = db.standardize(
+        lab.get("name"),
+        unit=lab.get("unit"),
+        reference_low=before[0],
+        reference_high=before[1],
+        printed=source == "record",
+        **options,
+    )
+    for key, value in (("loinc_code", code), ("reference_low", low), ("reference_high", high),
+                       ("reference_range_source", range_source(before, (low, high), source))):
+        if lab.get(key) != value:
+            lab[key] = value
+
+
 def repair_saved_lab_codes(profile: dict, db: "LOINCDatabase") -> dict:
     """Redo, in place and once, the lab codes an older matcher saved in a profile.
 
@@ -322,17 +351,7 @@ def repair_saved_lab_codes(profile: dict, db: "LOINCDatabase") -> dict:
     for lab in (profile.get("clinical_timeline") or {}).get("labs") or []:
         if not isinstance(lab, dict):
             continue
-        repaired = db.standardize(
-            lab.get("name"),
-            code=lab.get("loinc_code"),
-            unit=lab.get("unit"),
-            reference_low=lab.get("reference_low"),
-            reference_high=lab.get("reference_high"),
-            saved_by_old_matcher=True,
-        )
-        for key, value in zip(("loinc_code", "reference_low", "reference_high"), repaired):
-            if lab.get(key) != value:
-                lab[key] = value
+        _standardize_saved(lab, db, code=lab.get("loinc_code"), saved_by_old_matcher=True)
     profile["lab_codes_version"] = CODES_VERSION
     return profile
 
@@ -344,15 +363,7 @@ def code_uncoded_labs(profile: dict, db: "LOINCDatabase") -> dict:
     for lab in (profile.get("clinical_timeline") or {}).get("labs") or []:
         if not isinstance(lab, dict) or lab.get("loinc_code"):
             continue
-        coded = db.standardize(
-            lab.get("name"),
-            unit=lab.get("unit"),
-            reference_low=lab.get("reference_low"),
-            reference_high=lab.get("reference_high"),
-        )
-        for key, value in zip(("loinc_code", "reference_low", "reference_high"), coded):
-            if lab.get(key) != value:
-                lab[key] = value
+        _standardize_saved(lab, db)
     return profile
 
 
@@ -457,7 +468,7 @@ class LOINCDatabase:
         return self._codes.get(candidates[0])
 
     def standardize(self, name, code=None, unit=None, reference_low=None,
-                    reference_high=None, saved_by_old_matcher=False) -> tuple:
+                    reference_high=None, saved_by_old_matcher=False, printed=False) -> tuple:
         """(code, reference_low, reference_high) to store for a lab entry.
 
         A code the record supplied is kept; one in the seed brings its range
@@ -466,10 +477,11 @@ class LOINCDatabase:
         filled only when the entry has none and states the seed's unit, or the
         test has no unit. With saved_by_old_matcher, a code
         the pre-2026-11-03 matcher could have given this name, and a range its
-        seed attached to the stored code, are redone first.
+        seed attached to the stored code, are redone first. A range the record
+        printed is never redone.
         """
         if saved_by_old_matcher and code:
-            if (reference_low, reference_high) == self._legacy_ranges.get(code):
+            if not printed and (reference_low, reference_high) == self._legacy_ranges.get(code):
                 reference_low = reference_high = None
             legacy = self.legacy_match(name) if name else None
             if legacy and legacy[0] == code:

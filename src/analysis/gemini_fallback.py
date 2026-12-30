@@ -82,7 +82,7 @@ class GeminiFallback:
             )
 
             result = json.loads(response.text)
-            return self._parse_results(result, source_file)
+            return self._parse_results(result, source_file, redacted_text)
 
         except json.JSONDecodeError as e:
             logger.warning(
@@ -221,7 +221,7 @@ Output strictly valid JSON with the 7 keys above."""
 
     # ── Result Parsing ──────────────────────────────────────
 
-    def _parse_results(self, result: dict, source_file: str) -> dict:
+    def _parse_results(self, result: dict, source_file: str, text: str = None) -> dict:
         """Parse Gemini JSON output into Pydantic models."""
         from src.extraction.text_extractor import TextExtractor
 
@@ -233,7 +233,7 @@ Output strictly valid JSON with the 7 keys above."""
         }
 
         # Override provenance to show Gemini as source
-        extractor._merge_results(results, result, source_file, None)
+        extractor._merge_results(results, result, source_file, None, text)
 
         # Fix provenance to indicate Gemini model
         for category in results.values():

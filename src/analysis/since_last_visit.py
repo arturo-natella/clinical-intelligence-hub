@@ -126,9 +126,12 @@ def _bounds(lab) -> tuple:
 def _with_printed_ranges(labs: list) -> list:
     """Copies of the results that keep a range only when it can only be the record's.
 
-    The app fills in a range of its own where a record gave none, and the stored
-    result does not say so. A range equal to the one the app would have filled in
-    is moved to "app_range", so nothing is measured against it.
+    The app fills in a range of its own where a record gave none. A result says
+    whose range it carries in "reference_range_source"; one saved before that was
+    written down does not, and there a range equal to the one the app would have
+    filled in may be either's. A range that is or may be the app's is moved to
+    "app_range", so nothing is measured against it; "app_filled" is True when it is
+    known to be the app's.
     """
     table = LOINCDatabase()
     by_name = lru_cache(maxsize=None)(table.lookup)
@@ -136,12 +139,15 @@ def _with_printed_ranges(labs: list) -> list:
     for lab in labs:
         low, high = _bounds(lab)
         lab = {**lab, "reference_low": low, "reference_high": high}
-        if (low, high) != (None, None):
+        source = lab.get("reference_range_source")
+        if (low, high) != (None, None) and source != "record":
             code = lab.get("loinc_code")
             known = table.lookup_by_code(code) if code else by_name(lab_name(lab))
-            if (known and units_confirm(lab.get("unit"), known["unit"])
+            if source == "app" or (
+                    known and units_confirm(lab.get("unit"), known["unit"])
                     and (low, high) == (known["reference_low"], known["reference_high"])):
-                lab.update(app_range=range_text(lab), reference_low=None, reference_high=None)
+                lab.update(app_range=range_text(lab), app_filled=source == "app",
+                           reference_low=None, reference_high=None)
         read.append(lab)
     return read
 
@@ -227,11 +233,12 @@ def _once(results) -> list:
     """The results with one stored twice (same day, unit and result) counted once.
 
     The copy kept is one that can be measured, then one with a stored range, then
-    one that names its source.
+    one that names its source, then one whose range may still be the record's.
     It is flagged if any copy is; the stored records are left as they are.
     """
     def worth(lab):
-        return _measurable(lab), _why_not_sorted(lab) != "no_range", _source(lab) is not None, _standing(lab)
+        return _measurable(lab), _why_not_sorted(lab) != "no_range", _source(lab) is not None, \
+            not lab.get("app_filled"), _standing(lab)
 
     copies = {}
     for lab in results:
@@ -312,7 +319,7 @@ def lab_changes(labs: list, since: str, today: Optional[date] = None) -> dict:
             # Two measured values side by side, judged by no range; words are not measured.
             before = next((lab for lab in series[1:] if plain_number(lab) is not None), None)
             found["app_range"].append({
-                **test, "flagged": is_flagged(lab_flag(now)),
+                **test, "flagged": is_flagged(lab_flag(now)), "app_filled": now["app_filled"],
                 "before": _value(before) if before and plain_number(now) is not None else None})
             continue
         if why:
@@ -354,6 +361,7 @@ def lab_changes(labs: list, since: str, today: Optional[date] = None) -> dict:
             continue
         found[moved].append({**test, "before": None if before is None else _value(before),
                              "before_app_range": bool(before and before.get("app_range")),
+                             "before_app_filled": bool(before and before.get("app_filled")),
                              "run": _run(in_a_row), "crossed": crossed,
                              "first_on_file": before is None and _is_first(now, group, labs),
                              "compared": compared, "outside": _outside(now)})
@@ -622,7 +630,8 @@ def _result_line(lab: dict, mark: str) -> dict:
     """A result against its range: before and now, then its run and the day's other values."""
     name, now, before, limits = lab["name"], lab["now"]["value"], lab["before"], lab["range"]
     if not lab["compared"]:
-        why = ("The range stored with that result is the same as the app's own" if lab["before_app_range"]
+        why = ("The range stored with that result is the app's own" if lab["before_app_filled"]
+               else "The range stored with that result is the same as the app's own" if lab["before_app_range"]
                else "That result has no number or no range on file")
         text = (f"{name}: {now}, range {limits}. Before it: {before['value']} ({_short_day(before['day'])}). "
                 f"{why}, so the two are not compared.")
@@ -779,8 +788,12 @@ def as_text(sheet: dict, questions: list[str]) -> dict:
          "No result is flagged on its own. All three moved the same way, so it is listed."),
         ("Results that moved toward their range",
          [_result_line(lab, "out" if lab["outside"] else "in") for lab in labs["moved_toward"]], None),
+        ("Not compared: the range on file is the app's own",
+         [_app_range_line(lab) for lab in labs["app_range"] if lab["app_filled"]],
+         "No range was read from the record for these. The app filled one in from its own table, "
+         "so nothing is measured against it."),
         ("Not compared: the range on file may be the app's own",
-         [_app_range_line(lab) for lab in labs["app_range"]],
+         [_app_range_line(lab) for lab in labs["app_range"] if not lab["app_filled"]],
          "The range stored with each of these is the same as the app's own table, "
          "so the app cannot tell if the record printed it."),
         ("Listed without comparison", [_not_sorted_line(lab) for lab in labs["not_sorted"]], None),

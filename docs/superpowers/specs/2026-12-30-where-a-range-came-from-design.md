@@ -1,6 +1,7 @@
 # Where a lab result's range came from
 
-Design, 2026-12-30. **Waiting for Arturo's yes. Nothing is built.**
+Design, 2026-12-30. Arturo approved approach 1 the same day ("Build with reading"), and it is
+built. "What the code does today" below describes the code before it.
 
 ## Why
 
@@ -103,3 +104,16 @@ result is the app's own, so the two are not compared."
 
 How well a real model reads printed ranges: the 27B model is not on this Mac, and no real records
 are opened. The tests cover what happens to its answer, not the answer itself.
+
+## Decided while building
+
+The session decided these; Arturo has not reviewed them.
+
+- A low of zero that the text does not hold is left out and the printed high stays: "<100" is often
+  read as 0 to 100, and dropping the whole range would lose the printed 100.
+- Signs are not checked against the text: the minus of "-2" looks like the dash of "3.5-5.1".
+- The one-time repair of old codes can clear a range and fill in the same numbers again. That range
+  stays "not known", because it may have been the record's.
+- When a second copy of a result brings the printed range, the result keeps the first copy's file
+  and page, as before this change. The range then stands on the second copy's page, and nothing
+  stored says so.
