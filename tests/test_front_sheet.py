@@ -847,7 +847,7 @@ def test_a_range_the_app_filled_in_on_opening_is_not_told_as_the_records(monkeyp
     assert _section(text, _OWN) == {
         "heading": _OWN, "lines": [{"text": "Glucose: 105 mg/dL.", "mark": None, "source": None}],
         "note": "The range stored with each of these is the same as the app's own table, "
-                "so the app cannot tell if the record printed it."}
+                "so the app cannot tell if the record printed it.", "urgent": False}
     assert _LISTED not in _headings(text)
     assert _lines(text, _AWAY) == ["Potassium: 5.4, range 3.5 to 5.1 mEq/L, first result on file.",
                                    "Zonulin: 60, range 0 to 50 ng/mL, first result on file."]
@@ -1632,6 +1632,37 @@ def test_the_sheet_and_the_printout_agree_on_what_is_critical(tmp_path):
         path = tmp_path / "v.docx"
         generator.generate_docx(prep, path)
         assert (_CRITICAL in _word_lines(path)) == bool(noted)
+
+
+def test_only_the_critical_section_with_its_note_is_urgent():
+    for days, urgent in ((5, [_CRITICAL]), (400, [])):
+        text = _now_sheet(_ago(500), labs=[_potassium(7.5, _ago(days), "Critical"), _lab("Iron", 30, _ago(5), 50, 150)])
+        assert text["sections"][0]["heading"] == _CRITICAL and len(text["sections"]) == 3
+        assert all(type(s["urgent"]) is bool for s in text["sections"])
+        assert [s["heading"] for s in text["sections"] if s["urgent"]] == urgent
+    assert not any(s["urgent"] for s in _sheet()["sections"])
+
+
+def test_the_word_file_prints_the_urgent_note_as_a_warning(tmp_path):
+    from src.analysis.flag_questions import CRITICAL
+    generator, _ = _sample_prep()
+    timeline = {"labs": [_potassium(7.5, _ago(5), "Critical")]}
+    path = tmp_path / "v.docx"
+    generator.generate_docx(generator.generate({"clinical_timeline": timeline, "analysis": {}}, _ago(90)), path)
+    paragraphs = Document(str(path)).paragraphs
+    warning = next(p for p in paragraphs if p.text == f"⚠ {CRITICAL}")
+    dose = next(p for p in paragraphs if p.text.startswith("A change of dose is listed only"))
+    assert all(run.bold and run.font.color.rgb is None for run in warning.runs)
+    assert all(not run.bold and str(run.font.color.rgb) == "808080" for run in dose.runs)
+    assert warning.paragraph_format.space_after == dose.paragraph_format.space_after
+    assert warning.paragraph_format.line_spacing == dose.paragraph_format.line_spacing == 1.0
+
+
+def test_the_screen_draws_the_urgent_note_as_the_warning_further_down():
+    code = _screen_between("_vpFrontSheet: function", "_vpSinceControl: function")
+    assert 'add(card, "p", section.urgent ? "critical-note" : "visit-prep-section-desc", section.note)' in code
+    assert code.count("critical-note") == 1
+    assert ".critical-note {" in Path("src/ui/static/styles.css").read_text()
 
 
 def test_the_sample_patient_has_no_critical_section():

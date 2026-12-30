@@ -467,7 +467,9 @@ class VisitPrepGenerator:
                     p = tight(mark + line["text"])
                     if line["source"]:
                         p.add_run(f"  {line['source']}").font.color.rgb = gray
-                if section["note"]:
+                if section.get("urgent"):
+                    tight().add_run(f"⚠ {section['note']}").bold = True
+                elif section["note"]:
                     tight().add_run(section["note"]).font.color.rgb = gray
             doc.add_page_break()
 

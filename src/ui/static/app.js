@@ -3727,7 +3727,7 @@ var App = {
                 var row = add(card, "div", "visit-prep-symptom-row", mark + line.text);
                 if (line.source) add(row, "span", "visit-prep-q-source", "  " + line.source);
             });
-            if (section.note) add(card, "p", "visit-prep-section-desc", section.note);
+            if (section.note) add(card, "p", section.urgent ? "critical-note" : "visit-prep-section-desc", section.note);
         });
         add(card, "p", "visit-prep-section-desc", sheet.closing);
         return card;

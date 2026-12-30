@@ -853,7 +853,7 @@ def _not_found_line(missing: dict) -> dict:
 
 def as_text(sheet: dict, questions: list[str]) -> dict:
     """The sheet in the exact words that are printed. A section with no lines is left
-    out, except Medicines."""
+    out, except Medicines. An urgent section's note can't wait for the visit."""
     start, labs, symptoms = sheet["start"], sheet["labs"], sheet["symptoms"]
     subtitle = _FROM_WORDS[start["from"]]
     if start["from"] == "visit" and start["provider"]:
@@ -896,7 +896,7 @@ def as_text(sheet: dict, questions: list[str]) -> dict:
     return {
         "title": f"Since {day_text(start['day'])}",
         "subtitle": subtitle,
-        "sections": [{"heading": heading, "lines": lines, "note": note}
+        "sections": [{"heading": heading, "lines": lines, "note": note, "urgent": note == CRITICAL}
                      for heading, lines, note in sections if lines],
         "closing": CONVERSATION_STARTER,
     }
