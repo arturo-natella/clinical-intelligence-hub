@@ -118,7 +118,7 @@ var Trajectories = {
             if (summary.warnings_count > 0) {
                 var warns = document.createElement("span");
                 warns.className = "traj-summary-badge traj-badge-warn";
-                warns.textContent = summary.warnings_count + " warning" + (summary.warnings_count > 1 ? "s" : "");
+                warns.textContent = summary.warnings_count + " moving toward the end of " + (summary.warnings_count > 1 ? "their" : "its") + " range";
                 summaryBar.appendChild(warns);
             }
 
@@ -209,7 +209,7 @@ var Trajectories = {
 
         var body = document.createElement("div");
         body.className = "traj-partner-body";
-        body.textContent = "A value in the normal range today may be heading toward a threshold. These projections help you and your doctor spot changes early \u2014 before they become problems.";
+        body.textContent = "The dashed line goes on as if nothing changed. Values rarely do that, so it\u2019s arithmetic, not a forecast. It can still be worth asking about a value that\u2019s moving toward the end of its range.";
         partnerNote.appendChild(body);
 
         overlay.appendChild(partnerNote);
@@ -317,6 +317,7 @@ var Trajectories = {
 
         // Reference range bands
         if (ref) {
+            var whose = ref.from === "lab" ? "Your lab\u2019s range " : "Typical range ";
             if (ref.low != null && ref.high != null) {
                 g.append("rect")
                     .attr("x", 0)
@@ -335,7 +336,7 @@ var Trajectories = {
                     .attr("stroke", "rgba(92, 212, 127, 0.3)")
                     .attr("stroke-dasharray", "4,4");
 
-                write("Normal up to " + ref.high, 6, yScale(ref.high) - 6, "start", "var(--text-muted)");
+                write(whose + "ends at " + ref.high, 6, yScale(ref.high) - 6, "start", "var(--text-muted)");
             }
             if (ref.low != null) {
                 g.append("line")
@@ -344,7 +345,7 @@ var Trajectories = {
                     .attr("stroke", "rgba(92, 212, 127, 0.3)")
                     .attr("stroke-dasharray", "4,4");
 
-                write("Normal from " + ref.low, 6, yScale(ref.low) - 6, "start", "var(--text-muted)");
+                write(whose + "starts at " + ref.low, 6, yScale(ref.low) - 6, "start", "var(--text-muted)");
             }
         }
 
@@ -904,46 +905,16 @@ var Trajectories = {
         if (!panel) return;
         while (panel.firstChild) panel.removeChild(panel.firstChild);
 
-        var trend = trajectory.trend;
-        var proj6 = trajectory.projection_6mo;
-        var proj12 = trajectory.projection_12mo;
-        var warnings = trajectory.warnings || [];
-
-        // Trend summary
-        var trendEl = document.createElement("div");
-        trendEl.className = "traj-detail-trend";
-        var arrow = trend.direction === "rising" ? "\u2191" :
-                    trend.direction === "falling" ? "\u2193" : "\u2192";
-        var unit = trajectory.unit ? " " + trajectory.unit : "";
-        trendEl.textContent = arrow + " " + trajectory.test_name + " is " + trend.direction +
-            (trend.direction === "stable" ? "" :
-                " by about " + Math.abs(trend.slope_per_month).toFixed(2) + unit + " a month") +
-            " (certainty of this trend: " + trend.confidence + ")";
-        panel.appendChild(trendEl);
-
-        // Projections
-        [[proj6, "In 6 months, if it goes on like this: "], [proj12, "In 12 months: "]].forEach(function(p) {
-            if (!p[0]) return;
-            var el = document.createElement("span");
-            el.className = "traj-detail-proj";
-            el.textContent = p[1] + p[0].value + unit + " (likely " + p[0].ci_low + " to " + p[0].ci_high + ")";
-            panel.appendChild(el);
+        // The same sentences as in the printout
+        panel.appendChild(mapPart("div", "traj-detail-trend", trajectory.test_name + ": " + trajectory.about));
+        if (trajectory.ahead) panel.appendChild(mapPart("div", "traj-detail-proj", trajectory.ahead));
+        trajectory.warnings.forEach(function(warning) {
+            panel.appendChild(mapPart("div", "traj-detail-warn", warning.message));
         });
-
-        // Warnings
-        for (var w = 0; w < warnings.length; w++) {
-            var warnEl = document.createElement("div");
-            warnEl.className = "traj-detail-warn";
-            warnEl.textContent = "\u26a0 " + warnings[w].message;
-            panel.appendChild(warnEl);
-        }
-
-        if (warnings.length === 0 && trend.direction === "stable") {
-            var safeEl = document.createElement("div");
-            safeEl.className = "traj-detail-safe";
-            safeEl.textContent = "This value is stable over time. No concerns.";
-            panel.appendChild(safeEl);
-        }
+        var ask = mapPart("p", "cascade-ask");
+        ask.appendChild(mapPart("strong", "", "Ask your doctor: "));
+        ask.appendChild(document.createTextNode(trajectory.question));
+        panel.appendChild(ask);
     },
 
     // ── Anomaly Investigation ────────────────────────────────

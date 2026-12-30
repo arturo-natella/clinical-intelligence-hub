@@ -1259,38 +1259,27 @@ class ReportBuilder:
             return
 
         trajectories = snapshot.data.get("trajectories", [])
+        if any("about" not in trajectory for trajectory in trajectories):
+            # Saved by the rules before December 30, 2026, which took unit and range from a fixed table.
+            self._doc.add_paragraph("This analysis was not available.")
+            return
         if not trajectories:
-            self._doc.add_paragraph(
-                "No lab test had at least three dated numeric results for projection."
-            )
+            self._doc.add_paragraph("No lab test has three or more dated results in numbers.")
         else:
+            self._doc.add_paragraph(
+                "Each test with three or more results, and where a straight line through them would go. "
+                "That is arithmetic, not a forecast: values rarely move in a straight line."
+            )
             for trajectory in trajectories[:15]:
-                name = trajectory.get("test_name", "Lab test")
-                unit = trajectory.get("unit") or ""
-                trend = trajectory.get("trend", {})
-                direction = trend.get("direction", "unknown")
-                confidence = trend.get("confidence", "unknown")
                 p = self._doc.add_paragraph(style="List Bullet")
-                p.add_run(
-                    f"{name} — {direction} trend ({confidence} confidence)"
-                ).bold = True
-
-                projections = []
-                for label, key in (("6 months", "projection_6mo"), ("12 months", "projection_12mo")):
-                    projection = trajectory.get(key) or {}
-                    if projection.get("value") is not None:
-                        projections.append(
-                            f"{label}: {projection['value']} {unit}".strip()
-                        )
-                if projections:
-                    self._doc.add_paragraph(
-                        "    Mathematical projection: " + "; ".join(projections)
-                    )
-
-                for warning in trajectory.get("warnings", [])[:3]:
-                    message = warning.get("message") if isinstance(warning, dict) else str(warning)
-                    if message:
-                        self._doc.add_paragraph(f"    Watch point: {message}")
+                p.add_run(f"{trajectory['test_name']} — ").bold = True
+                p.add_run(trajectory["about"])
+                for text in (trajectory["ahead"], *(warning["message"] for warning in trajectory["warnings"])):
+                    if text:
+                        self._doc.add_paragraph(f"    {text}")
+            if len(trajectories) > 15:
+                self._doc.add_paragraph(f"{len(trajectories) - 15} more are in the app, under Lab Trajectories.")
+            self._ask("Which of these should we keep an eye on, and how often should they be checked?")
         self._add_deep_insight_sources(snapshot)
 
     def _ask(self, question, indent=""):
@@ -1347,8 +1336,7 @@ class ReportBuilder:
                 p.add_run(question)
         else:
             self._doc.add_paragraph(
-                "No specific questions were generated. Your records appear "
-                "well-documented and consistent."
+                "The app has no question from these records. That doesn't mean there is nothing to ask."
             )
 
     # ── Section 10: Disclaimer & Sources ──────────────────────

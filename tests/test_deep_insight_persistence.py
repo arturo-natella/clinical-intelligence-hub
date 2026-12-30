@@ -252,10 +252,10 @@ def test_report_renders_all_deep_insights_with_provenance(tmp_path):
                 "trajectories": [{
                     "test_name": "HbA1c",
                     "unit": "%",
-                    "trend": {"direction": "rising", "confidence": "high"},
-                    "projection_6mo": {"value": 6.1},
-                    "projection_12mo": {"value": 6.5},
-                    "warnings": [{"message": "Projected threshold crossing"}],
+                    "trend": {"direction": "rising", "fit": "close"},
+                    "about": "Rising from 5.4 to 5.9 % between January 2025 and June 2026 (3 results).",
+                    "ahead": "If it went on in a straight line: 6.1 % in 6 months, 6.5 % in 12 months.",
+                    "warnings": [{"message": "It would pass the upper end of its range (6 %) around May 2026."}],
                 }],
             }),
         )
@@ -270,7 +270,7 @@ def test_report_renders_all_deep_insights_with_provenance(tmp_path):
     assert "Systemic Vasculitis — 3 of 9 typical findings are in your records" in full_text
     assert "Elevated CRP — CRP: 12 mg/L" in full_text
     assert "CYP2D6 + Codeine" in full_text
-    assert "HbA1c — rising trend" in full_text
+    assert "HbA1c — Rising from 5.4 to 5.9 %" in full_text
     assert "test_records.pdf, p.9, medgemma-27b" in full_text
 
 

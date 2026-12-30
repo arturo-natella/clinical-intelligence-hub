@@ -156,7 +156,7 @@ class AnomalyInvestigator:
             return []
 
         # Get reference range for direction context
-        ref_range = trajectory.get("reference_range", {})
+        ref_range = trajectory.get("reference_range") or {}
         trend_direction = trend.get("direction", "stable")
 
         anomalies = []

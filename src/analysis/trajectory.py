@@ -1,20 +1,16 @@
 """
-Clinical Intelligence Hub — Predictive Trajectory Forecasting
+Clinical Intelligence Hub — Lab trends
 
-For lab tests with 3+ data points, performs linear regression to project
-6-month and 12-month future values with confidence intervals.
+For every lab test with three or more results in one unit: a straight line through them,
+which way it goes, and where it would be in 6 and 12 months. That is arithmetic, not a
+forecast, and every text says so. How well the results fit the line says how straight they
+lie, not how sure anybody can be of the next one.
 
-Key features:
-  - Detects trend direction and rate of change
-  - Projects when a value will cross reference range boundaries
-  - Flags accelerating trends (rate increasing over time)
-  - Returns D3-compatible time-series data
+Unit and range are the lab's own; a typical range only stands in for a missing one.
 
 Results feed into:
-  - Trajectories overlay (D3 line charts)
-  - Doctor Visit Prep ("Your HbA1c is trending toward X by [date]")
-  - Flags view (threshold crossing warnings)
-  - Treatment bar overlay (medication ↔ lab correlation)
+  - Trajectories page (D3 line charts, with the medicines as bars)
+  - Doctor visit printout, section 8b
 """
 
 import logging
@@ -23,16 +19,15 @@ from datetime import date, timedelta
 from typing import Optional
 
 from src.analysis.med_lab_mapping import get_relevant_medications
-from src.standardization.record_categories import plain_number, unit_key
+from src.standardization.record_categories import matches_test, number_text, plain_number, unit_key
 
 logger = logging.getLogger("CIH-Trajectory")
 
 
 # ── Common Reference Ranges ─────────────────────────────
 #
-# Simplified reference ranges for common lab tests.
-# In practice these vary by lab, age, sex — this is a reasonable
-# default for flagging trends that cross into abnormal territory.
+# Simplified reference ranges for common lab tests, for results whose lab
+# printed none. In practice these vary by lab, age, sex.
 
 REFERENCE_RANGES = {
     "hba1c": {"low": 4.0, "high": 5.6, "unit": "%", "critical_high": 6.5},
@@ -78,11 +73,12 @@ REFERENCE_RANGES = {
 }
 
 
+_FIT = {"close": "The results lie close to one line.", "loose": "The results lie roughly along one line.",
+        "scattered": "The results go up and down, so a line through them says little."}
+
+
 class TrajectoryForecaster:
-    """
-    Analyzes lab trends and projects future values using linear regression.
-    Only runs on tests with 3+ data points.
-    """
+    """Puts a straight line through the results of each lab test with 3+ data points."""
 
     def analyze(self, profile_data: dict) -> dict:
         """
@@ -101,8 +97,12 @@ class TrajectoryForecaster:
                         "direction": "rising",  # rising/falling/stable
                         "slope_per_month": 0.06,
                         "r_squared": 0.94,
-                        "confidence": "high",   # high (r²>0.7), moderate, low
+                        "fit": "close",         # close (r²>0.7), loose, scattered
                     },
+                    "about": "Rising from 5.4 to 5.9 % between January 2025 and February 2026 (4 results). ...",
+                    "ahead": "If it went on in a straight line: 6.1 % in 6 months, 6.5 % in 12 months.",
+                    "question": "My HbA1c went from 5.4 to 5.9 %. Should we keep an eye on it, ...",
+                    # None, like "ahead", for a value that hardly changes or goes up and down
                     "projection_6mo": {
                         "date": "2026-08-28",
                         "value": 6.1,
@@ -115,13 +115,13 @@ class TrajectoryForecaster:
                         "ci_low": 5.9,
                         "ci_high": 7.1,
                     },
-                    "reference_range": {"low": 4.0, "high": 5.6, "critical_high": 6.5},
+                    "reference_range": {"low": 4.0, "high": 6.0, "from": "lab"},  # or "typical", or None
                     "warnings": [
                         {
                             "type": "threshold_crossing",
-                            "message": "Projected to cross pre-diabetic threshold (5.7%) by April 2026",
+                            "message": "If it went on in a straight line, it would pass the upper end of its range ...",
                             "crossing_date": "2026-04-15",
-                            "threshold": 5.7,
+                            "threshold": 6.0,
                         },
                     ],
                     "trend_line": [
@@ -247,17 +247,20 @@ class TrajectoryForecaster:
             key = name.lower()
             if key not in groups:
                 groups[key] = {"display_name": name, "points": []}
-            groups[key]["points"].append({"date": test_date, "value": value, "unit": unit_key(lab)})
+            groups[key]["points"].append({"date": test_date, "value": value, "lab": lab})
 
         # Sort each group by date, keeping the newest point's unit: one line
         # cannot hold 8.4 % and 64 mmol/mol.
         for group in groups.values():
             group["points"].sort(key=lambda p: p["date"])
-            newest_unit = group["points"][-1]["unit"]
-            group["points"] = [
-                {"date": p["date"], "value": p["value"]}
-                for p in group["points"] if p["unit"] == newest_unit
-            ]
+            newest = group["points"][-1]["lab"]
+            points = [p for p in group["points"] if unit_key(p["lab"]) == unit_key(newest)]
+            group["unit"] = str(newest.get("unit") or "").strip()
+            group["range"] = next(
+                ({"low": p["lab"].get("reference_low"), "high": p["lab"].get("reference_high"), "from": "lab"}
+                 for p in reversed(points)
+                 if p["lab"].get("reference_low") is not None or p["lab"].get("reference_high") is not None), None)
+            group["points"] = [{"date": p["date"], "value": p["value"]} for p in points]
 
         return {k: v for k, v in groups.items()}
 
@@ -327,13 +330,8 @@ class TrajectoryForecaster:
         else:
             direction = "falling"
 
-        # Confidence
-        if r_squared > 0.7:
-            confidence = "high"
-        elif r_squared > 0.4:
-            confidence = "moderate"
-        else:
-            confidence = "low"
+        fit = "close" if r_squared > 0.7 else "loose" if r_squared > 0.4 else "scattered"
+        goes_on = direction != "stable" and fit != "scattered"  # otherwise a line ahead says nothing
 
         # Projections
         last_date = points[-1]["date"]
@@ -357,110 +355,88 @@ class TrajectoryForecaster:
         ci_6 = ci_width(proj_6mo_days)
         ci_12 = ci_width(proj_12mo_days)
 
-        # Reference range
-        ref_range = self._find_reference_range(test_key)
+        unit = group["unit"]
+        ref_range = group["range"] or self._typical_range(display_name, unit)
+        warnings = self._toward_the_edge(
+            slope, intercept, first_date, last_date, ref_range, ys[-1], unit) if ref_range and goes_on else []
 
-        # Warnings
-        warnings = []
-        if ref_range and direction != "stable" and confidence != "low":
-            warnings = self._check_threshold_crossings(
-                slope, intercept, first_date, last_date, ref_range, ys[-1]
-            )
-
-        # Trend line (from first data point to end of 12mo projection)
+        # Trend line, from the first data point to 12 months ahead, or to the last one
+        end, end_value = (proj_12mo_date, proj_12mo_val) if goes_on else (last_date, slope * xs[-1] + intercept)
         trend_line = [
             {"date": first_date.isoformat(), "value": round(intercept, 2)},
-            {"date": proj_12mo_date.isoformat(), "value": round(proj_12mo_val, 2)},
+            {"date": end.isoformat(), "value": round(end_value, 2)},
         ]
 
-        result = {
+        decimals = max(len(number_text(y).partition(".")[2]) for y in ys)  # no more exact than the results
+
+        def ahead(day, value, spread):
+            return {"date": day.isoformat(), "value": round(value, decimals),
+                    "ci_low": round(value - spread, decimals), "ci_high": round(value + spread, decimals)}
+
+        def said(value):
+            return f"{number_text(round(value, decimals))} {unit}".rstrip()
+
+        when = f"between {first_date:%B %Y} and {last_date:%B %Y} ({n} results)."
+        if direction == "stable":
+            low, high = number_text(min(ys)), said(max(ys))
+            about = f"Hardly changed: {f'{low} to {high}' if min(ys) != max(ys) else high} {when}"
+        else:
+            about = f"{direction.capitalize()} from {number_text(ys[0])} to {said(ys[-1])} {when} {_FIT[fit]}"
+            if (ys[-1] - ys[-2]) * slope < 0 and fit != "scattered":
+                about += f" The newest result went the other way: from {number_text(ys[-2])} to {said(ys[-1])}."
+
+        return {
             "test_name": display_name,
-            "unit": ref_range.get("unit", "") if ref_range else "",
+            "unit": unit,
             "data_points": data_points,
             "trend": {
                 "direction": direction,
                 "slope_per_month": round(slope_per_month, 4),
                 "r_squared": round(r_squared, 3),
-                "confidence": confidence,
+                "fit": fit,
             },
-            "projection_6mo": {
-                "date": proj_6mo_date.isoformat(),
-                "value": round(proj_6mo_val, 2),
-                "ci_low": round(proj_6mo_val - ci_6, 2),
-                "ci_high": round(proj_6mo_val + ci_6, 2),
-            },
-            "projection_12mo": {
-                "date": proj_12mo_date.isoformat(),
-                "value": round(proj_12mo_val, 2),
-                "ci_low": round(proj_12mo_val - ci_12, 2),
-                "ci_high": round(proj_12mo_val + ci_12, 2),
-            },
+            "about": about,
+            "ahead": (f"If it went on in a straight line: {said(proj_6mo_val)} in 6 months, "
+                      f"{said(proj_12mo_val)} in 12 months.") if goes_on else "",
+            "question": (f"My {display_name} went from {number_text(ys[0])} to {said(ys[-1])}. "
+                         "Should we keep an eye on it, and how often should it be checked?"),
+            "projection_6mo": ahead(proj_6mo_date, proj_6mo_val, ci_6) if goes_on else None,
+            "projection_12mo": ahead(proj_12mo_date, proj_12mo_val, ci_12) if goes_on else None,
             "trend_line": trend_line,
+            "reference_range": ref_range,
             "warnings": warnings,
         }
 
-        if ref_range:
-            result["reference_range"] = {
-                k: v for k, v in ref_range.items() if k != "unit"
-            }
+    @staticmethod
+    def _toward_the_edge(slope, intercept, first_date, last_date, ref_range, value, unit) -> list:
+        """The day a straight line would leave the range, for a value inside it now and within two years."""
+        low, high = ref_range.get("low"), ref_range.get("high")
+        edge = high if slope > 0 else low
+        if not edge or (low is not None and value <= low) or (high is not None and value >= high):
+            return []
+        days = (edge - intercept) / slope
+        since = (last_date - first_date).days
+        if not since < days < since + 730:
+            return []
+        crossing_date = first_date + timedelta(days=int(days))
+        its = "its range" if ref_range["from"] == "lab" else "the typical range"
+        return [{
+            "type": "threshold_crossing",
+            "message": (
+                f"If it went on in a straight line, it would pass the {'upper' if slope > 0 else 'lower'} end of {its} "
+                f"({f'{number_text(edge)} {unit}'.rstrip()}) around {crossing_date:%B %Y}."
+            ),
+            "crossing_date": crossing_date.isoformat(),
+            "threshold": edge,
+        }]
 
-        return result
-
-    def _check_threshold_crossings(
-        self, slope, intercept, first_date, last_date, ref_range, current_value
-    ) -> list:
-        """Check if the trend will cross reference range boundaries."""
-        warnings = []
-        thresholds = []
-
-        # Build list of thresholds to check
-        if slope > 0:  # Rising
-            if "high" in ref_range and current_value < ref_range["high"]:
-                thresholds.append(("above normal range", ref_range["high"]))
-            if "critical_high" in ref_range and current_value < ref_range["critical_high"]:
-                thresholds.append(("critical high threshold", ref_range["critical_high"]))
-        else:  # Falling
-            if "low" in ref_range and current_value > ref_range["low"]:
-                thresholds.append(("below normal range", ref_range["low"]))
-            if "critical_low" in ref_range and current_value > ref_range["critical_low"]:
-                thresholds.append(("critical low threshold", ref_range["critical_low"]))
-
-        for label, threshold in thresholds:
-            if slope == 0:
-                continue
-            # Days from first measurement to crossing
-            crossing_days = (threshold - intercept) / slope
-            crossing_date = first_date + timedelta(days=int(crossing_days))
-
-            # Only warn if crossing is in the future and within 24 months
-            if crossing_date > last_date and crossing_date < last_date + timedelta(days=730):
-                months_away = (crossing_date - last_date).days / 30.44
-                warnings.append({
-                    "type": "threshold_crossing",
-                    "message": (
-                        f"Projected to reach {label} "
-                        f"({threshold} {ref_range.get('unit', '')}) "
-                        f"by {crossing_date.strftime('%B %Y')} "
-                        f"(~{int(months_away)} months)"
-                    ),
-                    "crossing_date": crossing_date.isoformat(),
-                    "threshold": threshold,
-                    "months_away": round(months_away, 1),
-                })
-
-        return warnings
-
-    def _find_reference_range(self, test_key: str) -> Optional[dict]:
-        """Look up reference range for a lab test."""
-        key = test_key.lower().strip()
-        if key in REFERENCE_RANGES:
-            return REFERENCE_RANGES[key]
-
-        # Partial match
-        for ref_key, ref_val in REFERENCE_RANGES.items():
-            if ref_key in key or key in ref_key:
-                return ref_val
-
+    @staticmethod
+    def _typical_range(name: str, unit: str) -> Optional[dict]:
+        """The typical range of exactly this test in this unit."""
+        for test, typical in REFERENCE_RANGES.items():
+            same_unit = not unit or unit_key({"unit": unit}).startswith(unit_key(typical))
+            if same_unit and matches_test({"name": name}, test):
+                return {"low": typical["low"], "high": typical["high"], "from": "typical"}
         return None
 
     def _parse_numeric(self, value) -> Optional[float]:

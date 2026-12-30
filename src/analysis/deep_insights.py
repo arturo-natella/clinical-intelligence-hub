@@ -42,7 +42,7 @@ INSIGHT_ENGINE_VERSIONS = {
     # 3: a chain starts from a flagged result and looks forward only (December 30, 2026).
     "biomarker_cascades": 3,
     "pgx_collisions": 2,
-    "trajectories": 2,
+    "trajectories": 3,
     # 4: one rule per condition instead of a count of matches (December 28, 2026).
     # 5: what an independent review of those rules found (December 29, 2026).
     "cross_specialty": 5,

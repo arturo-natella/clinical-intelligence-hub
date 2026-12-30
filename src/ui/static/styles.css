@@ -3742,11 +3742,6 @@ div.map-item.is-lit { background: var(--accent-primary-12); }
     width: 100%;
 }
 
-.traj-detail-safe {
-    font-size: 14px;
-    color: var(--accent-forest);
-}
-
 /* Partner note */
 .traj-partner-note {
     text-align: center;
