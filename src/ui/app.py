@@ -39,7 +39,7 @@ if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
 
 from src.analysis.flag_questions import (
-    OUTSIDE, OWN_GOAL, gaps_by_test, lab_flags, question_for_flag, question_for_gap,
+    MARKED, OUTSIDE, OWN_GOAL, gaps_by_test, lab_flags, question_for_flag, question_for_gap,
 )
 from src.models import is_negated_status
 from src.standardization.loinc import is_typical_range
@@ -49,6 +49,7 @@ from src.standardization.record_categories import (
     lab_has_result,
     lab_result_text,
     latest_results,
+    mark_text,
     normalize_lab_procedures,
     plain_number,
     unit_key,
@@ -2621,6 +2622,7 @@ def _get_lab_trends(labs):
                 "ref_low": lab.get("reference_low"),
                 "ref_high": lab.get("reference_high"),
                 "typical": is_typical_range(lab),
+                "marked": mark_text(lab) if is_flagged(lab_flag(lab)) else "",
             })
         elif lab_has_result(lab) and date > worded.get(norm, {"date": ""})["date"]:
             worded[norm] = {"text": lab_result_text(lab), "date": date}
@@ -2800,7 +2802,7 @@ def get_dashboard():
     # Flags: the same ones the Flags page lists, so that both say one number. A result
     # that is only outside its range has no severity and is counted on its own.
     flags = _all_flags()
-    outside_range = [f for f in flags if f.get("severity_label") in (OUTSIDE, OWN_GOAL)]
+    outside_range = [f for f in flags if f.get("severity_label") in (MARKED, OUTSIDE, OWN_GOAL)]
     severity_counts = _count_severities(f for f in flags if f not in outside_range)
     flags_list = [{"title": f.get("title") or f.get("flag") or "—",
                    "severity": (f.get("severity") or "low").lower(),

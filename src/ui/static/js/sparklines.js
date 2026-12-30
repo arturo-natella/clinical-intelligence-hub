@@ -56,6 +56,7 @@ var Sparkline = {
                 value: +dp.value,
                 ref_low: dp.ref_low != null ? +dp.ref_low : null,
                 ref_high: dp.ref_high != null ? +dp.ref_high : null,
+                marked: dp.marked,
             });
         }
         parsed.sort(function(a, b) { return a.date - b.date; });
@@ -104,9 +105,9 @@ var Sparkline = {
             .attr("stroke-width", opts.strokeWidth)
             .attr("d", line);
 
-        // End dot — colored red if latest value is out of range
+        // End dot — colored red if the latest value is out of range or marked in the records
         var latest = parsed[parsed.length - 1];
-        var outOfRange = false;
+        var outOfRange = !!latest.marked;
         if (latest.ref_low != null && latest.value < latest.ref_low) outOfRange = true;
         if (latest.ref_high != null && latest.value > latest.ref_high) outOfRange = true;
 

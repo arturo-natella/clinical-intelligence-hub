@@ -88,7 +88,7 @@ var DashboardCharts = {
         title.append("div").attr("class", "dash-trend-since").text(
             (last.newer ? "Newest: " + last.newer.text + " on " + formatDate(last.newer.date)
                 + ". It isn't an exact number, so the line ends before it, with " : "")
-            + self._withUnit(last) + " on " + formatDate(last.date)
+            + self._withUnit(last) + " on " + formatDate(last.date) + (last.marked ? ", marked " + last.marked : "")
             + (last.ref_low != null && last.ref_high != null
                 ? (last.typical ? ". Typical range " : ". Reference range ") + last.ref_low + " to " + last.ref_high : ""));
         head.append("button").attr("type", "button").attr("class", "btn btn-outline btn-sm")
@@ -264,22 +264,23 @@ var DashboardCharts = {
             var shown = LabResults.resultText(lab, true);
             var row = list.append("div").attr("class", "dash-row");
             row.append("div").attr("class", "dash-row-name").text(lab.test_name || lab.name || "?");
+            var inside = val >= lo && val <= hi, marked = LabResults.isFlagged(LabResults.labFlag(lab));
+            var flagShown = LabResults.flagText(lab.flag, true);
+            // A flag the result already says ("Non-reactive") is not repeated.
+            var withFlag = LabResults.labFlag(lab) && shown.toLowerCase().indexOf(flagShown.toLowerCase()) === -1
+                ? shown + " (" + flagShown + ")" : shown;
 
             if (lo !== null && hi !== null && val !== null && !isNaN(lo) && !isNaN(hi) && hi > lo) {
                 // The range is the middle of the track; far outside stays on its end
                 var at = Math.min(Math.max(((val - lo) / (hi - lo) + 0.4) / 1.8, 0), 1) * 100;
-                var color = val >= lo && val <= hi ? self.colors.inRange : self.colors.outRange;
+                var color = inside && !marked ? self.colors.inRange : self.colors.outRange;
                 var track = row.append("div").attr("class", "dash-row-track dash-row-range");
                 track.append("div").attr("class", "dash-range-band");
                 track.append("div").attr("class", "dash-range-dot").attr("style", "left:" + at + "%; background:" + color);
-                row.append("div").attr("class", "dash-row-value").text(shown);
+                // Where the mark in the records and the range disagree, both are shown
+                row.append("div").attr("class", "dash-row-value").text(inside === marked ? withFlag : shown);
             } else {
-                var flagShown = LabResults.flagText(lab.flag, true);
-                // A flag the result already says ("Non-reactive") is not repeated.
-                if (LabResults.labFlag(lab) && shown.toLowerCase().indexOf(flagShown.toLowerCase()) === -1) {
-                    shown += " (" + flagShown + ")";
-                }
-                row.append("div").attr("class", "dash-row-value dash-row-words").text(shown);
+                row.append("div").attr("class", "dash-row-value dash-row-words").text(withFlag);
             }
         });
     },

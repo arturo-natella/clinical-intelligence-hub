@@ -26,7 +26,7 @@ from src.models import is_negated_status
 from src.report.lab_charts import (
     TYPICAL, MIN_DAYS, _ticks as value_ticks, dated_ahead, in_no_one_unit, limits, measured_on, outside_now, series,
 )
-from src.standardization.record_categories import matches_test, number_text
+from src.standardization.record_categories import is_flagged, matches_test, number_text
 from src.standardization.rxnorm_db import generic_name
 
 logger = logging.getLogger("CIH-OneAxis")
@@ -535,6 +535,9 @@ def _state(item):
     """Where the newest result stands against the oldest one shown: words, and whether they are good news."""
     if item["newer"]:
         return {"text": f"Newest: {item['newer']['result']}", "kind": item["newer"]["kind"]}
+    if item["mark"]:  # the records say something else than the range
+        return ({"text": f"Marked {item['mark']}", "kind": "bad"} if is_flagged(item["mark"]) else
+                {"text": "Outside the typical range", "kind": "watch"})
     if item["low"] is None and item["high"] is None:
         return None
     values = [value for _, value, _ in item["points"]]
@@ -648,9 +651,12 @@ def _lab_words(item, mine) -> list:
            else f"{item['name']} was {number_text(last)}{unit} on {_full(end)}."]
     if newer:
         lab.insert(0, newer["says"])
-    elif item["range"]:
-        lab.append(f"The newest result is {_side(item, last) or 'inside'} "
-                   f"the {'typical ' if item['typical'] else ''}range ({item['range']}).")
+    elif item["range"] or item["mark"]:
+        where = f"the {'typical ' if item['typical'] else ''}range ({item['range']})"
+        lab.append(f"The records mark the newest result {item['mark']}"
+                   + (f", though it's inside {where}." if item["range"] else ".") if is_flagged(item["mark"]) else
+                   f"The newest result is {_side(item, last) or 'inside'} {where}"
+                   + (f", though the records mark it {item['mark']}." if item["mark"] else "."))
     lab += item["notes"]
     turns = sorted(change for med in mine for change in med["changes"])
     for (since, before, _), (until, after, _) in reversed(list(zip(points, points[1:]))):

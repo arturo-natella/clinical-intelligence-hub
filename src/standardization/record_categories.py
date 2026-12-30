@@ -224,6 +224,12 @@ _ABNORMAL_FLAGS = frozenset({
     "abnormal", "abn", "a", "aa", "critical", "crit", "c", "positive", "pos", "reactive",
     "detected", "*", "**", "!", "!!",
 })
+_SHORT_FLAGS = {
+    **dict.fromkeys(("a", "abn", "*", "**", "!", "!!"), "Abnormal"), "aa": "Critically Abnormal",
+    "c": "Critical", "crit": "Critical", "n": "Normal", "nl": "Normal", "wnl": "Normal",
+    **dict.fromkeys(("h", "elevated", "\u2191", "\u25b2"), "High"), "hh": "Critical High", "high critical": "Critical High",
+    **dict.fromkeys(("l", "\u2193", "\u25bc"), "Low"), "ll": "Critical Low", "low critical": "Critical Low",
+}
 _BLANK_TEXTS = frozenset({"null", "na", "n a", "not applicable", "unknown", "tbd"})
 
 NO_RESULT_TEXT = "Result not recorded"
@@ -335,6 +341,11 @@ def lab_flag(lab) -> str:
     if not flag or flag in _DASHES or _flag_words(flag) in _PLACEHOLDER_FLAGS:
         return ""
     return flag
+
+
+def mark_text(lab) -> str:
+    """The entry's flag in words: "High" for "H", "Critical Low" for "LL", any other as written."""
+    return _SHORT_FLAGS.get(flag_key(_field(lab, "flag")), lab_flag(lab))
 
 
 def flag_key(flag) -> str:

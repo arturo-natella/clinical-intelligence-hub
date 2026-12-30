@@ -21,6 +21,7 @@ from src.report.lab_charts import series
 from src.report.one_axis import sheet
 from src.report.treatment_response import compare
 from src.standardization.loinc import LOINCDatabase, is_typical_range
+from src.standardization.record_categories import mark_text
 from src.ui import app as ui
 
 STATIC = Path(__file__).resolve().parents[1] / "src/ui/static"
@@ -53,8 +54,8 @@ def test_a_range_like_the_tables_may_be_the_apps_own(lab, typical):
     assert is_typical_range(lab) is typical
 
 
-def everything_said(labs):
-    timeline = {"labs": labs, "medications": [METFORMIN], "symptoms": []}
+def everything_said(labs, medicine=METFORMIN):
+    timeline = {"labs": labs, "medications": [medicine], "symptoms": []}
     today = date(2026, 12, 30)
     return {"chart": sheet(timeline, 2, today), "trends": TrajectoryForecaster().analyze({"clinical_timeline": timeline}),
             "before and now": compare(timeline, today), "flags": lab_flags(timeline, [])}
@@ -141,3 +142,109 @@ def test_no_page_calls_every_range_the_labs():
     for name in ("app.js", "js/trajectories.js", "js/dashboard_charts.js"):
         text = (STATIC / name).read_text(encoding="utf-8")
         assert ("ypical range" in text or "Typical Range" in text) and "lab\\u2019s range" not in text, name
+
+
+# ── When the mark in the records and the app's own range disagree ──────
+
+LISINOPRIL = {"name": "Lisinopril", "dosage": "20mg", "start_date": "2026-02-01", "status": "active"}
+DAYS = ("2026-01-10", "2026-06-10", "2026-12-01")
+
+
+def course(name, unit, values, mark, printed=None):
+    """Three results; only the newest one has a mark."""
+    return [read_from_a_page(name, value, day, unit, mark if day == DAYS[-1] else "", printed) for value, day in zip(values, DAYS)]
+
+
+def test_a_result_the_records_mark_is_never_just_inside_the_range():
+    """Glucose of 100, marked High by a lab whose range ends at 99, was "Inside the range": the app's own ends at 100."""
+    said = everything_said(course("Creatinine", "mg/dL", (0.8, 0.9, 1.1), "H"), LISINOPRIL)
+    card = said["chart"]["cards"][0]
+    assert card["state"] == {"text": "Marked High", "kind": "bad"}
+    assert "The records mark the newest result High, though it's inside the typical range (0.6 to 1.2 mg/dL)." in card["summary"]["lab"]
+    (trend,) = said["trends"]["trajectories"]
+    assert trend["about"].endswith("The records mark the newest result High.") and trend["warnings"] == []
+    assert trend["question"] == ("My Creatinine went from 0.8 to 1.1 mg/dL, and the records mark it High. "
+                                 "What does that mean for me, and what should we do about it?")
+    (row,) = said["before and now"]["medicines"]
+    assert row["tests"][0]["text"].endswith("The records mark it High, though it's inside the typical range (0.6 to 1.2 mg/dL).")
+    assert row["question"] == ("My Creatinine was 1.1 mg/dL (Dec 1, 2026), marked High in the records. "
+                               "Is that where we want it with Lisinopril 20mg?")
+    (flag,) = said["flags"]
+    assert flag["title"] == "Creatinine marked High" and flag["severity_label"] == "Marked in the records"
+    assert flag["description"] == ("1.1 mg/dL on December 1, 2026. Typical range: 0.6 to 1.2 mg/dL. "
+                                   "The records mark it High, though it's inside that range.")
+    assert flag["question_for_doctor"].startswith("My Creatinine result was 1.1 mg/dL on December 1, 2026, marked High in the records. ")
+
+
+def test_a_mark_counts_without_any_range():
+    labs = [{**lab, "reference_low": None, "reference_high": None} for lab in course("Creatinine", "mg/dL", (0.8, 0.9, 1.1), "High")]
+    said = everything_said(labs, LISINOPRIL)
+    card = said["chart"]["cards"][0]
+    assert card["state"] == {"text": "Marked High", "kind": "bad"}
+    assert "The records mark the newest result High." in card["summary"]["lab"]
+    assert said["before and now"]["medicines"][0]["tests"][0]["text"].endswith("The records mark it High.")
+
+
+def test_the_mark_of_an_older_result_isnt_taken_for_the_newest_ones():
+    """The newest result, ">15.0", is no point on the line. The last point is an older one, with a mark of its own."""
+    newest = {**read_from_a_page("Creatinine", None, "2026-12-15", "mg/dL", "Critical High"), "value_text": ">15.0"}
+    (trend,) = everything_said([*course("Creatinine", "mg/dL", (0.8, 0.9, 1.1), "High"), newest])["trends"]["trajectories"]
+    assert trend["about"].startswith("The newest result is >15.0 mg/dL (Dec 15, 2026), marked Critical High in the records.")
+    assert "newest result High" not in trend["about"] and trend["question"].startswith("My Creatinine was >15.0 mg/dL")
+
+
+def test_an_inr_on_warfarin_keeps_its_own_words():
+    """A clinic prints "1.0 L" for its goal of 2 to 3. The app fills in the range of people who take no warfarin."""
+    warfarin = {"name": "Warfarin", "dosage": "5mg", "start_date": "2025-06-01", "status": "active"}
+    card = everything_said(course("INR", "", (2.5, 2.2, 1.0), "L"), warfarin)["chart"]["cards"][0]
+    assert card["state"] is None and "The newest result is below both." in card["summary"]["lab"][1]
+    assert "The records mark" not in " ".join(card["summary"]["lab"])
+
+
+def test_a_result_the_records_call_normal_is_no_alarm_and_no_all_clear():
+    """Potassium of 5.2 is normal at a lab whose range ends there. The app's own ends at 5."""
+    said = everything_said(course("Potassium", "mmol/L", (4.1, 4.4, 5.2), "Normal"), LISINOPRIL)
+    card = said["chart"]["cards"][0]
+    assert card["state"] == {"text": "Outside the typical range", "kind": "watch"}
+    assert "The newest result is above the typical range (3.5 to 5 mmol/L), though the records mark it Normal." in card["summary"]["lab"]
+    assert said["flags"] == []
+    # A range of the record's own wins over the word, as before
+    printed = everything_said(course("Potassium", "mmol/L", (4.1, 4.4, 5.2), "Normal", printed=(3.4, 5.1)), LISINOPRIL)
+    assert printed["chart"]["cards"][0]["state"] == {"text": "Moved out of the range", "kind": "bad"}
+
+
+@pytest.mark.parametrize("mark, words", [
+    ("H", "High"), ("LL", "Critical Low"), ("*", "Abnormal"), ("AA", "Critically Abnormal"), ("Critical", "Critical"),
+    ("Critical High", "Critical High"), ("WNL", "Normal"), (None, ""), ("None", "")])
+def test_a_mark_is_written_in_words(mark, words):
+    assert mark_text({"flag": mark}) == words
+
+
+def test_the_dashboard_gets_the_mark(monkeypatch):
+    labs = course("Glucose", "mg/dL", (88, 92, 100), "H")
+    assert [point["marked"] for point in ui._get_lab_trends(labs)["Glucose"]] == ["", "", "High"]
+    monkeypatch.setattr(ui, "_profile_data", {"clinical_timeline": {"labs": labs}})
+    monkeypatch.setenv("MEDPREP_SKIP_PASSPHRASE", "1")
+    ui._activate_dev_passphrase_bypass()
+    # Counted on its own, like a result outside its range: nobody has rated it
+    assert ui.app.test_client().get("/api/dashboard").get_json()["flags_outside_range"] == 1
+
+
+def test_a_marked_result_gets_no_green_dot_on_the_dashboard():
+    """The bar drew a green dot for 1.1 marked High, because it lies inside the range the app filled in."""
+    if not shutil.which("node"):
+        pytest.skip("node is not installed")
+    labs = [{"test_name": "Creatinine", "value": value, "unit": "mg/dL", "flag": mark, "reference_low": 0.6, "reference_high": 1.2}
+            for value, mark in ((0.9, ""), (1.1, "High"), (1.4, "High"), (1.3, "Normal"))]
+    script = f"""const fs = require("fs"), vm = require("vm"), node = () => ({{kids: [], attrs: {{}}, words: "",
+            append() {{ const kid = node(); this.kids.push(kid); return kid; }},
+            attr(key, value) {{ this.attrs[key] = value; return this; }}, text(value) {{ this.words = value; return this; }}}});
+        const root = node(), page = {{document: {{getElementById: () => root}}, d3: {{select: () => root}}, labs: {json.dumps(labs)}}};
+        vm.createContext(page);
+        for (const name of ["lab_results.js", "dashboard_charts.js"])
+            vm.runInContext(fs.readFileSync({json.dumps(str(STATIC / "js"))} + "/" + name, "utf8"), page);
+        vm.runInContext("DashboardCharts._clear = () => 0; DashboardCharts.renderLabRangeBars('bars', labs)", page);
+        console.log(JSON.stringify(root.kids[0].kids.map(row => [row.kids[2].words, row.kids[1].kids[1].attrs.style.includes("#48A878")])));"""
+    answer = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=30)
+    assert answer.returncode == 0, answer.stderr[-800:]
+    assert json.loads(answer.stdout) == [["0.9 mg/dL", True], ["1.1 mg/dL (HIGH)", False], ["1.4 mg/dL", False], ["1.3 mg/dL (Normal)", False]]

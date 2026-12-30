@@ -13,11 +13,12 @@ from src.analysis.med_lab_mapping import BEYOND_BOTH, clotting, dosed_by_inr, in
 from src.analysis.text_match import mentions
 from src.standardization.loinc import is_typical_range
 from src.standardization.record_categories import (
-    FLAG_ONLY_TEXT, flag_direction, is_flagged, lab_flag, lab_result_text, lab_test_key, newest_results, number_text,
+    FLAG_ONLY_TEXT, against, flag_direction, is_flagged, lab_flag, lab_result_text, lab_test_key, mark_text,
+    newest_results, number_text,
 )
 
 # On these nobody has put a rating
-OUTSIDE, OWN_GOAL = "Outside range", "Has its own goal"
+OUTSIDE, OWN_GOAL, MARKED = "Outside range", "Has its own goal", "Marked in the records"
 
 _LAB_CATEGORIES = {"Lab Finding", "Trend Analysis", "Vital Sign", "lab_threshold"}
 _WHERE = {"high": "above", "low": "below"}
@@ -96,14 +97,20 @@ def own_goal(lab, timeline) -> dict | None:
             "label": OUTSIDE if goals in BEYOND_BOTH else OWN_GOAL} if medicine else None
 
 
+def _marked_inside(lab) -> bool:
+    """Whether the records mark a result that lies inside its range: the range may be the app's own."""
+    return is_flagged(lab_flag(lab)) and against(lab, lab.get("reference_low"), lab.get("reference_high")) == "within"
+
+
 def _lab_question(lab, timeline) -> str:
     where = _WHERE.get(flag_direction(lab), "outside")
     on_day = f" on {_day(lab)}" if _day(lab) else ""
     if goal := own_goal(lab, timeline):
         return (f"My {lab_name(lab)} was {lab_result_text(lab)}{on_day}. "
                 f"Is that where it should be for me with {goal['medicine']}?")
-    result = lab_result_text(lab)
-    was = (f"was marked {lab_flag(lab)}{on_day}" if result == FLAG_ONLY_TEXT else
+    result, mark = lab_result_text(lab), mark_text(lab)
+    was = (f"was marked {mark}{on_day}" if result == FLAG_ONLY_TEXT else
+           f"was {result}{on_day}, marked {mark} in the records" if _marked_inside(lab) else
            f"was {result}{on_day}, {where} the reference range")
     return (f"My {lab_name(lab)} result {was}. "
             f"What could be behind it, and should we check it again or do something about it?")
@@ -160,16 +167,19 @@ def lab_flags(timeline, known) -> list:
         reference = range_text(newest)
         whose = "Typical range" if is_typical_range(newest) else "Reference range"
         on_day = f" on {_day(newest)}" if _day(newest) else ""
+        words, inside = mark_text(newest), _marked_inside(newest)
         critical = re.search(r"\b(critical|panic|hh|ll)\b", mark.lower())
         found.append({
             "category": "Lab Finding",
             "severity": "critical" if critical else "moderate",
-            "severity_label": "Marked critical" if critical else goal["label"] if goal else OUTSIDE,
+            "severity_label": "Marked critical" if critical else goal["label"] if goal else MARKED if inside else OUTSIDE,
             "title": f"{lab_name(newest)} {lab_result_text(newest)} {goal['beside']} {goal['medicine']}" if goal
+                     else f"{lab_name(newest)} marked {words}" if inside
                      else f"{lab_name(newest)} {_WHERE.get(flag_direction(newest), 'outside')} the reference range",
             "description": f"{lab_result_text(newest)}{on_day}. "
                            + (goal["says"] if goal else f"{whose}: {reference}." if reference
-                              else f"The record marks it \"{mark}\"."),
+                              else f"The record marks it \"{mark}\".")
+                           + (f" The records mark it {words}, though it's inside that range." if inside and not goal else ""),
             "evidence": [f"{_day(lab) or 'No date'}: {lab_result_text(lab)}" for lab in results[:3]],
             "question_for_doctor": _lab_question(newest, timeline),
         })

@@ -171,8 +171,8 @@ def test_a_kidney_value_printed_as_more_than_sixty_is_not_overlooked():
     assert row["kidneys"].endswith("eGFR: >60 mL/min (Nov 20, 2025).") and row["question"] == ""
     low = {**_egfr(None, "2025-11-20"), "value_text": "<15", "flag": "Low"}
     asked = _about([_med("Gabapentin", "2024-01-15", dose="300mg")], [low])["Gabapentin"]["question"]
-    assert asked == "My eGFR was <15 mL/min (Nov 20, 2025), which the lab marked Low. Is Gabapentin 300mg still the right dose for me?"
-    # An eGFR in words doesn't hide a creatinine the lab marked.
+    assert asked == "My eGFR was <15 mL/min (Nov 20, 2025), marked Low in the records. Is Gabapentin 300mg still the right dose for me?"
+    # An eGFR in words doesn't hide a creatinine that is marked.
     creatinine = _lab("Creatinine", 1.4, "2025-11-20", unit="mg/dL", low=0.6, high=1.3, flag="High")
     row = _about([_med("Gabapentin", "2024-01-15", dose="300mg")], [printed, creatinine])["Gabapentin"]
     assert row["kidneys"] == ("Its dose depends on the kidneys. eGFR: >60 mL/min (Nov 20, 2025). Creatinine: 1.4 mg/dL (Nov 20, 2025).")

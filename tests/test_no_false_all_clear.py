@@ -116,7 +116,7 @@ def test_a_medicine_can_raise_a_value_and_never_explains_it_away():
 POTASSIUM = [lab("Potassium", value, day, "mmol/L", 3.5, 5.1, "Normal") for value, day in (
     (4.1, "2026-02-01"), (4.3, "2026-04-01"), (4.2, "2026-06-01"))]
 CRITICAL = {**lab("Potassium", None, "2026-12-15", "mmol/L", 3.5, 5.1, "Critical High"), "value_text": ">8.0"}
-SAID = "The newest result is >8.0 mmol/L (Dec 15, 2026), which the lab marked Critical High. "
+SAID = "The newest result is >8.0 mmol/L (Dec 15, 2026), marked Critical High in the records. "
 SAID += "It isn't an exact number, so it can't be drawn or compared."
 
 
@@ -153,7 +153,7 @@ def test_before_and_now_says_so_too():
     row = before_and_now([lisinopril], [*POTASSIUM, CRITICAL])
     text = next(test["text"] for test in row["tests"] if test["name"] == "Potassium")
     assert text == f"4.3 mmol/L (Apr 1, 2026) before, in between 4.2. {SAID}"
-    assert row["question"] == ("My Potassium was >8.0 mmol/L (Dec 15, 2026), which the lab marked Critical High. "
+    assert row["question"] == ("My Potassium was >8.0 mmol/L (Dec 15, 2026), marked Critical High in the records. "
                                "Is that where we want it with Lisinopril 10mg?")
 
 
@@ -190,7 +190,7 @@ def test_an_older_result_in_words_is_no_news():
 def test_a_marked_result_without_its_value_is_named_too():
     shown = card([*POTASSIUM, lab("Potassium", None, "2026-12-15", "mmol/L", 3.5, 5.1, "High")])
     assert shown["state"] == {"text": "Newest: value not recorded", "kind": "bad"}
-    assert shown["summary"]["lab"][0] == ("The newest result (Dec 15, 2026) has no value in the records. The lab marked it High.")
+    assert shown["summary"]["lab"][0] == ("The newest result (Dec 15, 2026) has no value in the records, only the mark High.")
 
 
 def test_a_test_with_only_words_in_this_time_is_not_called_unmeasured():
@@ -334,7 +334,7 @@ def test_a_new_creatinine_beyond_measure_counts_before_an_older_number():
     row = before_and_now([METFORMIN], [lab("Creatinine", 1.1, "2019-03-01", "mg/dL", 0.6, 1.3),
                                        {**lab("Creatinine", None, "2026-12-01", "mg/dL", 0.6, 1.3, "Critical High"), "value_text": ">15.0"}])
     assert row["kidneys"].endswith("Creatinine: >15.0 mg/dL (Dec 1, 2026).")
-    assert "which the lab marked" in row["question"] and "still the right dose" in row["question"]
+    assert "in the records" in row["question"] and "still the right dose" in row["question"]
 
 
 # ── Past the other end of the range ─────────────────────────

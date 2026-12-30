@@ -15,8 +15,8 @@ from src.analysis.flag_questions import TYPICAL, lab_name, range_text
 from src.analysis.med_lab_mapping import BEYOND_BOTH, dosed_by_inr, inr_goals, inr_words, raised_by_dose
 from src.standardization.loinc import is_typical_range
 from src.standardization.record_categories import (
-    FLAG_ONLY_TEXT, against, is_flagged, lab_flag, lab_result_text, lab_test_key, newest_results, number_text,
-    plain_number, unit_key,
+    FLAG_ONLY_TEXT, against, is_flagged, lab_flag, lab_result_text, lab_test_key, mark_text, newest_results,
+    number_text, plain_number, unit_key,
 )
 
 logger = logging.getLogger("CIH-LabCharts")
@@ -54,7 +54,7 @@ def _in_numbers(labs) -> list:
 
 
 def newest_in_words(labs) -> dict:
-    """test -> its newest result up to today that is no plain number: ">8.0", "Trace", or only the lab's mark."""
+    """test -> its newest result up to today that is no plain number: ">8.0", "Trace", or only a mark."""
     found = {}
     for lab in newest_results(labs or []):
         if plain_number(lab) is None and (day := measured_on(lab)) and day <= date.today():
@@ -65,19 +65,19 @@ def newest_in_words(labs) -> dict:
 def in_words(lab, own_goal=False) -> dict:
     """What to say about a result that no line can hold. own_goal: an INR on warfarin, which has goals of its own.
 
-    outside: marked by the lab, or surely beyond the range. kind: good news, bad news or "watch" for neither.
+    outside: marked in the records, or surely beyond the range. kind: good news, bad news or "watch" for neither.
     """
-    day, flag, result = measured_on(lab), lab_flag(lab), lab_result_text(lab)
+    day, flag, result = measured_on(lab), mark_text(lab), lab_result_text(lab)
     side = "" if own_goal else against(lab, lab.get("reference_low"), lab.get("reference_high"))
     outside = inr_goals(lab) in BEYOND_BOTH if own_goal else is_flagged(flag) or side in ("below", "above")
     on_day = f"({day:%b} {day.day}, {day.year})"
-    mark = f", which the lab marked {flag}" if flag and (is_flagged(flag) or not side) else (
+    mark = f", marked {flag} in the records" if flag and (is_flagged(flag) or not side) else (
         f", {'inside' if side == 'within' else side} {'the typical' if is_typical_range(lab) else 'its'} range "
         f"({range_text(lab)})" if side else "")
     says = f"The newest result is {result} {on_day}{mark}. It isn't an exact number, so it can't be drawn or compared."
     was = f"was {result}"
     if result == FLAG_ONLY_TEXT:
-        says = f"The newest result {on_day} has no value in the records. The lab marked it {flag}."
+        says = f"The newest result {on_day} has no value in the records, only the mark {flag}."
         was, mark, result = f"was marked {flag}", "", "value not recorded"
     good = not own_goal and (side == "within" or flag)
     return {"day": day, "result": result, "was": was, "mark": mark, "says": says, "outside": outside,
@@ -116,6 +116,13 @@ def dated_ahead(labs) -> list:
             if (day := measured_on(lab)) and day > date.today()]
 
 
+def _other_mark(item, newest) -> str:
+    marked = next((lab for lab in newest if is_flagged(lab_flag(lab))), None)
+    lab = marked or next((lab for lab in newest if lab_flag(lab)), {})
+    inside = against({"value": item["points"][-1][1]}, item["low"], item["high"]) in ("within", "")
+    return mark_text(lab) if inside == bool(marked) and (marked or item["typical"]) else ""
+
+
 def series(labs, days=MIN_DAYS, medicines=()) -> list:
     """Every test measured on three or more days (or the number given) in one unit.
 
@@ -126,6 +133,8 @@ def series(labs, days=MIN_DAYS, medicines=()) -> list:
     when warfarin was taken: "unfit" says so, and "notes" hold what else a reader has to know.
     newer: a newest result that is no plain number, like ">8.0". The last point is not the newest then.
     typical: the range may be the app's own (loinc.is_typical_range), and every text about it says so.
+    mark: what the records call the newest point when its range says something else: "High" inside the range or
+    without one, "Normal" outside a typical one.
     by_dose: some of the results were raised on purpose by a dose of warfarin, so a line through them foretells nothing.
     """
     found, worded = [], newest_in_words(labs)
@@ -151,8 +160,10 @@ def series(labs, days=MIN_DAYS, medicines=()) -> list:
             newer = in_words(last, bool(dosed_by_inr(last, measured_on(last), medicines)))
             if (newer["day"], newer["outside"]) > (points[-1][0], points[-1][2]):
                 newest, item["newer"] = last, newer
+        item["mark"] = "" if item["newer"] else _other_mark(
+            item, [lab for lab, value, day in dated if (day, value) == points[-1][:2]])
         if thinner := dosed_by_inr(newest, measured_on(newest), medicines):
-            item.update(low=None, high=None, range="", typical=False,
+            item.update(low=None, high=None, range="", typical=False, mark="",
                         unfit=f"The range doesn't fit with {thinner['name']}",
                         notes=[inr_words(thinner, newest, range_text(newest) or item["range"])])
         bare = sum(1 for lab, _, _ in dated if unit and not unit_key(lab))

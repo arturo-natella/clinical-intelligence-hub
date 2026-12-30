@@ -23,7 +23,7 @@ from datetime import date, timedelta
 from typing import Optional
 
 from src.analysis.flag_questions import TYPICAL, day_text
-from src.standardization.record_categories import number_text
+from src.standardization.record_categories import is_flagged, number_text
 
 logger = logging.getLogger("CIH-Trajectory")
 
@@ -292,6 +292,11 @@ class TrajectoryForecaster:
             about = f"{direction.capitalize()} from {number_text(ys[0])} to {said(ys[-1])} {when} {_FIT[fit]}"
             if turned:
                 about += f" {'Then it' if newer else 'The newest result'} went the other way: from {number_text(ys[-2])} to {said(ys[-1])}."
+        if is_flagged(item["mark"]):  # inside the range, and marked all the same: the mark counts
+            warnings = []
+            about += f" The records mark the newest result {item['mark']}."
+            moved += f", and the records mark it {item['mark']}"
+            ask = "What does that mean for me, and what should we do about it?"
         if newer:
             about = f"{newer['says']} {about}"
             moved = f"{newer['was']} on {day_text(newer['day'])}"

@@ -19,7 +19,7 @@ from src.report.one_axis import (
     _STRENGTH, _acts_on, _count, _day, _full, _key, _known, _linked, _listing, _off, _plain, _same_symptom, _side, _span,
     _unit, _when, _words, dosed_by_kidneys, is_egfr, is_kidney_value, medicines_of,
 )
-from src.standardization.record_categories import number_text
+from src.standardization.record_categories import is_flagged, number_text
 from src.standardization.rxnorm_db import generic_name
 
 ABOUT = ("For each medicine you take: the results of the tests it acts on, before you started it or before its "
@@ -52,11 +52,13 @@ def _sides(item, med) -> tuple:
 
 
 def _direction(item, before, now) -> str:
-    """Where the newest result stands against the range, compared with the one before. Nothing without a range."""
+    """Where the newest result stands against the range, compared with the one before. Without a range only its mark."""
+    where = f"{'the typical' if item['typical'] else 'its'} range ({item['range']})"
+    if is_flagged(item["mark"]):
+        return f" The records mark it {item['mark']}" + (f", though it's inside {where}." if item["range"] else ".")
     if item["low"] is None and item["high"] is None:
         return ""
     first, last = _off(item, before[1]), _off(item, now[1])
-    where = f"{'the typical' if item['typical'] else 'its'} range ({item['range']})"
     if not last:
         return f" Now inside {where}." if first else f" Inside {where} both times."
     if not first:
@@ -261,7 +263,8 @@ def _question(name, label, felt, kidneys, mine, missing, today) -> str:
         """How the newest result is off: by its mark, or by its side of the range."""
         side = _side(item, item["points"][-1][1])
         whose = "the typical" if item["typical"] else "its"
-        return item["newer"]["mark"] if item["newer"] else f", {side} {whose} range" if side else ", and the lab marked it"
+        return (item["newer"]["mark"] if item["newer"] else f", {side} {whose} range" if side else
+                f", marked {item['mark']} in the records" if item["mark"] else "")
 
     inr = [about(item, ". Is that where it should be for me") for item in mine if item["unfit"]]
     out = [about(item, f"{off(item)}. Is that where we want it") for item in mine if outside_now(item)]
