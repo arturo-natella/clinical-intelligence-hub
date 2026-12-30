@@ -325,3 +325,124 @@ def test_a_space_in_a_dose_does_not_make_it_another_dose():
 def test_a_change_needs_both_doses_on_file(old, new):
     changes = _both_ways(_courses(old, new))["changes"]
     assert [c["what"] for c in changes] == ["started", "stopped"]
+
+
+from src.analysis import checks_with_sources as checks
+
+
+def test_the_sample_patient_has_four_checks_not_found():
+    found = checks.not_found(_timeline(), TODAY)
+    assert [f["check"] for f in found] == ["A urine albumin result", "A dilated eye exam", "A nerve or foot check", "A vitamin B12 result"]
+    assert [f["last"] for f in found] == [None, "2024-06-20", "2023-11-05", None]
+    assert found[3]["applies"] == "Metformin since April 1, 2019"
+
+
+def test_a_check_on_file_within_its_months_is_not_reported():
+    timeline = _timeline()
+    timeline["labs"].append({"name": "Vitamin B12", "value": 410, "unit": "pg/mL", "test_date": "2021-02-01"})
+    timeline["labs"].append({"name": "Urine Albumin/Creatinine Ratio", "value": 12, "unit": "mg/g", "test_date": "2025-06-01"})
+    assert [f["check"] for f in checks.not_found(timeline, TODAY)] == ["A dilated eye exam", "A nerve or foot check"]
+
+
+def test_a_condition_the_page_does_not_list_asks_for_nothing():
+    timeline = {"diagnoses": [{"name": "Type 2 Diabetes Mellitus", "status": "ruled_out"}], "medications": []}
+    assert checks.not_found(timeline, TODAY) == []
+
+
+def test_an_entry_without_a_source_is_refused():
+    entry = dict(checks.CHECKS[0], source={"title": "", "url": ""})
+    assert checks.usable([entry]) == [] and checks.usable(checks.CHECKS) == checks.CHECKS
+    assert checks.not_found(_timeline(), TODAY, [entry]) == []
+
+
+def test_the_sample_reversed_gives_the_same_checks():
+    reversed_timeline = {key: list(reversed(records)) for key, records in _timeline().items()}
+    assert checks.not_found(reversed_timeline, TODAY) == checks.not_found(_timeline(), TODAY)
+
+
+def test_a_timeline_with_no_lists_asks_for_nothing():
+    assert checks.not_found({}, TODAY) == []
+
+
+def _diabetes(*labs):
+    return {"diagnoses": [{"name": "Type 2 Diabetes", "status": "active"}], "labs": list(labs)}
+
+
+def test_a_check_counts_from_the_same_day_a_year_back():
+    on_time = {"test_name": "UACR", "value": 12, "collected_date": "2024-12-12"}
+    assert checks.not_found(_diabetes(on_time), TODAY) == []
+    late = dict(on_time, collected_date="2024-12-11")
+    assert checks.not_found(_diabetes(late), TODAY)[0]["last"] == "2024-12-11"
+
+
+def test_a_leap_day_looks_back_to_the_end_of_february():
+    lab = {"name": "UACR", "value": 12, "date": "2027-02-28"}
+    assert checks.not_found(_diabetes(lab), date(2028, 2, 29)) == []
+
+
+def test_a_record_after_today_or_undated_or_without_a_result_does_not_count_for_a_year():
+    for lab in ({"name": "UACR", "value": 12, "test_date": "2026-01-01"},
+                {"name": "UACR", "value": 12},
+                {"name": "UACR", "test_date": "2025-06-01"}):
+        found = checks.not_found(_diabetes(lab), TODAY)
+        assert [(f["check"], f["last"]) for f in found] == [("A urine albumin result", None)]
+
+
+def test_an_undated_result_counts_when_any_day_counts():
+    timeline = {"medications": [{"name": "Metformin", "status": "active"}],
+                "labs": [{"name": "B12", "value": 400}]}
+    assert checks.not_found(timeline, TODAY) == []
+    timeline["labs"][0]["test_date"] = "2026-01-01"
+    assert checks.not_found(timeline, TODAY)[0]["last"] is None
+
+
+def test_a_procedure_or_imaging_study_counts_by_name_description_or_modality():
+    timeline = {"diagnoses": [{"name": "Diabetic Retinopathy"}]}
+    for section, record in (("procedures", {"name": "Retinal exam", "procedure_date": "2025-06-01"}),
+                            ("procedures", {"description": "Dilated eye exam", "procedure_date": "2025-06-01"}),
+                            ("imaging", {"modality": "Fundoscopy", "study_date": "2025-06-01"})):
+        assert checks.not_found({**timeline, section: [record]}, TODAY) == []
+
+
+def _applies(*medications):
+    return [f["applies"] for f in checks.not_found({"medications": list(medications)}, TODAY)]
+
+
+def _course(start=None, end=None, status="active", name="Metformin"):
+    return {"name": name, "status": status, "start_date": start, "end_date": end}
+
+
+def test_a_medicine_is_asked_about_only_while_active():
+    assert _applies({"name": "Metformin"}) == ["Metformin"]
+    assert _applies(_course(status="unknown")) == ["Metformin"]
+    assert _applies(_course(status="unknown", end="2025-01-01")) == []
+    assert _applies(_course(status="discontinued")) == []
+
+
+def test_a_change_of_dose_carries_the_start_back_to_the_first_course():
+    courses = (_course("2025-03-01"),
+               _course("2024-03-01", "2025-03-01", "discontinued", "metformin "),
+               _course("2019-04-01", "2024-03-01", "discontinued"))
+    for stored in (courses, courses[::-1]):
+        assert _applies(*stored) == ["Metformin since April 1, 2019"]
+
+
+def test_a_gap_between_courses_is_not_carried_back():
+    assert _applies(_course("2025-03-01"), _course("2019-04-01", "2025-02-01", "discontinued")) == [
+        "Metformin since March 1, 2025"]
+
+
+def test_a_course_with_no_start_on_file_leaves_the_name_alone():
+    assert _applies(_course("2025-03-01"), _course(end="2025-03-01", status="discontinued")) == ["Metformin"]
+    assert _applies(_course("2026-03-01")) == ["Metformin"]
+
+
+def test_the_earliest_start_of_several_active_records_is_used():
+    courses = (_course("2025-03-01"), _course(), _course("2022-05-01"))
+    for stored in (courses, courses[::-1]):
+        assert _applies(*stored) == ["Metformin since May 1, 2022"]
+
+
+def test_the_first_listed_condition_is_the_one_it_applies_to():
+    timeline = {"diagnoses": [{"name": "Type 2 diabetes with nephropathy"}, {"name": "Type 2 Diabetes"}]}
+    assert checks.not_found(timeline, TODAY)[0]["applies"] == "Type 2 diabetes with nephropathy"
