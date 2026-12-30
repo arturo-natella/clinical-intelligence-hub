@@ -409,11 +409,12 @@ class ReportBuilder:
         # A test is flagged by an entry with a result: one listed without a
         # result never stands in for it.
         entries = timeline.model_dump(mode="json")
-        words = outside_words(entries)
+        order = in_order(entries)
+        words = outside_words(order)
         beside = {id(lab): words.get(id(entry), "") for entry, lab in zip(entries["labs"], timeline.labs)}
         as_read = {id(entry): lab for entry, lab in zip(entries["labs"], timeline.labs)}
         flagged_labs = []
-        for results in in_order(entries).to_judge():
+        for results in order.to_judge():
             resulted = [as_read[id(entry)] for entry in results]
             marked = [l for l in resulted if self._is_flagged(l)]
             if marked:
@@ -437,14 +438,14 @@ class ReportBuilder:
                 latest = resulted[0]
                 if urgent := critical_note(latest):
                     self._doc.add_paragraph().add_run(f"    {urgent}").bold = True
-                    self._ask(lab_question(latest.model_dump(mode="json"), entries))
+                    self._ask(lab_question(latest.model_dump(mode="json"), order))
                 if latest is not flagged:
                     label = self._flag_label(latest, beside)
                     self._doc.add_paragraph(
                         f"    {self._other_result_label(latest, flagged)}: {lab_result_text(latest)}"
                         f"{f' [{label}]' if label else ''} on {self._lab_date(latest)}"
                     )
-                if goal := own_goal(latest.model_dump(mode="json"), entries):
+                if goal := own_goal(latest.model_dump(mode="json"), order):
                     self._doc.add_paragraph(f"    {goal['says']}")
                 trend = self._lab_trend(resulted)
                 if trend:
@@ -456,7 +457,7 @@ class ReportBuilder:
                 self._ask("Does this result need a closer look, and what could be behind it?" if len(flagged_labs) == 1 else
                           f"Which of {'the other' if asked else 'these'} results need a closer look, and what could be behind them?")
 
-        if unmarked := unmarked_outside(entries):
+        if unmarked := unmarked_outside(order):
             self._doc.add_heading("Not Marked in the Records, but Outside a Range", level=2)
             for entry in unmarked:
                 lab = as_read[id(entry["results"][0])]
@@ -715,7 +716,7 @@ class ReportBuilder:
 
     def _section_7_patterns_flags(self, analysis: AnalysisResults, timeline: ClinicalTimeline):
         """Clinical flags, drug interactions, and patterns."""
-        entries = timeline.model_dump(mode="json")
+        order = in_order(timeline.model_dump(mode="json"))
         self._doc.add_heading("7. Patterns, Flags & Drug Interactions", level=1)
 
         # Drug interactions
@@ -759,7 +760,7 @@ class ReportBuilder:
                     self._doc.add_paragraph(
                         f"    Evidence: {'; '.join(flag.evidence)}"
                     )
-                self._ask(question_for_flag(flag.model_dump(mode="json"), entries), indent="    ")
+                self._ask(question_for_flag(flag.model_dump(mode="json"), order), indent="    ")
 
         if not analysis.drug_interactions and not analysis.flags:
             self._doc.add_paragraph(

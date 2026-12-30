@@ -92,7 +92,12 @@ def in_order(timeline, medicines=None) -> Order:
     for people without it says, and a result without a range by the one the others were read against.
 
     alone: a day still to come was misread, and one marked critical may have no day at all.
+
+    An Order comes back as it is. Whatever here takes a timeline takes its Order too, so a page with many findings
+    works it out once.
     """
+    if isinstance(timeline, Order):
+        return timeline
     from src.report.lab_charts import borrowed_ranges, measured_on
     from src.report.one_axis import medicines_of
 
@@ -226,7 +231,7 @@ def _covers(flag, lab) -> bool:
     return False
 
 
-def own_goal(lab, timeline, medicines=None) -> dict | None:
+def own_goal(lab, timeline) -> dict | None:
     """The medicine, the words, the label and whether both goals are met, for the INR of somebody who takes warfarin.
 
     The range a lab prints is for people who don't: an INR of 2.6 is "high" there, one of 1.0 "normal".
@@ -239,7 +244,8 @@ def own_goal(lab, timeline, medicines=None) -> dict | None:
         day = date.fromisoformat(str(lab.get("test_date") or "")[:10])
     except ValueError:
         day = None
-    medicine, goals = dosed_by_inr(lab, day, medicines_of(timeline) if medicines is None else medicines), inr_goals(lab)
+    medicines = timeline.medicines if isinstance(timeline, Order) else medicines_of(timeline)
+    medicine, goals = dosed_by_inr(lab, day, medicines), inr_goals(lab)
     return {"medicine": medicine["name"], "beside": "with" if medicine["periods"] else "and",
             "says": inr_words(medicine, lab, range_text(lab)),
             "met": goals == ("within", "within") or clotting(lab) == "seconds",  # there the INR tells
@@ -262,7 +268,7 @@ def _outside(lab, order) -> dict | None:
     mark = lab_flag(lab)
     if is_flagged(mark):
         return None
-    if goal := own_goal(lab, {}, order.medicines):
+    if goal := own_goal(lab, order):
         side = inr_goals(lab)[0]
         return {"side": side, "of": f"the usual goals with {goal['medicine']}", "short": "usual goals", "range": "",
                 "typical": False, "goal": goal, "mark": mark_text(lab),
@@ -385,10 +391,10 @@ def question_for_flag(flag, timeline=None) -> str:
     category = flag.get("category") or ""
 
     if category in _LAB_CATEGORIES:
-        meant = [lab for lab, *_ in in_order(timeline).to_judge()
-                 if (is_flagged(lab_flag(lab)) or own_goal(lab, timeline)) and _is_about(flag, lab)]
+        order = in_order(timeline)
+        meant = [lab for lab, *_ in order.to_judge() if (is_flagged(lab_flag(lab)) or own_goal(lab, order)) and _is_about(flag, lab)]
         if meant:  # the one whose value it gives, and of two alike the one that can't wait
-            return lab_question(min(meant, key=lambda lab: (not _covers(flag, lab), not critical_note(lab))), timeline)
+            return lab_question(min(meant, key=lambda lab: (not _covers(flag, lab), not critical_note(lab))), order)
     if category in ("Monitoring Gap", "screening_gap"):
         test = flag.get("missing_test") or title
         return f"I don't see this in my records: {test}. Do I need it, and how often?"
@@ -421,7 +427,7 @@ def lab_flags(timeline, known) -> list:
     found, order = [], in_order(timeline)
     for results in order.to_judge():
         newest = results[0]
-        mark, goal, urgent = lab_flag(newest), own_goal(newest, timeline, order.medicines), critical_note(newest)
+        mark, goal, urgent = lab_flag(newest), own_goal(newest, order), critical_note(newest)
         if not (is_flagged(mark) or goal and not goal["met"]) or any(_covers(flag, newest) for flag in known):
             continue
         reference = range_text(newest)
@@ -442,11 +448,11 @@ def lab_flags(timeline, known) -> list:
                               if only_marked and reference and not goal else "")
                            + (f" {urgent}" if urgent else ""),
             "evidence": [f"{_day(lab) or 'No date'}: {lab_result_text(lab)}" for lab in results[:3]],
-            "question_for_doctor": lab_question(newest, timeline), "tests": [lab_name(newest)], "own_goal": bool(goal),
+            "question_for_doctor": lab_question(newest, order), "tests": [lab_name(newest)], "own_goal": bool(goal),
         })
     found.sort(key=lambda flag: (flag["severity"] != "critical", flag["severity_label"] != MARKED_CRITICAL))
     typical = []
-    for entry in unmarked_outside(timeline, known):
+    for entry in unmarked_outside(order, known):
         results, newest = entry["results"], entry["results"][0]
         if entry["typical"]:
             typical.append(entry)
@@ -458,7 +464,7 @@ def lab_flags(timeline, known) -> list:
             "description": f"{lab_result_text(newest)}{on_day(newest)}. Reference range: {entry['range']}. "
                            f"Nothing in your records marks it. {entry['later']}".rstrip(),
             "evidence": [f"{_day(lab) or 'No date'}: {lab_result_text(lab)}" for lab in results[:3]],
-            "question_for_doctor": lab_question(newest, timeline), "tests": [lab_name(newest)],
+            "question_for_doctor": lab_question(newest, order), "tests": [lab_name(newest)],
         })
     return found + ([_outside_a_typical_range(typical)] if typical else [])
 

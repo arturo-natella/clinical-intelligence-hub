@@ -2193,8 +2193,8 @@ def get_labs():
     if not _profile_data:
         return jsonify([])
     timeline = normalize_lab_procedures(_profile_data.get("clinical_timeline", {}))
-    outside, notes = outside_words(timeline), lab_notes(timeline)
-    newest = {id(results[0]) for results in in_order(timeline).tests}
+    order = in_order(timeline)
+    outside, notes, newest = outside_words(order), lab_notes(order), {id(results[0]) for results in order.tests}
     return jsonify([{**lab, "flag": mark_text(lab) or lab.get("flag"), "typical_range": is_typical_range(lab),
                      "outside": outside.get(id(lab), ""), "newest": id(lab) in newest, "row_note": notes.get(id(lab), "")}
                     for lab in timeline.get("labs", [])])
@@ -2435,8 +2435,9 @@ def _all_flags():
     tests that are missing, risks where the person lives, and marks on images."""
     analysis = _profile_data.get("analysis", {})
     timeline = _profile_data.get("clinical_timeline") or {}
-    flags = with_critical_notes(analysis.get("flags"), timeline)
-    flags = sorted([*flags, *lab_flags(timeline, flags)],  # what can't wait stands first
+    order = in_order(timeline)
+    flags = with_critical_notes(analysis.get("flags"), order)
+    flags = sorted([*flags, *lab_flags(order, flags)],  # what can't wait stands first
                    key=lambda flag: not (flag.get("severity_label") and flag.get("severity") == "critical"))
 
     # Append missing-negative monitoring gaps as moderate flags
@@ -2531,12 +2532,12 @@ def get_flags():
 
     from src.analysis.visit_prep import VisitPrepGenerator
 
-    timeline = _profile_data.get("clinical_timeline") or {}
+    order = in_order(_profile_data.get("clinical_timeline") or {})
     flags = _all_flags()
     source_index = _record_source_index(_profile_data)
     asked = VisitPrepGenerator().asked(_profile_data)
     return jsonify([
-        _enrich_finding_metadata(_with_question(_normalize_flag(flag), timeline, asked), source_index)
+        _enrich_finding_metadata(_with_question(_normalize_flag(flag), order, asked), source_index)
         for flag in flags
     ])
 
@@ -2573,10 +2574,10 @@ def _get_latest_labs(labs, medications=()):
     older payload is not ordered as if it were undated. "outside" says what an unmarked
     result is outside of; the range says nothing about one with a goal of its own.
     """
-    timeline = {"labs": labs, "medications": medications}
-    order, outside = in_order(timeline), outside_words(timeline)
+    order = in_order({"labs": labs, "medications": medications})
+    outside = outside_words(order)
     return [{**lab, "flag": mark_text(lab) or lab.get("flag"), "outside": outside.get(id(lab), ""),
-             "own_goal": bool(own_goal(lab, timeline, order.medicines))}
+             "own_goal": bool(own_goal(lab, order))}
             for lab in newest_results([results[0] for results in order.tests], order.standing)]
 
 

@@ -135,11 +135,11 @@ class VisitPrepGenerator:
 
     def _flagged_labs(self, timeline: dict) -> list:
         """Results marked in the records, or outside their range without a mark, and whether they rose or fell."""
-        flagged = []
-        unmarked = {id(entry["results"][0]): entry for entry in unmarked_outside(timeline)}
+        flagged, order = [], in_order(timeline)
+        unmarked = {id(entry["results"][0]): entry for entry in unmarked_outside(order)}
 
         # One row per test, however its name is written, and one for each result that no day puts in order.
-        for entries in in_order(timeline).to_judge():
+        for entries in order.to_judge():
             latest = entries[0]
             outside = unmarked.get(id(latest))
             if outside or is_flagged(lab_flag(latest)):
@@ -175,9 +175,10 @@ class VisitPrepGenerator:
         """Auto-generated questions from flags, interactions, symptoms,
         and missing negative monitoring gaps."""
         # What can't wait stands first
-        known, saved = with_critical_notes(analysis.get("flags"), timeline), analysis.get("questions_for_doctor", [])
-        own = lab_flags(timeline, known)
-        questions = [{"source": "flag", "question": flag.get("question_for_doctor") or question_for_flag(flag, timeline)}
+        order, saved = in_order(timeline), analysis.get("questions_for_doctor", [])
+        known = with_critical_notes(analysis.get("flags"), order)
+        own = lab_flags(order, known)
+        questions = [{"source": "flag", "question": flag.get("question_for_doctor") or question_for_flag(flag, order)}
                      for flag in known + own if flag.get("severity") == "critical" and flag.get("severity_label")]
 
         # From existing questions_for_doctor
@@ -210,11 +211,11 @@ class VisitPrepGenerator:
                 continue
             sev = flag.get("severity", "").lower()
             if sev in ("high", "critical"):
-                questions.append({"source": "flag", "question": question_for_flag(flag, timeline)})
+                questions.append({"source": "flag", "question": question_for_flag(flag, order)})
 
         # One question for the results nothing above asks about. Each has its own on the Flags page
         above, names, newest = {q.get("question") if isinstance(q, dict) else q for q in saved}, [], {}
-        for results in in_order(timeline).to_judge():
+        for results in order.to_judge():
             newest.setdefault(lab_name(results[0]), []).append(results[0])
         asking = [flag for flag in known if flag.get("question_for_doctor") or str(flag.get("severity")).lower() in ("high", "critical")]
         for flag in own:
