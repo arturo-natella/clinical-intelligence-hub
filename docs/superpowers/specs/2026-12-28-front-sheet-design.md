@@ -158,15 +158,32 @@ entries are added only with a source someone opened.
 
 ## As built (2026-12-30)
 
-The sheet was built from this design on 2026-12-30. Where building showed the text above to be
-wrong or silent, the session that built it decided, and each decision is listed here. Arturo
-approved the design above; he has not reviewed these.
+The sheet was built from this design on 2026-12-30. Where building and its reviews showed the
+text above to be wrong or silent, the session that built it decided, and each decision is listed
+here. Arturo approved the design above; he has not reviewed these.
 
 **Starting day and dates**
 
 - Records dated after today are left out everywhere on the sheet.
 - The control's first option is "The suggested day", which clears the choice. Then the visits, then
-  "Another day…". A typed day is applied with a "Show this day" button, not while typing.
+  "Another day…". A typed day is applied with a "Show this day" button, not while typing. The
+  chosen day is forgotten when another profile is opened.
+- "Newest record on file" reads every dated list in the records, vitals included, not the
+  person's own entries. With none it says "No dated medical records on file".
+
+**Which range counts as the record's**
+
+- The app fills in its own range when a result has none, and the stored result does not say
+  where its range came from. So the sheet treats a stored range that is identical to the app's
+  own table for that test as one it cannot tell apart. A range that differs can only have come
+  from the record and is used.
+- Results it cannot tell apart are never sorted into sections 1 to 3. They have a section of
+  their own after section 3, "Not compared: the range on file may be the app's own", one line
+  each with the measured values and the record's flag: "HbA1c: 7.8 → 8.2 %, flagged in the
+  record." Under it: "The range stored with each of these is the same as the app's own table, so
+  the app cannot tell if the record printed it."
+- Eight of the sample patient's eighteen tests are in that section. Recording where a range came
+  from when a record is read would end this; it is not built.
 
 **Lab lines**
 
@@ -174,12 +191,19 @@ approved the design above; he has not reviewed these.
   two same-day values came later. A day is stood for by its result furthest outside its range, and
   the line adds the others: "Also that day: 80."
 - The same result stored twice on one day counts once.
-- "First result on file" prints only when the test has no other result at all. When another result
-  is on file in another unit or with no day, the line says: "Another result is on file in another
-  unit or with no day, so the two are not compared."
-- When the earlier result has no number or no printed range, the line says the two are not
-  compared and prints no arrow.
-- A line with no printed range prints its unit.
+- "First result on file" prints only when no other result by that name is on file. Otherwise:
+  "Another result by this name is on file in another unit, under another code or with no day, so
+  the two are not compared."
+- When the earlier result has no number or no range, the line says the two are not compared and
+  prints no arrow.
+- A result that went from below its range to above it, or the other way, is listed in section 1:
+  "Was below its range, now above it."
+- A flag never makes a number count as outside a range it is inside (this corrects "or flagged in
+  the record" above). Such a result is listed without comparison: "Flagged in the record, inside
+  the printed range."
+- "No range printed" is now "Listed without comparison". It also holds results that are not a
+  plain number ("<0.3"), with their range when one is stored.
+- A run of results ("Four results in a row") ends at a day measured in another unit.
 
 **Medicines**
 
@@ -187,20 +211,37 @@ approved the design above; he has not reviewed these.
   course of a medicine. A course that ended the day another of the same name began, at a different
   dose, prints as one line, "dose changed", with both doses. The fixed line is now: "A change of
   dose is listed only when the records give the day it changed."
+- Records often give a medicine's month or year only, and the app stores that as the first of the
+  month or January 1. The sheet prints such a day as "October 2025" or "2025", counts it as on or
+  after the starting day when its month or year reaches that day, and does not read a dose change
+  into two courses that share a January 1.
+- A course renewed at the same dose prints nothing. An active medicine is never printed as
+  stopped.
+- Medicines with no start or stop day are counted and said: "3 medicines have no start or stop
+  day on file." "No medicine started or stopped since <day>" prints only when every medicine has
+  its days.
 - The same change stored twice lists once, and the count of active medicines counts each name and
   dose once. The count can differ from the Medications page when a medicine is stored twice.
 - When some active medicines name no prescriber: "N active medicines, M of them from P prescribers."
 
+**What the person wrote down**
+
+- A symptom with an entry that has no day is not marked "new", and the closing line becomes "The
+  dated entries begin <day>. N entries have no day."
+
 **Not found**
 
-- The lines read: "A vitamin B12 result. None on file. The records list Metformin since April 1,
-  2020." and "A dilated eye exam newer than the one on June 20, 2024. The records list
-  Non-proliferative Diabetic Retinopathy." The source follows each line.
-- A matching record with no day prints "One is on file with no day given." in place of "None on
-  file".
-- Lab and procedure names match with hyphens and slashes read as spaces, and more spellings are
-  listed for each check. Urine albumin matches when a name has one word from each of two lists, in
-  any order.
+- The lines read: "A vitamin B12 result. No entry by that name was found. The records list
+  Metformin since April 2020." and "A dilated eye exam newer than the one on June 20, 2024. The
+  records list Non-proliferative Diabetic Retinopathy." The source follows each line. "None on
+  file" is not used: a missed spelling would make it false.
+- Each check has names that can only mean it, and names that may. A record that may be the check
+  is quoted, not counted: 'A dilated eye exam. Not found by that name. On file: "Eye exam",
+  October 1, 2025.' Notes are searched too; a note that mentions the check is said as a mention.
+- A test on file with no result is said as that: 'On file with no result: "Urine Microalbumin",
+  October 1, 2025.' A record with no day: "One is on file with no day given."
+- Names match with hyphens and slashes read as spaces. Urine albumin matches when a name has one
+  word from each of two lists, in any order.
 - A condition does not start a check when a negation word is among the three words before it
   ("without diabetic retinopathy"), or when the entry is about family history, screening or risk.
   Nothing stored is changed.
@@ -218,10 +259,30 @@ approved the design above; he has not reviewed these.
 
 **Length**
 
-- "One page" holds for a short stretch of records. A long history or an early starting day runs
-  onto a second page in Word.
+- "One page" is not met. The sample patient's sheet takes two pages in Word.
 
 **Building**
 
 - Built on `main` at `890442b` (merged into the branch as `ef1db32`), not on `c0b34ff`.
 - Tests were run with the project's own Python. The `no_model` plugin is not in the repository.
+
+**Known faults, not fixed**
+
+The last review of the fixes found these. Each prints only for a particular shape of record, and
+none shows on the sample patient. They should be fixed before the sheet is used on real records.
+
+- "No medicine started or stopped since <day>" can print when it should not: for an active
+  medicine whose end day falls on or after the starting day; for two courses with no dose on
+  file, one ending the day the other begins; and for a stopped medicine with no stop day when an
+  older course of the same name and dose has one.
+- "Another result by this name is on file in another unit, under another code or with no day"
+  can print for a result under a differently written name ("Zinc, Serum", then "Zinc") when none
+  of those three reasons is true.
+- A result written as words and a number ("Less than 0.3 mg/dL") loses its unit. An entry with a
+  flag and no value reads "The result is not a plain number".
+- "Non-dilated eye exam" counts as the dilated exam, so the eye line is left out.
+- When every entry the person wrote has no day, the section is left out and nothing says so.
+- An as-needed medicine is not in the active count but is in Visit Prep's medication table. An
+  earlier day with two values shows one. Two visits on one day name the provider by stored order.
+- On screen: focus is not returned to the day control after a redraw, and the tests of the screen
+  only read its source.
