@@ -509,3 +509,194 @@ def test_a_negation_more_than_three_words_back_does_not_apply():
 
 def test_another_condition_can_still_make_the_check_apply():
     assert _asked("No diabetic neuropathy", "Diabetic neuropathy") == [("A nerve or foot check", "Diabetic neuropathy")]
+
+
+import re
+
+
+@pytest.fixture(autouse=True)
+def _no_local_model(monkeypatch):
+    """Visit Prep's summary asks the local model; nothing here is about the summary."""
+    from src.analysis.visit_prep import VisitPrepGenerator
+    monkeypatch.setattr(VisitPrepGenerator, "_generate_narrative", lambda self, sections: None)
+
+
+def _sheet(since=None):
+    profile = ui._build_demo_profile()
+    return slv.as_text(slv.front_sheet(profile, since, TODAY), ["One?", "Two?", "Three?", "Four?"])
+
+
+def _all_text(text):
+    parts = [text["title"], text["subtitle"]]
+    for section in text["sections"]:
+        parts += [section["heading"], section["note"] or ""] + [line["text"] for line in section["lines"]]
+    return "\n".join(parts)
+
+
+def _no_banned_words(text):
+    from src.analysis.text_match import mentions
+    own = re.sub(r'"[^"]*"', "", _all_text(text))
+    assert not [word for word in slv.BANNED if mentions(own, word)]
+
+
+def test_the_sheet_names_its_day_and_where_it_came_from():
+    text = _sheet()
+    assert text["title"] == "Since December 1, 2025"
+    assert text["subtitle"].startswith("Your last visit on file, with ")
+    assert text["subtitle"].endswith(" · Newest record on file: December 1, 2025")
+
+
+def test_the_sections_come_in_the_approved_order():
+    assert [s["heading"] for s in _sheet("2025-09-01")["sections"]] == [
+        "Results that moved away from their range", "Inside the range, moving the same way three times",
+        "Results that moved toward their range", "Medicines", "What you wrote down",
+        "Looked for and not found in the records uploaded", "Three things to ask"]
+
+
+def test_the_lines_read_as_approved():
+    text = _all_text(_sheet("2025-09-01"))
+    assert "eGFR: 82 → 78, range 90 to 120 mL/min. Four results in a row, each lower: 92, 88, 82, 78." in text
+    assert "No medicine started or stopped since September 1, 2025 in the records uploaded." in text
+    assert "9 active medicines from 4 prescribers. Newest change on file: Vitamin D3 started March 1, 2024." in text
+    assert "Numbness in hands: 2 entries, mild → medium (new)" in text
+    assert "A vitamin B12 result. None on file. Metformin since April 1, 2019." in text
+    assert "A dilated eye exam after June 20, 2024." in text
+    assert "Four?" not in text and "Three?" in text
+
+
+def test_the_apps_own_words_name_no_cause_and_no_judgment():
+    for since in (None, "2025-09-01", "2019-01-01"):
+        _no_banned_words(_sheet(since))
+
+
+def test_a_profile_with_nothing_in_it_still_prints():
+    text = slv.as_text(slv.front_sheet({}, None, TODAY), [])
+    assert text["title"] == "Since September 13, 2025" and "No dated records on file" in text["subtitle"]
+    assert [s["heading"] for s in text["sections"]] == ["Medicines"]
+
+
+def test_visit_prep_carries_the_sheet():
+    from src.analysis.visit_prep import VisitPrepGenerator
+    sections = VisitPrepGenerator().generate(ui._build_demo_profile(), since="2025-09-01")
+    assert sections["front_sheet"]["start"]["from"] == "chosen" and sections["front_sheet"]["sections"]
+
+
+def _built(since="2025-09-01", **timeline):
+    text = slv.as_text(slv.front_sheet({"clinical_timeline": timeline}, since, TODAY), [])
+    _no_banned_words(text)
+    return text
+
+
+def _section(text, heading):
+    return next(s for s in text["sections"] if s["heading"] == heading)
+
+
+def _lines(text, heading):
+    return [line["text"] for line in _section(text, heading)["lines"]]
+
+
+def test_lists_that_are_none_still_print():
+    text = _built(labs=None, medications=None, symptoms=None, notes=None, procedures=None,
+                  imaging=None, diagnoses=None)
+    assert _lines(text, "Medicines") == ["No medicine is on file."]
+    assert _section(text, "Medicines")["note"] == (
+        "A change of dose is listed only when the records give the day it changed.")
+
+
+def test_a_result_that_cannot_be_compared_is_not_told_as_a_movement():
+    text = _built(labs=[_lab("Iron", "<10", "2025-06-01", 50, 150), _lab("Iron", 40, "2025-10-01", 50, 150)])
+    assert _lines(text, "Results that moved away from their range") == [
+        "Iron: 40, range 50 to 150 mg/dL. Before it: <10 mg/dL (Jun 2025). "
+        "That result has no number or no range on file, so the two are not compared."]
+
+
+def test_another_value_on_the_same_day_is_told_last():
+    text = _built(labs=[_lab("Iron", 40, "2025-10-01", 50, 150), _lab("Iron", 60, "2025-10-01", 50, 150)])
+    assert _lines(text, "Results that moved away from their range") == [
+        "Iron: 40, range 50 to 150 mg/dL, first result on file. Also that day: 60."]
+
+
+def test_an_unchanged_outside_result_has_its_own_section():
+    text = _built(labs=[_lab("Iron", 40, day, 50, 150) for day in ("2025-06-01", "2025-10-01")])
+    assert [s["heading"] for s in text["sections"]][0] == "Outside its range, unchanged"
+    section = _section(text, "Outside its range, unchanged")
+    assert section["lines"] == [{"text": "Iron: 40 → 40, range 50 to 150 mg/dL.", "mark": "out", "source": None}]
+
+
+def test_a_line_moving_toward_is_marked_by_where_it_is_now():
+    text = _built(labs=[
+        _lab("Iron", 20, "2025-06-01", 50, 150), _lab("Iron", 40, "2025-10-01", 50, 150),
+        _lab("Zinc", 20, "2025-06-01", 50, 150), _lab("Zinc", 60, "2025-10-01", 50, 150)])
+    assert [line["mark"] for line in _section(text, "Results that moved toward their range")["lines"]] == ["out", "in"]
+
+
+def test_a_result_with_no_range_says_whether_it_was_flagged():
+    text = _built(labs=[_lab("Iron", 40, "2025-10-01", flag="low"), _lab("Zinc", 7, "2025-10-01")])
+    assert [(l["text"], l["mark"]) for l in _section(text, "No range printed")["lines"]] == [
+        ("Iron: 40 (Oct 2025). Flagged in the record.", "out"), ("Zinc: 7 (Oct 2025).", None)]
+
+
+def test_a_source_names_the_page_only_when_the_record_does():
+    labs = [{**_lab("Iron", 40, "2025-10-01", 50, 150), "provenance": {"source_file": "a.pdf", "source_page": 3}},
+            {**_lab("Zinc", 40, "2025-10-01", 50, 150), "provenance": {"source_file": "b.pdf"}}]
+    lines = _section(_built(labs=labs), "Results that moved away from their range")["lines"]
+    assert [line["source"] for line in lines] == ["a.pdf, p. 3", "b.pdf"]
+
+
+def test_a_dose_change_is_one_line_and_can_be_the_newest_change():
+    text = _built(medications=[
+        _med("Metformin", dosage="500 mg", start_date="2024-01-01", end_date="2025-10-01",
+             status="discontinued", prescriber="Dr. A"),
+        _med("Metformin", dosage="1000 mg", start_date="2025-10-01", status="active",
+             prescriber="Dr. A", reason="worsening sugar")])
+    assert _lines(text, "Medicines") == [
+        'Metformin: dose changed October 1, 2025, 500 mg → 1000 mg, Dr. A, "worsening sugar"',
+        "1 active medicine from 1 prescriber. Newest change on file: Metformin dose changed October 1, 2025."]
+
+
+def test_a_medicine_with_no_dose_and_no_prescriber():
+    text = _built(medications=[_med("Aspirin", start_date="2025-10-01", status="active")])
+    assert _lines(text, "Medicines") == [
+        "Aspirin: started October 1, 2025",
+        "1 active medicine. Newest change on file: Aspirin started October 1, 2025."]
+
+
+def test_medicines_with_no_dates_are_still_medicines_on_file():
+    text = _built(medications=[_med("Aspirin", status="discontinued")])
+    assert _lines(text, "Medicines") == [
+        "No medicine started or stopped since September 1, 2025 in the records uploaded.",
+        "0 active medicines."]
+
+
+def test_one_entry_and_the_day_the_log_begins():
+    text = _built(symptoms=[_symptom("Cough", ("2025-10-01", "low"))])
+    assert _lines(text, "What you wrote down") == ["Cough: 1 entry, mild (new)"]
+    assert _section(text, "What you wrote down")["note"] == (
+        "The log begins October 1, 2025. Nothing earlier was written down.")
+
+
+def test_a_long_run_is_counted_in_words_up_to_ten():
+    for count, word in ((3, "Three"), (10, "Ten"), (11, "11")):
+        labs = [_lab("Iron", 100 - i, f"2025-01-{i + 1:02d}", 200, 300) for i in range(count)]
+        line = _lines(_built("2025-01-01", labs=labs), "Results that moved away from their range")[0]
+        assert f" {word} results in a row, each lower: " in line
+
+
+def test_the_subtitle_says_where_the_day_came_from():
+    labs = [_lab("Iron", 50, day) for day in ("2025-03-01", "2025-06-01")]
+    assert _built(None, labs=labs)["subtitle"] == (
+        "The day of your lab results before the newest · Newest record on file: June 1, 2025")
+    assert _built(None)["subtitle"] == (
+        "No visit is on file, so this covers the last 90 days · No dated records on file")
+    assert _built("2025-09-01")["subtitle"] == "The day you picked · No dated records on file"
+    visit = [{"procedure_date": "2025-10-01"}]
+    assert _built(None, procedures=visit)["subtitle"] == (
+        "Your last visit on file · Newest record on file: October 1, 2025")
+
+
+def test_a_question_stored_as_a_record_is_asked_by_its_text():
+    from src.analysis.visit_prep import VisitPrepGenerator
+    profile = {"analysis": {"questions_for_doctor": [{"question": "Why?", "priority": "high"}, "How?"]}}
+    sheet = VisitPrepGenerator().generate(profile)["front_sheet"]
+    assert [line["text"] for line in _section(sheet, "Three things to ask")["lines"]] == ["Why?", "How?"]
+    assert sheet["closing"].startswith("For a conversation with your doctor.")

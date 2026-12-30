@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Optional
 
 from src.analysis.flag_questions import gaps_by_test, question_for_flag, question_for_gap
+from src.analysis.since_last_visit import as_text, front_sheet
 from src.analysis.symptom_analytics import part_of_day, standout
 from src.local_llm import call_local_text_model
 from src.standardization.record_categories import (
@@ -45,8 +46,11 @@ class VisitPrepGenerator:
     def __init__(self, api_key: str = None):
         self._api_key = api_key
 
-    def generate(self, profile_data: dict) -> dict:
-        """Return structured visit prep with all sections as JSON."""
+    def generate(self, profile_data: dict, since: Optional[str] = None) -> dict:
+        """Return structured visit prep with all sections as JSON.
+
+        `since` is the day the front sheet starts from; without it one is suggested.
+        """
         timeline = profile_data.get("clinical_timeline", {})
         analysis = profile_data.get("analysis", {})
         demographics = profile_data.get("demographics", {})
@@ -64,6 +68,12 @@ class VisitPrepGenerator:
 
         # Local narrative summary (optional)
         sections["narrative"] = self._generate_narrative(sections)
+
+        # After the narrative, so what the local model is given stays as it was.
+        sheet = front_sheet(profile_data, since)
+        asked = [self._question_text(q) for q in sections["questions"]]
+        sections["front_sheet"] = {**as_text(sheet, [text for text in asked if text]),
+                                   "start": sheet["start"], "choices": sheet["choices"]}
 
         return sections
 
@@ -244,12 +254,17 @@ class VisitPrepGenerator:
 
         return questions
 
+    @staticmethod
+    def _question_text(entry: dict) -> str:
+        """An entry's question is a text, or a record holding the text under `question`."""
+        question = entry["question"]
+        return str(question.get("question") or "") if isinstance(question, dict) else question
+
     def asked(self, profile_data: dict) -> set:
         """The text of every question the visit prep holds."""
         questions = self._questions_to_ask(
             profile_data.get("analysis") or {}, profile_data.get("clinical_timeline") or {}, profile_data)
-        return {str(q["question"].get("question") or "") if isinstance(q["question"], dict) else q["question"]
-                for q in questions}
+        return {self._question_text(q) for q in questions}
 
     # ── Section 5: Medication Review ─────────────────────
 

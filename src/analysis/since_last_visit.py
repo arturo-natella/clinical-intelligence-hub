@@ -8,7 +8,9 @@ day the app suggests, so the person is asked nothing.
 from datetime import date, timedelta
 from typing import Optional, TypedDict
 
-from src.analysis.flag_questions import lab_name, range_text
+from src.analysis.checks_with_sources import not_found
+from src.analysis.flag_questions import day_text, lab_name, range_text
+from src.report.lab_charts import CONVERSATION_STARTER
 from src.standardization.record_categories import (
     is_flagged, lab_flag, lab_result_text, lab_test_key, newest_results, number_text, plain_number,
     unit_key,
@@ -16,6 +18,8 @@ from src.standardization.record_categories import (
 
 _VISIT_NOTES = {"visit_summary", "provider_note"}
 _DEFAULT_REACH = timedelta(days=90)
+# Words the sheet's own wording never uses: it names no cause and passes no judgment.
+BANNED = ("because", "caused", "due to", "suggests", "likely", "explains", "worsening", "improving")
 
 Start = TypedDict("Start", {"day": str, "from": str, "provider": Optional[str]})
 
@@ -256,7 +260,7 @@ def lab_changes(labs: list, since: str, today: Optional[date] = None) -> dict:
         found[moved].append({**test, "before": None if before is None else _value(before),
                              "now": _value(now), "also_that_day": also, "run": _run(series),
                              "first_on_file": before is None, "compared": compared,
-                             "source": _source(now)})
+                             "outside": _outside(now), "source": _source(now)})
 
     for lines in found.values():
         lines.sort(key=lambda line: line["name"].casefold())
@@ -377,3 +381,172 @@ def symptom_changes(symptoms: list, since: str, today: Optional[date] = None) ->
                       "last": _STRENGTH_WORDS[by_day[-1]], "new": min(entries)[0] >= since})
     found.sort(key=lambda s: (-s["entries"], s["name"].casefold(), str(s)))
     return {"symptoms": found, "log_begins": min(every_day, default=None)}
+
+
+def front_sheet(profile_data: dict, since: Optional[str] = None, today: Optional[date] = None) -> dict:
+    """Everything the sheet says, from one stored profile, for one day."""
+    today = today or date.today()
+    # A list stored as None is a list with nothing in it.
+    timeline = {key: value for key, value in (profile_data.get("clinical_timeline") or {}).items()
+                if value is not None}
+    start = suggest_start(timeline, today, since)
+    day = start["day"]
+    medications = timeline.get("medications", [])
+    return {
+        "start": start,
+        "choices": visit_days(timeline, today),
+        "newest_record": newest_record_day(timeline, today),
+        "labs": lab_changes(timeline.get("labs", []), day, today),
+        "medicines": {**medicine_changes(medications, day, today),
+                      "on_file": any(med.get("name") for med in medications)},
+        "symptoms": symptom_changes(timeline.get("symptoms", []), day, today),
+        "not_found": not_found(timeline, today),
+    }
+
+
+# The printed form
+
+_COUNT_WORDS = {3: "Three", 4: "Four", 5: "Five", 6: "Six", 7: "Seven", 8: "Eight", 9: "Nine", 10: "Ten"}
+_FROM_WORDS = {
+    "visit": "Your last visit on file",
+    "lab": "The day of your lab results before the newest",
+    "default": "No visit is on file, so this covers the last 90 days",
+    "chosen": "The day you picked",
+}
+
+
+def _short_day(day: str) -> str:
+    return f"{date.fromisoformat(day):%b %Y}"
+
+
+def _line(text: str, mark: Optional[str] = None, source: Optional[str] = None) -> dict:
+    return {"text": text, "mark": mark, "source": source}
+
+
+def _where(source: Optional[dict]) -> Optional[str]:
+    if not source:
+        return None
+    page = source["page"]
+    return source["file"] if page is None else f"{source['file']}, p. {page}"
+
+
+def _result_line(lab: dict, mark: str) -> dict:
+    """A result against its range: before and now, then its run and the day's other values."""
+    name, now, before, limits = lab["name"], lab["now"]["value"], lab["before"], lab["range"]
+    if not lab["compared"]:
+        text = (f"{name}: {now}, range {limits}. Before it: {before['value']} ({_short_day(before['day'])}). "
+                "That result has no number or no range on file, so the two are not compared.")
+    elif lab["first_on_file"]:
+        text = f"{name}: {now}, range {limits}, first result on file."
+    else:
+        text = f"{name}: {before['value']} → {now}, range {limits}."
+    if lab["compared"] and (run := lab["run"]):
+        count = len(run["values"])
+        text += (f" {_COUNT_WORDS.get(count, count)} results in a row, each {run['direction']}: "
+                 f"{', '.join(run['values'])}.")
+    if lab["also_that_day"]:
+        text += f" Also that day: {', '.join(lab['also_that_day'])}."
+    return _line(text, mark, _where(lab["source"]))
+
+
+def _inside_line(lab: dict) -> dict:
+    values = ", ".join(f"{v['value']} ({_short_day(v['day'])})" for v in lab["values"])
+    return _line(f"{lab['name']}: {values}, range {lab['range']}.", "in", _where(lab["source"]))
+
+
+def _no_range_line(lab: dict) -> dict:
+    text = f"{lab['name']}: {lab['now']['value']} ({_short_day(lab['now']['day'])})."
+    if lab["flagged"]:
+        text += " Flagged in the record."
+    return _line(text, "out" if lab["flagged"] else None, _where(lab["source"]))
+
+
+def _change_line(change: dict) -> dict:
+    day, dose = day_text(change["day"]), change["dose"]
+    if change["what"] == "changed":
+        text = f"{change['name']}: dose changed {day}, {change['before_dose']} → {dose}"
+    else:
+        named = f"{change['name']} {dose}" if dose else change["name"]
+        text = f"{named}: {change['what']} {day}"
+    if change["prescriber"]:
+        text += f", {change['prescriber']}"
+    if change["reason"]:
+        text += f', "{change["reason"]}"'
+    return _line(text, source=_where(change["source"]))
+
+
+def _counted(count: int, word: str) -> str:
+    return f"{count} {word}" if count == 1 else f"{count} {word}s"
+
+
+def _medicine_lines(found: dict, day: str) -> list:
+    if not found["on_file"]:
+        return [_line("No medicine is on file.")]
+    lines = [_change_line(change) for change in found["changes"]] or [
+        _line(f"No medicine started or stopped since {day_text(day)} in the records uploaded.")]
+    text = _counted(found["active"], "active medicine")
+    # With no prescriber named in the records, their number is not known: it is not "0".
+    if found["prescribers"]:
+        text += f" from {_counted(found['prescribers'], 'prescriber')}"
+    text += "."
+    if newest := found["newest_on_file"]:
+        what = "dose changed" if newest["what"] == "changed" else newest["what"]
+        text += f" Newest change on file: {newest['name']} {what} {day_text(newest['day'])}."
+    return lines + [_line(text)]
+
+
+def _symptom_line(symptom: dict) -> dict:
+    if symptom["entries"] == 1:
+        text = f"{symptom['name']}: 1 entry, {symptom['first']}"
+    else:
+        text = f"{symptom['name']}: {symptom['entries']} entries, {symptom['first']} → {symptom['last']}"
+    return _line(text + (" (new)" if symptom["new"] else ""))
+
+
+def _not_found_line(missing: dict) -> dict:
+    if missing["last"]:
+        text = f"{missing['check']} after {day_text(missing['last'])}. {missing['applies']}."
+    else:
+        text = f"{missing['check']}. None on file. {missing['applies']}."
+    return _line(text, source=missing["source"]["title"])
+
+
+def as_text(sheet: dict, questions: list[str]) -> dict:
+    """The sheet in the exact words that are printed. A section with no lines is left
+    out, except Medicines."""
+    start, labs, symptoms = sheet["start"], sheet["labs"], sheet["symptoms"]
+    subtitle = _FROM_WORDS[start["from"]]
+    if start["from"] == "visit" and start["provider"]:
+        subtitle += f", with {start['provider']}"
+    newest = sheet["newest_record"]
+    subtitle += f" · Newest record on file: {day_text(newest)}" if newest else " · No dated records on file"
+
+    log_note = None
+    if symptoms["log_begins"]:
+        log_note = f"The log begins {day_text(symptoms['log_begins'])}. Nothing earlier was written down."
+    sections = [
+        ("Results that moved away from their range",
+         [_result_line(lab, "out") for lab in labs["moved_away"]], None),
+        ("Outside its range, unchanged",
+         [_result_line(lab, "out") for lab in labs["unchanged_outside"]], None),
+        ("Inside the range, moving the same way three times",
+         [_inside_line(lab) for lab in labs["inside_moving"]],
+         "No result is flagged on its own. All three moved the same way, so it is listed."),
+        ("Results that moved toward their range",
+         [_result_line(lab, "out" if lab["outside"] else "in") for lab in labs["moved_toward"]], None),
+        ("No range printed", [_no_range_line(lab) for lab in labs["no_range"]], None),
+        ("Medicines", _medicine_lines(sheet["medicines"], start["day"]),
+         "A change of dose is listed only when the records give the day it changed."),
+        ("What you wrote down", [_symptom_line(s) for s in symptoms["symptoms"]], log_note),
+        ("Looked for and not found in the records uploaded",
+         [_not_found_line(missing) for missing in sheet["not_found"]],
+         "It may have been done somewhere whose records were not uploaded."),
+        ("Three things to ask", [_line(question) for question in questions[:3]], None),
+    ]
+    return {
+        "title": f"Since {day_text(start['day'])}",
+        "subtitle": subtitle,
+        "sections": [{"heading": heading, "lines": lines, "note": note}
+                     for heading, lines, note in sections if lines],
+        "closing": CONVERSATION_STARTER,
+    }
