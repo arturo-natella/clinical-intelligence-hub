@@ -5,7 +5,7 @@ Deep statistical analysis of symptom data. Returns visualization-ready
 structures for D3.js charts in the frontend.
 
 Analyses:
-  1. Symptom-to-symptom correlations (Jaccard co-occurrence + lag)
+  1. Symptoms logged within two days of each other, and how often
   2. Calendar heatmap data (episode density per day, 12 months)
   3. Time-of-day × day-of-week heatmap (4×7 grid)
   4. Counter-evidence success rates + verdict
@@ -18,32 +18,99 @@ import logging
 import re
 from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta
+from itertools import combinations
 from typing import Optional
 
 from src.local_llm import call_local_text_model, parse_json_object_from_text
+from src.report.one_axis import _day, _full, _listing
+from src.standardization.record_categories import number_text
 
 logger = logging.getLogger("CIH-SymptomAnalytics")
 
 
-# ── Verdict Thresholds ────────────────────────────────────────
+# "None identified" is no trigger; "no sleep" and "no breakfast" are
+_NO_TRIGGER = re.compile(
+    r"(?:none|nothing|no|not|unknown|unclear|unsure|n/?a)(?: (?:sure|known|identified|noted|noticed|found|obvious|clear|"
+    r"specific|particular|really|idea|cause|reason|triggers?|that i (?:know|noticed|can think) ?(?:of)?))*[ .!?]*")
+ENOUGH_RATINGS = 4  # under that many, what somebody rated beside a symptom is listed and not summed up
 
-# Scale counters: avg < 2.0/5 = "Strongly contradicts"
-#                 avg 2.0-3.0 = "Inconclusive"
-#                 avg > 3.0   = "Supports claim"
-SCALE_THRESHOLDS = {
-    "strongly_contradicts": (0.0, 2.0),
-    "inconclusive": (2.0, 3.0),
-    "supports_claim": (3.0, 5.1),
-}
 
-# Yes/No counters: <30% yes = "Strongly contradicts"
-#                  30-60% = "Inconclusive"
-#                  >60% = "Supports claim"
-YESNO_THRESHOLDS = {
-    "strongly_contradicts": (0.0, 0.30),
-    "inconclusive": (0.30, 0.60),
-    "supports_claim": (0.60, 1.01),
-}
+def claim_ratings(symptom: dict, counter: dict) -> dict:
+    """What somebody rated each time they logged a symptom, beside what their doctor said about it.
+
+    It gives no verdict. Which way a claim points, the app can't know: little pain speaks
+    for "gabapentin should control the pain", little stress against "it's the stress".
+    """
+    kind, name = counter.get("measure_type") or "scale", str(symptom.get("symptom_name") or "Unknown")
+    claim = str(counter.get("doctor_claim") or "").strip()
+    label = str(counter.get("measure_label") or claim).strip()
+    label = label[:1].upper() + label[1:]
+    values = [(entry.get("counter_values") or {}).get(counter.get("counter_id")) for entry in symptom.get("episodes") or []]
+    if kind == "scale":
+        values = [float(value) for value in values if _is_numeric(value)]
+    elif kind == "yes_no":
+        values = [value in (True, "true", 1) for value in values if value is not None]
+    else:
+        values = [str(value).strip() for value in values if str(value or "").strip()]
+    row = {
+        "symptom_name": name, "symptom_id": symptom.get("symptom_id", ""), "counter_id": counter.get("counter_id", ""),
+        "doctor_claim": claim, "measure_type": kind, "measure_label": label, "archived": bool(counter.get("archived")),
+        "episode_count": len(values), "total_episodes": len(symptom.get("episodes") or []), "summary": "", "question": "",
+    }
+    if not values:
+        return row
+
+    count, mostly, rated = len(values), "", ""
+    if kind == "scale":
+        row["mean"] = round(sum(values) / count, 1)
+        row["distribution"] = [{"level": level, "count": sum(min(5, max(1, round(value))) == level for value in values)}
+                               for level in range(1, 6)]
+        mostly = ("mostly low, " if 3 * sum(value <= 2 for value in values) >= 2 * count
+                  else "mostly high, " if 3 * sum(value >= 4 for value in values) >= 2 * count else "")
+        rated = f"{mostly}{number_text(row['mean'])} of 5 on average ({count} ratings)"
+        so_far = f"{_listing([number_text(value) for value in values])} of 5"
+    elif kind == "yes_no":
+        row["yes_count"], row["no_count"] = sum(values), count - sum(values)
+        most, times = ("yes", sum(values)) if 2 * sum(values) >= count else ("no", count - sum(values))
+        mostly = f"{most} each time" if times == count else f"mostly {most}" if 3 * times >= 2 * count else ""
+        rated = (f"{mostly} ({count} answers)" if times == count
+                 else f"{f'{mostly}, ' if mostly else f'{most} '}{times} of {count} times")
+        so_far = _listing(["yes" if value else "no" for value in values])
+    else:
+        notes = list(dict.fromkeys(values))
+        more = f" and {len(notes) - 6} more" if len(notes) > 6 else ""
+        row["summary"] = f"{label}: {', '.join(f'“{note}”' for note in notes[:6])}{more}."
+        return row
+
+    if count < ENOUGH_RATINGS:
+        word = "rating" if kind == "scale" else "answer"
+        row["summary"] = (f"{label}: {count} {word}{'' if count == 1 else 's'} so far ({so_far}). "
+                          f"The app sums them up from {ENOUGH_RATINGS} {word}s on.")
+        return row
+    row["summary"] = f"{label}: {rated}."
+    if mostly and not row["archived"]:
+        mine = name if name[:2].isupper() else name[:1].lower() + name[1:]
+        row["question"] = (f"You said about my {mine}: “{claim}”. When I logged it, I {'rated' if kind == 'scale' else 'answered'} "
+                           f"“{label}” {rated}. What do you make of that?")
+    return row
+
+
+STRENGTHS = {"high": 3, "mid": 2, "low": 1}
+
+
+def strength_over_time(episodes: list) -> Optional[str]:
+    """Whether the later entries were rated "stronger" or "milder" than the earlier ones, or the "same".
+
+    An entry without a day or a rating doesn't count; under four that do, there is nothing to compare (None).
+    """
+    rated = [(SymptomAnalytics._parse_date(entry.get("episode_date")), STRENGTHS.get(str(entry.get("intensity")).lower()))
+             for entry in episodes]
+    levels = [level for _, level in sorted((pair for pair in rated if all(pair)), key=lambda pair: pair[0])]
+    if len(levels) < 4:
+        return None
+    half = len(levels) // 2
+    change = sum(levels[half:]) / (len(levels) - half) - sum(levels[:half]) / half
+    return "stronger" if change > 0.3 else "milder" if change < -0.3 else "same"
 
 
 PARTS_OF_DAY = ["morning", "afternoon", "evening", "night"]
@@ -74,6 +141,51 @@ def standout(counts: dict):
     return first[0] if most > 1 and len(first) == 1 else None
 
 
+def _met(a: list, b: list) -> list:
+    """The days on which two symptoms were logged within two days of each other. No entry counts twice."""
+    met, i, j = [], 0, 0
+    while i < len(a) and j < len(b):
+        if abs((a[i] - b[j]).days) <= 2:
+            met.append(min(a[i], b[j]))
+            i, j = i + 1, j + 1
+        elif a[i] < b[j]:
+            i += 1
+        else:
+            j += 1
+    return met
+
+
+def symptoms_together(symptoms: list) -> dict:
+    """Which two symptoms were logged within two days of each other more than once, in words.
+
+    "Headache" and "headache" are one symptom, and a day still to come is a slip of the pen.
+    """
+    logged, names, today = {}, {}, date.today()
+    for symptom in symptoms or []:
+        name = " ".join(str(symptom.get("symptom_name") or "").split())
+        if not name:
+            continue
+        days = {_day(entry.get("episode_date")) for entry in symptom.get("episodes") or []} - {None}
+        logged.setdefault(names.setdefault(name.lower(), name), set()).update(day for day in days if day <= today)
+
+    pairs, once = [], 0
+    for (one, its), (other, others) in combinations(logged.items(), 2):
+        met = _met(sorted(its), sorted(others))
+        once += len(met) == 1
+        if len(met) > 1:
+            when = (f"{'twice' if len(met) == 2 else f'{len(met)} times'}, around {_listing([_full(day) for day in met])}"
+                    if len(met) <= 3 else f"{len(met)} times, {_full(met[0])} to {_full(met[-1])}")
+            pairs.append({"symptoms": [one, other], "times": len(met), "of": min(len(its), len(others)),
+                          "text": f"{one} and {other}: {when}."})
+    pairs.sort(key=lambda pair: (-pair["times"], pair["of"]))
+
+    notes = ["Logged within two days of each other more than once. That they came up together doesn't show why, "
+             "and among many entries it also happens by chance."] if pairs else []
+    if once:
+        notes.append(f"{once} {'more ' if pairs else ''}{'pair' if once == 1 else 'pairs'} came that close once.")
+    return {"pairs": pairs, "notes": notes}
+
+
 class SymptomAnalytics:
     """Deep analytics on symptom data."""
 
@@ -96,7 +208,7 @@ class SymptomAnalytics:
             return self._empty_result()
 
         return {
-            "correlations": self._symptom_correlations(symptoms),
+            "together": symptoms_together(symptoms),
             "calendar_heatmap": self._calendar_heatmap(symptoms),
             "time_heatmap": self._time_of_day_heatmap(symptoms),
             "counter_scorecards": self._counter_scorecards(symptoms),
@@ -122,98 +234,6 @@ class SymptomAnalytics:
             "episode_timeline": self._episode_timeline(symptom),
         }
 
-    # ── 1. Symptom-to-Symptom Correlations ────────────────────
-
-    def _symptom_correlations(self, symptoms: list) -> dict:
-        """
-        Co-occurrence matrix: when symptom A flares, does B follow
-        within 24-48 hours? Returns Jaccard similarity + lag analysis.
-        """
-        if len(symptoms) < 2:
-            return {"pairs": [], "matrix": []}
-
-        # Build date sets per symptom (episode dates)
-        date_sets = {}
-        for s in symptoms:
-            name = s.get("symptom_name", "Unknown")
-            dates = set()
-            for ep in s.get("episodes", []):
-                ep_date = self._parse_date(ep.get("episode_date"))
-                if ep_date:
-                    dates.add(ep_date)
-                    # Also include ±1 day for co-occurrence window
-                    dates.add(ep_date + timedelta(days=1))
-                    dates.add(ep_date - timedelta(days=1))
-            date_sets[name] = dates
-
-        # Jaccard similarity between all pairs
-        names = list(date_sets.keys())
-        pairs = []
-        matrix = []
-
-        for i, name_a in enumerate(names):
-            row = []
-            for j, name_b in enumerate(names):
-                if i == j:
-                    row.append(1.0)
-                    continue
-
-                set_a = date_sets[name_a]
-                set_b = date_sets[name_b]
-                union = len(set_a | set_b)
-                if union > 0:
-                    jaccard = len(set_a & set_b) / union
-                else:
-                    jaccard = 0.0
-                row.append(round(jaccard, 3))
-
-                # Only add pair once (i < j)
-                if i < j:
-                    # Lag analysis: avg days between A and B episodes
-                    lag = self._compute_lag(
-                        symptoms[i], symptoms[j]
-                    )
-                    pairs.append({
-                        "symptom_a": name_a,
-                        "symptom_b": name_b,
-                        "jaccard": round(jaccard, 3),
-                        "avg_lag_days": lag,
-                    })
-
-            matrix.append(row)
-
-        return {
-            "names": names,
-            "matrix": matrix,
-            "pairs": sorted(pairs, key=lambda p: p["jaccard"], reverse=True),
-        }
-
-    def _compute_lag(self, symptom_a: dict, symptom_b: dict) -> Optional[float]:
-        """Average lag in days between symptom A and closest symptom B episode."""
-        dates_a = []
-        for ep in symptom_a.get("episodes", []):
-            d = self._parse_date(ep.get("episode_date"))
-            if d:
-                dates_a.append(d)
-
-        dates_b = []
-        for ep in symptom_b.get("episodes", []):
-            d = self._parse_date(ep.get("episode_date"))
-            if d:
-                dates_b.append(d)
-
-        if not dates_a or not dates_b:
-            return None
-
-        # For each A episode, find closest B episode
-        lags = []
-        for da in dates_a:
-            min_lag = min(abs((db - da).days) for db in dates_b)
-            if min_lag <= 7:  # Only count if within a week
-                lags.append(min_lag)
-
-        return round(sum(lags) / len(lags), 1) if lags else None
-
     # ── 2. Calendar Heatmap ───────────────────────────────────
 
     def _calendar_heatmap(self, symptoms: list) -> list:
@@ -229,7 +249,7 @@ class SymptomAnalytics:
             name = s.get("symptom_name", "Unknown")
             day_counts = defaultdict(int)
 
-            for ep in s.get("episodes", []):
+            for ep in s.get("episodes") or []:
                 ep_date = self._parse_date(ep.get("episode_date"))
                 if ep_date and year_ago <= ep_date <= today:
                     day_counts[ep_date.isoformat()] += 1
@@ -274,7 +294,7 @@ class SymptomAnalytics:
             name = s.get("symptom_name", "Unknown")
             grid = [[0] * 7 for _ in range(4)]  # 4 time slots × 7 days
 
-            for ep in s.get("episodes", []):
+            for ep in s.get("episodes") or []:
                 ep_date = self._parse_date(ep.get("episode_date"))
                 part = part_of_day(ep.get("time_of_day"))
 
@@ -305,142 +325,25 @@ class SymptomAnalytics:
     # ── 4. Counter-Evidence Scorecards ────────────────────────
 
     def _counter_scorecards(self, symptoms: list) -> list:
-        """
-        Per counter definition: aggregate statistics + verdict.
-        The killer stats for doctor visits.
-        """
-        result = []
-
-        for s in symptoms:
-            name = s.get("symptom_name", "Unknown")
-            episodes = s.get("episodes", [])
-
-            for counter in s.get("counter_definitions", []):
-                counter_id = counter.get("counter_id", "")
-                doctor_claim = counter.get("doctor_claim", "Unknown")
-                measure_type = counter.get("measure_type", "scale")
-                archived = counter.get("archived", False)
-
-                # Collect values from episodes
-                values = []
-                for ep in episodes:
-                    cv = ep.get("counter_values", {})
-                    val = cv.get(counter_id)
-                    if val is not None:
-                        values.append(val)
-
-                if not values:
-                    result.append({
-                        "symptom_name": name,
-                        "symptom_id": s.get("symptom_id", ""),
-                        "counter_id": counter_id,
-                        "doctor_claim": doctor_claim,
-                        "measure_type": measure_type,
-                        "archived": archived,
-                        "episode_count": 0,
-                        "verdict": "insufficient_data",
-                        "verdict_label": "Not enough data yet",
-                    })
-                    continue
-
-                scorecard = {
-                    "symptom_name": name,
-                    "symptom_id": s.get("symptom_id", ""),
-                    "counter_id": counter_id,
-                    "doctor_claim": doctor_claim,
-                    "measure_type": measure_type,
-                    "archived": archived,
-                    "episode_count": len(values),
-                }
-
-                if measure_type == "scale":
-                    numeric = [float(v) for v in values if _is_numeric(v)]
-                    if numeric:
-                        avg = sum(numeric) / len(numeric)
-                        scorecard.update({
-                            "mean": round(avg, 2),
-                            "median": round(sorted(numeric)[len(numeric) // 2], 2),
-                            "std": round(_std(numeric), 2),
-                            "min": min(numeric),
-                            "max": max(numeric),
-                            "distribution": self._scale_distribution(numeric),
-                        })
-                        # Verdict
-                        for verdict_key, (lo, hi) in SCALE_THRESHOLDS.items():
-                            if lo <= avg < hi:
-                                scorecard["verdict"] = verdict_key
-                                break
-                    else:
-                        scorecard["verdict"] = "insufficient_data"
-
-                elif measure_type == "yes_no":
-                    yes_count = sum(1 for v in values if v is True or v == "true" or v == 1)
-                    no_count = len(values) - yes_count
-                    pct_yes = yes_count / len(values)
-
-                    scorecard.update({
-                        "yes_count": yes_count,
-                        "no_count": no_count,
-                        "pct_yes": round(pct_yes * 100, 1),
-                        "pct_no": round((1 - pct_yes) * 100, 1),
-                    })
-                    # Verdict
-                    for verdict_key, (lo, hi) in YESNO_THRESHOLDS.items():
-                        if lo <= pct_yes < hi:
-                            scorecard["verdict"] = verdict_key
-                            break
-
-                elif measure_type == "free_text":
-                    # Word frequency for word cloud
-                    all_text = " ".join(str(v) for v in values)
-                    words = re.findall(r'\b[a-zA-Z]{3,}\b', all_text.lower())
-                    word_freq = Counter(words).most_common(20)
-                    scorecard.update({
-                        "word_frequencies": [
-                            {"word": w, "count": c} for w, c in word_freq
-                        ],
-                    })
-                    scorecard["verdict"] = "review_text"
-
-                # Generate verdict label
-                verdict_labels = {
-                    "strongly_contradicts": "Strongly contradicts",
-                    "inconclusive": "Inconclusive",
-                    "supports_claim": "Supports claim",
-                    "insufficient_data": "Not enough data yet",
-                    "review_text": "Review text entries",
-                }
-                scorecard["verdict_label"] = verdict_labels.get(
-                    scorecard.get("verdict", ""), "Unknown"
-                )
-
-                result.append(scorecard)
-
-        return result
-
-    def _scale_distribution(self, values: list) -> list:
-        """Count episodes at each scale level 1-5."""
-        dist = [0] * 5
-        for v in values:
-            idx = max(0, min(4, int(round(v)) - 1))
-            dist[idx] += 1
-        return [{"level": i + 1, "count": dist[i]} for i in range(5)]
+        """What a doctor said about each symptom, and what was rated when it was logged."""
+        return [claim_ratings(symptom, counter)
+                for symptom in symptoms for counter in symptom.get("counter_definitions") or []]
 
     # ── 5. Trigger Analysis ───────────────────────────────────
 
     def _trigger_analysis(self, symptoms: list) -> list:
-        """Most common triggers across all episodes, ranked by frequency."""
+        """What was noted as a trigger, the most often noted first. "None identified" is no trigger."""
         trigger_counts = Counter()
 
         for s in symptoms:
-            for ep in s.get("episodes", []):
+            for ep in s.get("episodes") or []:
                 triggers = (ep.get("triggers") or "").strip()
                 if triggers:
                     # Split on comma, semicolon, or "and"
                     parts = re.split(r'[,;]|\band\b', triggers)
                     for part in parts:
                         clean = part.strip().lower()
-                        if clean and len(clean) > 2:
+                        if len(clean) > 2 and not _NO_TRIGGER.fullmatch(clean):
                             trigger_counts[clean] += 1
 
         return [
@@ -456,28 +359,25 @@ class SymptomAnalytics:
 
         for s in symptoms:
             name = s.get("symptom_name", "Unknown")
-            episodes = s.get("episodes", [])
+            episodes = s.get("episodes") or []
             if not episodes:
                 result.append({
                     "symptom_name": name,
                     "symptom_id": s.get("symptom_id", ""),
-                    "high": 0, "mid": 0, "low": 0,
+                    "high": 0, "mid": 0, "low": 0, "unrated": 0,
                     "total": 0,
-                    "trend": "stable",
+                    "strength": None,
                 })
                 continue
 
             counts = {"high": 0, "mid": 0, "low": 0}
             for ep in episodes:
-                sev = (ep.get("intensity") or "mid").lower()
+                sev = str(ep.get("intensity")).lower()
                 if sev in counts:
                     counts[sev] += 1
 
-            total = sum(counts.values())
-            pcts = {k: round(v / total * 100, 1) if total else 0 for k, v in counts.items()}
-
-            # Trend: compare last 5 episodes to first 5
-            trend = self._compute_intensity_trend(episodes)
+            rated = sum(counts.values())
+            pcts = {k: round(v / rated * 100, 1) if rated else 0 for k, v in counts.items()}
 
             result.append({
                 "symptom_name": name,
@@ -485,45 +385,21 @@ class SymptomAnalytics:
                 "high": counts["high"],
                 "mid": counts["mid"],
                 "low": counts["low"],
-                "total": total,
+                "unrated": len(episodes) - rated,
+                "total": len(episodes),
                 "pct_high": pcts["high"],
                 "pct_mid": pcts["mid"],
                 "pct_low": pcts["low"],
-                "trend": trend,
+                "strength": strength_over_time(episodes),
             })
 
         return result
-
-    def _compute_intensity_trend(self, episodes: list) -> str:
-        """Compare recent vs earlier intensity."""
-        sev_map = {"high": 3, "mid": 2, "low": 1}
-        dated = []
-        for ep in episodes:
-            d = self._parse_date(ep.get("episode_date"))
-            sev = sev_map.get((ep.get("intensity") or "mid").lower(), 2)
-            if d:
-                dated.append((d, sev))
-
-        if len(dated) < 4:
-            return "stable"
-
-        dated.sort(key=lambda x: x[0])
-        half = len(dated) // 2
-        first_avg = sum(s for _, s in dated[:half]) / half
-        second_avg = sum(s for _, s in dated[half:]) / (len(dated) - half)
-
-        diff = second_avg - first_avg
-        if diff > 0.3:
-            return "worsening"
-        elif diff < -0.3:
-            return "improving"
-        return "stable"
 
     # ── 7. Episode Timeline ───────────────────────────────────
 
     def _episode_timeline(self, symptom: dict) -> list:
         """Chronological episode list for single-symptom detail view."""
-        episodes = symptom.get("episodes", [])
+        episodes = symptom.get("episodes") or []
         timeline = []
 
         for ep in episodes:
@@ -531,7 +407,7 @@ class SymptomAnalytics:
             timeline.append({
                 "date": ep_date.isoformat() if ep_date else None,
                 "time_of_day": ep.get("time_of_day"),
-                "intensity": ep.get("intensity", "mid"),
+                "intensity": ep.get("intensity"),
                 "description": ep.get("description"),
                 "duration": ep.get("duration"),
                 "triggers": ep.get("triggers"),
@@ -605,7 +481,7 @@ class SymptomAnalytics:
             all_descriptions = []
             all_triggers = []
 
-            for ep in s.get("episodes", []):
+            for ep in s.get("episodes") or []:
                 desc = (ep.get("description") or "").strip()
                 if desc:
                     all_descriptions.append(desc.lower())
@@ -630,106 +506,54 @@ class SymptomAnalytics:
                             ),
                         })
 
-            # Find trigger not listed as counter
-            trigger_words = set()
-            for t in all_triggers:
-                trigger_words.update(re.findall(r'\b[a-zA-Z]{3,}\b', t))
-
-            counter_claims = set()
-            for c in s.get("counter_definitions", []):
+            # What the person noted before several episodes, unless it is tracked already
+            noted_words = Counter(
+                word for text in all_triggers for word in set(re.findall(r'\b[a-zA-Z]{3,}\b', text))
+            )
+            tracked = set()
+            for c in s.get("counter_definitions") or []:
                 claim = (c.get("doctor_claim") or "").lower()
-                counter_claims.update(re.findall(r'\b[a-zA-Z]{3,}\b', claim))
+                tracked.update(re.findall(r'\b[a-zA-Z]{3,}\b', claim))
 
-            new_triggers = trigger_words - counter_claims - {
-                "after", "before", "during", "when", "with", "the", "and"
+            skipped = tracked | {
+                "after", "before", "during", "when", "with", "the", "and", "all", "day", "days", "long", "period",
+                "unknown", "none", "nothing", "unsure", "not", "sure",
             }
-            if new_triggers and len(new_triggers) <= 3:
-                for t in list(new_triggers)[:2]:
+            often = [(word, count) for word, count in sorted(noted_words.items(), key=lambda w: (-w[1], w[0]))
+                     if count >= 2 and word not in skipped]
+            if len(often) <= 3:
+                for word, count in often[:2]:
                     suggestions.append({
                         "type": "track_trigger",
                         "symptom": name,
                         "message": (
-                            f"You frequently mention '{t}' as a trigger "
-                            f"for {name.lower()} but aren't tracking it "
-                            f"as counter-evidence — consider adding it"
+                            f"You noted '{word}' in {count} of your "
+                            f"{len(s.get('episodes', []))} {name.lower()} episodes. "
+                            f"You can track it to see how often it's there."
                         ),
                     })
 
-        # Counter-evidence narratives
-        scorecards = self._counter_scorecards(symptoms)
-        for sc in scorecards:
-            if sc.get("episode_count", 0) < 3:
-                continue
+        # What a doctor said, and what was rated when the symptom was logged
+        for row in self._counter_scorecards(symptoms):
+            if row["question"]:
+                counter_narratives.append({
+                    "symptom": row["symptom_name"],
+                    "claim": row["doctor_claim"],
+                    "message": (f"Your doctor said about {row['symptom_name'].lower()}: “{row['doctor_claim']}”. "
+                                f"{row['summary']} That's worth showing them."),
+                })
 
-            verdict = sc.get("verdict", "")
-            claim = sc.get("doctor_claim", "?")
-            symptom_name = sc.get("symptom_name", "?")
-
-            if sc["measure_type"] == "scale" and "mean" in sc:
-                avg = sc["mean"]
-                n = sc["episode_count"]
-                if verdict == "strongly_contradicts":
-                    counter_narratives.append({
-                        "symptom": symptom_name,
-                        "claim": claim,
-                        "verdict": verdict,
-                        "message": (
-                            f"Your data shows {claim} levels averaging "
-                            f"{avg:.1f}/5 during {symptom_name.lower()} "
-                            f"episodes, with {n} data points. This "
-                            f"pattern strongly suggests {claim} is not "
-                            f"the primary trigger."
-                        ),
-                    })
-                elif verdict == "supports_claim":
-                    counter_narratives.append({
-                        "symptom": symptom_name,
-                        "claim": claim,
-                        "verdict": verdict,
-                        "message": (
-                            f"Your data shows {claim} levels averaging "
-                            f"{avg:.1f}/5 during {symptom_name.lower()} "
-                            f"episodes ({n} data points). This data "
-                            f"supports your doctor's assessment."
-                        ),
-                    })
-
-            elif sc["measure_type"] == "yes_no":
-                pct_no = sc.get("pct_no", 0)
-                n = sc["episode_count"]
-                if verdict == "strongly_contradicts":
-                    counter_narratives.append({
-                        "symptom": symptom_name,
-                        "claim": claim,
-                        "verdict": verdict,
-                        "message": (
-                            f"{claim}: '{claim}' was NOT present in "
-                            f"{pct_no:.0f}% of your {symptom_name.lower()} "
-                            f"episodes ({n} tracked). This strongly "
-                            f"contradicts {claim} as the cause."
-                        ),
-                    })
-
-        # Cross-symptom connections (if correlated)
-        if len(symptoms) >= 2:
-            corr = self._symptom_correlations(symptoms)
-            for pair in corr.get("pairs", []):
-                if pair["jaccard"] > 0.3:
-                    lag_msg = ""
-                    if pair.get("avg_lag_days") is not None:
-                        lag_msg = (
-                            f" (avg {pair['avg_lag_days']:.0f} days apart)"
-                        )
-                    connections.append({
-                        "type": "co_occurrence",
-                        "symptoms": [pair["symptom_a"], pair["symptom_b"]],
-                        "jaccard": pair["jaccard"],
-                        "message": (
-                            f"{pair['symptom_a']} and {pair['symptom_b']} "
-                            f"frequently co-occur{lag_msg} — this may "
-                            f"indicate a shared underlying cause"
-                        ),
-                    })
+        # Two symptoms that came up close together again and again
+        for pair in symptoms_together(symptoms)["pairs"]:
+            if pair["times"] >= 3 and pair["times"] * 2 >= pair["of"]:
+                connections.append({
+                    "type": "co_occurrence",
+                    "symptoms": pair["symptoms"],
+                    "message": (
+                        f"{pair['symptoms'][0]} and {pair['symptoms'][1]} were logged within two days of each other "
+                        f"{pair['times']} times. That's worth telling your doctor. It doesn't show why."
+                    ),
+                })
 
         return {
             "patterns": patterns,
@@ -747,10 +571,10 @@ class SymptomAnalytics:
         episodes_text = []
         for s in symptoms:
             name = s.get("symptom_name", "")
-            for ep in s.get("episodes", []):
+            for ep in s.get("episodes") or []:
                 desc = (ep.get("description") or "").strip()
                 trig = (ep.get("triggers") or "").strip()
-                sev = ep.get("intensity", "mid")
+                sev = ep.get("intensity") or "not rated"
                 if desc:
                     episodes_text.append(
                         f"[{name}|{sev}] {desc}"
@@ -760,16 +584,8 @@ class SymptomAnalytics:
         if not episodes_text:
             return None
 
-        # Counter stats
-        scorecards = self._counter_scorecards(symptoms)
-        counter_summary = []
-        for sc in scorecards:
-            if sc.get("episode_count", 0) >= 2:
-                counter_summary.append(
-                    f"- {sc['symptom_name']}: Doctor says '{sc['doctor_claim']}' → "
-                    f"verdict: {sc.get('verdict_label', '?')} "
-                    f"(n={sc['episode_count']})"
-                )
+        counter_summary = [f"- {row['symptom_name']}: the doctor said '{row['doctor_claim']}'. {row['summary']}"
+                           for row in self._counter_scorecards(symptoms) if row["episode_count"] >= ENOUGH_RATINGS]
 
         raw_prompt = (
             "You are a medical data analyst. Analyze the following symptom "
@@ -786,6 +602,8 @@ class SymptomAnalytics:
         system_prompt = (
             "You are a symptom-pattern analyst inside a local-first medical records tool. "
             "Use only the episode and counter-evidence text you are given. "
+            "Say what comes up together and what to ask the doctor. Never say or "
+            "suggest that one thing causes another. "
             "Return strict JSON and do not claim to have searched the web."
         )
         text = call_local_text_model(
@@ -843,14 +661,14 @@ class SymptomAnalytics:
     def _summary_stats(self, symptoms: list) -> dict:
         """Overall summary statistics."""
         total_episodes = sum(
-            len(s.get("episodes", [])) for s in symptoms
+            len(s.get("episodes") or []) for s in symptoms
         )
         total_symptoms = len(symptoms)
 
         # Most active symptom
         most_active = max(
             symptoms,
-            key=lambda s: len(s.get("episodes", [])),
+            key=lambda s: len(s.get("episodes") or []),
             default=None,
         )
         most_active_name = most_active.get("symptom_name") if most_active else None
@@ -905,7 +723,7 @@ class SymptomAnalytics:
         for s in symptoms:
             symptom_name = s.get("symptom_name", "Unknown")
             body_system = s.get("body_system", "other")
-            for ep in s.get("episodes", []):
+            for ep in s.get("episodes") or []:
                 ep_date = self._parse_date(ep.get("episode_date"))
                 if ep_date is None:
                     continue
@@ -915,7 +733,7 @@ class SymptomAnalytics:
                     "symptom_name": symptom_name,
                     "episode_date": ep_date,
                     "body_system": body_system,
-                    "intensity": ep.get("intensity", "mid"),
+                    "intensity": ep.get("intensity"),
                     "linked_medication": linked_med,
                     "description": ep.get("description"),
                 })
@@ -974,7 +792,7 @@ class SymptomAnalytics:
             max_date = max(dates)
             center_date = min_date + (max_date - min_date) / 2
 
-            body_systems = list(set(e["body_system"] for e in episodes_in_cluster))
+            body_systems = list(dict.fromkeys(e["body_system"] for e in episodes_in_cluster))
 
             # Determine attribution status
             attributed_count = sum(1 for e in episodes_in_cluster if e["linked_medication"])
@@ -1036,7 +854,7 @@ class SymptomAnalytics:
     @staticmethod
     def _empty_result() -> dict:
         return {
-            "correlations": {"pairs": [], "matrix": [], "names": []},
+            "together": {"pairs": [], "notes": []},
             "calendar_heatmap": [],
             "time_heatmap": [],
             "counter_scorecards": [],
@@ -1060,12 +878,3 @@ def _is_numeric(val) -> bool:
         return True
     except (ValueError, TypeError):
         return False
-
-
-def _std(values: list) -> float:
-    """Standard deviation."""
-    if len(values) < 2:
-        return 0.0
-    mean = sum(values) / len(values)
-    variance = sum((v - mean) ** 2 for v in values) / len(values)
-    return variance ** 0.5

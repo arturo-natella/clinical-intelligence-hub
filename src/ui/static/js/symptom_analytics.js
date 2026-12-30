@@ -4,8 +4,8 @@
  * Renders inside the Symptoms view "Analytics" sub-tab:
  *   1. Entries per month — a table of symptoms by month
  *   2. Time-of-day heatmap — 4×7 grid
- *   3. Correlation matrix — symptom co-occurrence
- *   4. Counter-evidence scorecards — bar/donut + verdict
+ *   3. Which symptoms were logged close together
+ *   4. What the doctor said, and what was rated: bars and words, no verdict
  *   5. Trigger frequency chart
  *   6. AI Insights cards
  */
@@ -35,22 +35,14 @@ var SymptomAnalytics = {
         loading.textContent = "Loading analytics...";
         self._container.appendChild(loading);
 
-        Promise.all(["/api/symptom-analytics", "/api/symptoms"].map(function(url) {
-            return fetch(url).then(function(r) { return r.json(); });
-        }))
+        Promise.all([api("/api/symptom-analytics"), api("/api/symptoms")])
             .then(function(answers) {
                 self._data = answers[0];
                 self._symptoms = answers[1];
                 self._render();
             })
             .catch(function(err) {
-                while (self._container.firstChild) {
-                    self._container.removeChild(self._container.firstChild);
-                }
-                var errEl = document.createElement("div");
-                errEl.style.cssText = "text-align:center; padding:40px; color:var(--text-muted);";
-                errEl.textContent = "Could not load analytics.";
-                self._container.appendChild(errEl);
+                sayNotLoaded(self._container, "The analytics");
                 console.error("Analytics load error:", err);
             });
     },
@@ -80,8 +72,7 @@ var SymptomAnalytics = {
         // Time-of-day heatmap
         self._renderTimeHeatmap(c);
 
-        // Correlation matrix
-        self._renderCorrelationMatrix(c);
+        self._renderTogether(c);
 
         // Trigger chart
         self._renderTriggerChart(c);
@@ -128,10 +119,11 @@ var SymptomAnalytics = {
         var scorecards = this._data.counter_scorecards || [];
         if (scorecards.length === 0) return;
 
-        var card = this._makeCard("Counter-Evidence Scorecards", parent);
+        var card = this._makeCard("What Your Doctor Said, and What You Rated", parent);
         var sub = document.createElement("div");
-        sub.style.cssText = "font-size:13px; color:var(--text-muted); margin-bottom:16px;";
-        sub.textContent = "What your data says about your doctor's claims";
+        sub.style.cssText = "font-size:14px; color:var(--text-muted); margin-bottom:16px;";
+        sub.textContent = "What your doctor said about a symptom, and what you rated each time you logged it. "
+            + "What the two mean together is a question for your doctor.";
         card.appendChild(sub);
 
         var self = this;
@@ -144,11 +136,9 @@ var SymptomAnalytics = {
         var wrapper = document.createElement("div");
         wrapper.style.cssText = "background:var(--bg-inset); border-radius:10px; padding:16px; margin-bottom:12px;";
 
-        // Header: "Headaches — Doctor says: stress"
-        var header = document.createElement("div");
-        header.style.cssText = "display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;";
-
+        // Header: "Headaches  Doctor says: stress"
         var title = document.createElement("div");
+        title.style.marginBottom = "12px";
         var nameSpan = document.createElement("span");
         nameSpan.style.cssText = "font-weight:600; color:var(--text-primary);";
         nameSpan.textContent = sc.symptom_name;
@@ -158,22 +148,7 @@ var SymptomAnalytics = {
         title.appendChild(nameSpan);
         title.appendChild(claimSpan);
 
-        // Verdict badge
-        var badge = document.createElement("span");
-        var verdictColors = {
-            "strongly_contradicts": { bg: "#22c55e33", text: "#22c55e", label: "Contradicts" },
-            "inconclusive": { bg: "#eab30833", text: "#eab308", label: "Inconclusive" },
-            "supports_claim": { bg: "var(--accent-primary-16)", text: "var(--accent-primary-text)", label: "Supports" },
-            "insufficient_data": { bg: "#64748b33", text: "#94a3b8", label: "Need more data" },
-            "review_text": { bg: "#64748b33", text: "#94a3b8", label: "Review text" },
-        };
-        var vc = verdictColors[sc.verdict] || verdictColors["insufficient_data"];
-        badge.style.cssText = "flex-shrink:0; white-space:nowrap; padding:4px 12px; border-radius:12px; font-size:12px; font-weight:600; background:" + vc.bg + "; color:" + vc.text + ";";
-        badge.textContent = vc.label;
-
-        header.appendChild(title);
-        header.appendChild(badge);
-        wrapper.appendChild(header);
+        wrapper.appendChild(title);
 
         // Scale distribution bar chart
         if (sc.measure_type === "scale" && sc.distribution) {
@@ -204,35 +179,17 @@ var SymptomAnalytics = {
             });
 
             wrapper.appendChild(barContainer);
-
-            // Mean line
-            var meanLine = document.createElement("div");
-            meanLine.style.cssText = "font-size:12px; color:var(--text-secondary); text-align:center;";
-            meanLine.textContent = "Average: " + sc.mean + "/5 across " + sc.episode_count + " episodes";
-            wrapper.appendChild(meanLine);
         }
 
-        // Yes/No donut (simple percentage bars)
-        if (sc.measure_type === "yes_no") {
-            var pctBar = document.createElement("div");
-            pctBar.style.cssText = "display:flex; height:24px; border-radius:12px; overflow:hidden; margin-bottom:8px;";
-
-            var yesPart = document.createElement("div");
-            yesPart.style.cssText = "width:" + sc.pct_yes + "%; background:var(--accent-primary); display:flex; align-items:center; justify-content:center; font-size:13px; color:#0a0a0a; font-weight:600;";
-            if (sc.pct_yes >= 15) yesPart.textContent = "Yes " + sc.pct_yes + "%";
-
-            var noPart = document.createElement("div");
-            noPart.style.cssText = "width:" + sc.pct_no + "%; background:var(--border-loud); display:flex; align-items:center; justify-content:center; font-size:13px; color:var(--text-primary); font-weight:600;";
-            if (sc.pct_no >= 15) noPart.textContent = "No " + sc.pct_no + "%";
-
-            pctBar.appendChild(yesPart);
-            pctBar.appendChild(noPart);
-            wrapper.appendChild(pctBar);
-
-            var countLabel = document.createElement("div");
-            countLabel.style.cssText = "font-size:12px; color:var(--text-secondary); text-align:center;";
-            countLabel.textContent = sc.yes_count + " yes, " + sc.no_count + " no across " + sc.episode_count + " episodes";
-            wrapper.appendChild(countLabel);
+        var words = document.createElement("div");
+        words.style.cssText = "font-size:14px; color:var(--text-secondary);";
+        words.textContent = sc.summary || "Nothing rated yet. Each time you log this symptom, the app asks about it.";
+        wrapper.appendChild(words);
+        if (sc.question) {
+            var ask = document.createElement("div");
+            ask.className = "cascade-ask";
+            ask.textContent = "Ask your doctor: " + sc.question;
+            wrapper.appendChild(ask);
         }
 
         // Archived badge
@@ -330,7 +287,12 @@ var SymptomAnalytics = {
         var heatmaps = this._data.time_heatmap || [];
         if (heatmaps.length === 0) return;
 
-        var card = this._makeCard("When Symptoms Cluster", parent);
+        // An empty grid says nothing: symptoms without a time of day are named below
+        var total = function(hm) { return d3.sum(hm.grid, function(row) { return d3.sum(row); }); };
+        var untimed = heatmaps.filter(function(hm) { return !total(hm); });
+        heatmaps = heatmaps.filter(total);
+
+        var card = this._makeCard("When They Were Logged", parent);
         var sub = document.createElement("div");
         sub.style.cssText = "font-size:13px; color:var(--text-muted); margin-bottom:16px;";
         sub.textContent = "Time of day × day of week";
@@ -342,7 +304,7 @@ var SymptomAnalytics = {
 
             var label = document.createElement("div");
             label.style.cssText = "font-size:14px; font-weight:600; color:var(--text-primary); margin-bottom:8px;";
-            label.textContent = hm.symptom_name + (hm.peak ? " — peaks " + hm.peak : "");
+            label.textContent = hm.symptom_name + (hm.peak ? " — most often " + hm.peak + " (" + hm.max_count + " of " + total(hm) + ")" : "");
             section.appendChild(label);
 
             // Table grid
@@ -381,60 +343,34 @@ var SymptomAnalytics = {
             section.appendChild(table);
             card.appendChild(section);
         });
+        if (untimed.length) {
+            card.appendChild(mapPart("div", "pattern-note", "No time of day noted: "
+                + untimed.map(function(hm) { return hm.symptom_name; }).join(", ") + "."));
+        }
     },
 
-    // ── Correlation Matrix ──────────────────────────────
+    // ── Symptoms logged close together ──────────────────
 
-    _renderCorrelationMatrix: function(parent) {
-        var corr = this._data.correlations || {};
-        if (!corr.names || corr.names.length < 2) return;
+    _renderTogether: function(parent) {
+        // Which two symptoms were logged close together, in the words of symptom_analytics.py
+        var together = this._data.together || {pairs: [], notes: []};
+        if (!together.notes.length) return;
 
-        var card = this._makeCard("Symptom Co-occurrence", parent);
-        var sub = document.createElement("div");
-        sub.style.cssText = "font-size:13px; color:var(--text-muted); margin-bottom:16px;";
-        sub.textContent = "Which symptoms flare together (within 1-2 days)";
-        card.appendChild(sub);
-
-        // Pairs list. Two symptoms that never came together are not listed.
-        var pairs = (corr.pairs || []).filter(function(pair) { return Math.round(pair.jaccard * 100) > 0; });
-        if (!pairs.length) sub.textContent = "No two symptoms were logged within 1-2 days of each other.";
-        pairs.forEach(function(pair) {
-            var row = document.createElement("div");
-            row.style.cssText = "display:flex; flex-wrap:wrap; align-items:center; gap:2px 12px; padding:10px 14px; background:var(--bg-inset); border-radius:8px; margin-bottom:8px;";
-
-            var names = document.createElement("div");
-            names.style.cssText = "font-weight:600; color:var(--text-primary); flex:1 1 220px;";
-            names.textContent = pair.symptom_a + " ↔ " + pair.symptom_b;
-
-            var score = document.createElement("div");
-            var pct = Math.round(pair.jaccard * 100);
-            score.style.cssText = "font-weight:600; color:var(--text-primary);";
-            score.textContent = pct + "% overlap";
-
-            var lag = document.createElement("div");
-            lag.style.cssText = "font-size:14px; color:var(--text-muted);";
-            lag.textContent = pair.avg_lag_days !== null ? "avg " + pair.avg_lag_days + " days apart" : "";
-
-            row.appendChild(names);
-            row.appendChild(score);
-            row.appendChild(lag);
-            card.appendChild(row);
-        });
+        var card = this._makeCard("Symptoms Logged Close Together", parent);
+        together.pairs.forEach(function(pair) { card.appendChild(mapPart("div", "pattern-line", pair.text)); });
+        together.notes.forEach(function(note) { card.appendChild(mapPart("div", "pattern-note", note)); });
     },
 
     // ── Trigger Chart ───────────────────────────────────
 
     _renderTriggerChart: function(parent) {
-        // "None identified" and "unknown" say that there was no trigger
-        var triggers = (this._data.trigger_analysis || []).filter(function(t) {
-            return !/^(none|no|unknown|unclear|n\/?a|not sure)\b/i.test(t.trigger);
-        });
+        var triggers = this._data.trigger_analysis || [];
         if (triggers.length === 0) return;
 
         var card = this._makeCard("Top Triggers", parent);
         var sub = document.createElement("div");
         sub.style.cssText = "font-size:13px; color:var(--text-muted); margin-bottom:16px;";
-        sub.textContent = "Most frequently reported triggers across all episodes";
+        sub.textContent = "What you noted as a trigger, across all entries";
         card.appendChild(sub);
 
         var maxCount = triggers[0] ? triggers[0].count : 1;
@@ -484,16 +420,15 @@ var SymptomAnalytics = {
         card.appendChild(insightArea);
 
         // Fetch insights
-        fetch("/api/symptom-analytics/insights", { method: "POST" })
-            .then(function(r) { return r.json(); })
+        api("/api/symptom-analytics/insights", { method: "POST" })
             .then(function(data) {
                 self._insights = data;
                 self._renderInsightCards(insightArea, data);
             })
             .catch(function() {
                 var msg = document.createElement("div");
-                msg.style.cssText = "color:var(--text-muted); font-size:13px;";
-                msg.textContent = "Log more episodes for AI pattern detection.";
+                msg.style.cssText = "color:var(--text-muted); font-size:14px;";
+                msg.textContent = "These notes could not be made just now. Open this page again to try once more.";
                 insightArea.appendChild(msg);
             });
     },

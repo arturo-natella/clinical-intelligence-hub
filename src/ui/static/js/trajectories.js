@@ -20,8 +20,15 @@ var Trajectories = {
     _overlay: null,
     _isOpen: false,
     _data: null,
-    _treatmentData: null,
     _activeIdx: 0,
+
+    /** One line for the list: a result that is off is called that, not only one still on its way there. */
+    _inShort: function(t) {
+        var way = { rising: "\u2191 rising", falling: "\u2193 falling", stable: "\u2192 hardly changed",
+            varying: "\u2195 up and down" }[t.trend.direction];
+        return way + ", now " + t.newest + (t.off ||
+            (t.warnings.length ? ", moving toward the end of " + (t.typical_range ? "the typical" : "its") + " range" : ""));
+    },
 
     /** Escape HTML entities for safe text insertion. */
     _escapeHtml: function(str) {
@@ -34,15 +41,12 @@ var Trajectories = {
     open: function() {
         if (this._isOpen) return;
 
-        fetch("/api/trajectories")
-            .then(function(r) { return r.json(); })
+        api("/api/trajectories")
+            .catch(function() { return { failed: "The trends could not be loaded. Close this and open it again." }; })
             .then(function(data) {
                 Trajectories._data = data;
                 Trajectories._activeIdx = 0;
                 Trajectories._buildOverlay(data);
-            })
-            .catch(function(err) {
-                console.error("Trajectories fetch failed:", err);
             });
     },
 
@@ -113,13 +117,19 @@ var Trajectories = {
             if (summary.stable_count > 0) {
                 var stab = document.createElement("span");
                 stab.className = "traj-summary-badge traj-badge-stable";
-                stab.textContent = summary.stable_count + " stable";
+                stab.textContent = summary.stable_count + " hardly changed";
                 summaryBar.appendChild(stab);
+            }
+            if (summary.varying_count > 0) {
+                var varying = document.createElement("span");
+                varying.className = "traj-summary-badge traj-badge-stable";
+                varying.textContent = summary.varying_count + " going up and down";
+                summaryBar.appendChild(varying);
             }
             if (summary.warnings_count > 0) {
                 var warns = document.createElement("span");
-                warns.className = "traj-summary-badge traj-badge-warn";
-                warns.textContent = summary.warnings_count + " warning" + (summary.warnings_count > 1 ? "s" : "");
+                warns.className = "traj-summary-badge traj-badge-watch";
+                warns.textContent = summary.warnings_count + " moving toward the end of " + (summary.warnings_count > 1 ? "their" : "its") + " range";
                 summaryBar.appendChild(warns);
             }
 
@@ -130,12 +140,18 @@ var Trajectories = {
         var content = document.createElement("div");
         content.className = "traj-content";
 
-        var trajectories = data.trajectories || [];
+        var trajectories = data.trajectories || [], leftOut = data.left_out || [];
         if (trajectories.length === 0) {
             var empty = document.createElement("div");
             empty.className = "traj-empty";
-            empty.textContent = "No lab trends available. Trajectories appear when a lab test has 3 or more results over time.";
+            empty.textContent = data.failed || "No lab test has results in numbers and in one unit from three or more days yet.";
             content.appendChild(empty);
+            leftOut.forEach(function(text) {
+                var line = document.createElement("div");
+                line.className = "traj-empty";
+                line.textContent = text;
+                content.appendChild(line);
+            });
             overlay.appendChild(content);
             document.body.appendChild(overlay);
             return;
@@ -167,12 +183,7 @@ var Trajectories = {
 
                 var metaEl = document.createElement("div");
                 metaEl.className = "traj-item-meta";
-                var arrow = t.trend.direction === "rising" ? "\u2191" :
-                            t.trend.direction === "falling" ? "\u2193" : "\u2192";
-                var last = t.data_points[t.data_points.length - 1];
-                metaEl.textContent = arrow + " " + t.trend.direction + ", now " + last.value
-                    + (t.unit ? " " + t.unit : "")
-                    + (t.warnings && t.warnings.length > 0 ? " \u26a0" : "");
+                metaEl.textContent = self._inShort(t);
                 item.appendChild(metaEl);
 
                 item.addEventListener("click", function() {
@@ -210,7 +221,8 @@ var Trajectories = {
 
         var body = document.createElement("div");
         body.className = "traj-partner-body";
-        body.textContent = "A value in the normal range today may be heading toward a threshold. These projections help you and your doctor spot changes early \u2014 before they become problems.";
+        body.textContent = "The dashed line goes on as if nothing changed. Values rarely do that, so it\u2019s arithmetic, not a forecast. It can still be worth asking about a value that\u2019s moving toward the end of its range."
+            + leftOut.map(function(text) { return " " + text; }).join("");
         partnerNote.appendChild(body);
 
         overlay.appendChild(partnerNote);
@@ -287,20 +299,19 @@ var Trajectories = {
         }
 
         var points = trajectory.data_points;
-        var proj6 = trajectory.projection_6mo;
-        var proj12 = trajectory.projection_12mo;
+        // No farther ahead than the results reach back
+        var ahead = [trajectory.projection_6mo, trajectory.projection_12mo].filter(Boolean);
         var trendLine = trajectory.trend_line;
         var ref = trajectory.reference_range;
 
         // Parse dates
         var parseDate = d3.timeParse("%Y-%m-%d");
         var allDates = points.map(function(p) { return parseDate(p.date); });
-        if (proj12) allDates.push(parseDate(proj12.date));
         var allValues = points.map(function(p) { return p.value; });
-        if (proj12) {
-            allValues.push(proj12.ci_high);
-            allValues.push(proj12.ci_low);
-        }
+        ahead.forEach(function(p) {
+            allDates.push(parseDate(p.date));
+            allValues.push(p.ci_high, p.ci_low);
+        });
         if (ref) {
             if (ref.low != null) allValues.push(ref.low);
             if (ref.high != null) allValues.push(ref.high);
@@ -318,6 +329,7 @@ var Trajectories = {
 
         // Reference range bands
         if (ref) {
+            var whose = trajectory.typical_range ? "The typical range " : "The range in your records ";
             if (ref.low != null && ref.high != null) {
                 g.append("rect")
                     .attr("x", 0)
@@ -336,7 +348,7 @@ var Trajectories = {
                     .attr("stroke", "rgba(92, 212, 127, 0.3)")
                     .attr("stroke-dasharray", "4,4");
 
-                write("Normal up to " + ref.high, 6, yScale(ref.high) - 6, "start", "var(--text-muted)");
+                write(whose + "ends at " + ref.high, 6, yScale(ref.high) - 6, "start", "var(--text-muted)");
             }
             if (ref.low != null) {
                 g.append("line")
@@ -345,22 +357,15 @@ var Trajectories = {
                     .attr("stroke", "rgba(92, 212, 127, 0.3)")
                     .attr("stroke-dasharray", "4,4");
 
-                write("Normal from " + ref.low, 6, yScale(ref.low) - 6, "start", "var(--text-muted)");
+                write(whose + "starts at " + ref.low, 6, yScale(ref.low) - 6, "start", "var(--text-muted)");
             }
         }
 
         // Confidence interval area (projected region)
-        if (proj6 && proj12) {
+        if (ahead.length) {
             var lastPt = points[points.length - 1];
-            var lastDate = parseDate(lastPt.date);
-            var p6Date = parseDate(proj6.date);
-            var p12Date = parseDate(proj12.date);
-
-            var ciData = [
-                { date: lastDate, low: lastPt.value, high: lastPt.value },
-                { date: p6Date, low: proj6.ci_low, high: proj6.ci_high },
-                { date: p12Date, low: proj12.ci_low, high: proj12.ci_high },
-            ];
+            var ciData = [{ date: parseDate(lastPt.date), low: lastPt.value, high: lastPt.value }].concat(
+                ahead.map(function(p) { return { date: parseDate(p.date), low: p.ci_low, high: p.ci_high }; }));
 
             var area = d3.area()
                 .x(function(d) { return xScale(d.date); })
@@ -422,31 +427,21 @@ var Trajectories = {
             write(d.value, first ? x + 10 : x, yScale(d.value) + (first ? 18 : 24),
                 first ? "start" : "middle", "var(--text-primary)");
         });
-        [proj6, proj12].forEach(function(d) {
-            if (d) write("~" + d.value, xScale(parseDate(d.date)), yScale(d.value) - 14, "middle", "var(--text-secondary)");
+        ahead.forEach(function(d) {
+            write("~" + d.value, xScale(parseDate(d.date)), yScale(d.value) - 14, "middle", "var(--text-secondary)");
         });
 
         // Projection dots (hollow)
-        if (proj6) {
+        ahead.forEach(function(d) {
             g.append("circle")
-                .attr("cx", xScale(parseDate(proj6.date)))
-                .attr("cy", yScale(proj6.value))
+                .attr("cx", xScale(parseDate(d.date)))
+                .attr("cy", yScale(d.value))
                 .attr("r", 5)
                 .attr("fill", "none")
                 .attr("stroke", "#5a8ffc")
                 .attr("stroke-width", 2)
                 .attr("stroke-dasharray", "2,2");
-        }
-        if (proj12) {
-            g.append("circle")
-                .attr("cx", xScale(parseDate(proj12.date)))
-                .attr("cy", yScale(proj12.value))
-                .attr("r", 5)
-                .attr("fill", "none")
-                .attr("stroke", "#5a8ffc")
-                .attr("stroke-width", 2)
-                .attr("stroke-dasharray", "2,2");
-        }
+        });
 
         // Warning markers
         var warnings = trajectory.warnings || [];
@@ -458,12 +453,12 @@ var Trajectories = {
                     g.append("line")
                         .attr("x1", xScale(wDate)).attr("x2", xScale(wDate))
                         .attr("y1", 0).attr("y2", height)
-                        .attr("stroke", "#ef4444")
+                        .attr("stroke", "#f0c550")
                         .attr("stroke-width", 1)
                         .attr("stroke-dasharray", "3,3")
                         .attr("stroke-opacity", 0.5);
 
-                    write("\u26a0", xScale(wDate), 12, "middle", "#ef4444");
+                    write("\u26a0", xScale(wDate), 12, "middle", "#f0c550");
                 }
             }
         }
@@ -486,7 +481,7 @@ var Trajectories = {
                     .attr("cy", cy)
                     .attr("r", 8)
                     .attr("fill", "none")
-                    .attr("stroke", anomaly.severity === "major" ? "#ef4444" : "#f97316")
+                    .attr("stroke", "#f97316")
                     .attr("stroke-width", 2)
                     .attr("stroke-opacity", 0.7);
 
@@ -512,16 +507,17 @@ var Trajectories = {
                     .attr("cy", cy)
                     .attr("r", 8)
                     .attr("fill", "none")
-                    .attr("stroke", anomaly.severity === "major" ? "#ef4444" : "#f97316")
+                    .attr("stroke", "#f97316")
                     .attr("stroke-width", 2.5)
                     .attr("cursor", "pointer")
                     .on("click", function() {
                         Trajectories._openInvestigation(testName, anomaly);
                     });
 
-                // What pressing the point does, in words
-                write("What happened here?", Math.min(Math.max(cx, 62), width - 62), cy - 20,
-                    "middle", anomaly.severity === "major" ? "#ff8a7a" : "#fb923c")
+                // What pressing the point does, in words, on the side away from the line
+                var under = anomaly.direction === "drop" && cy + 44 < height - 6;
+                write("What happened here?", Math.min(Math.max(cx, 62), width - 62), under ? cy + 44 : cy - 20,
+                    "middle", "#fb923c")
                     .attr("class", "anomaly-label")
                     .attr("font-weight", "600")
                     .attr("tabindex", 0)
@@ -568,336 +564,49 @@ var Trajectories = {
             .attr("font-weight", "600")
             .attr("fill", "var(--text-primary)");
 
-        // ── Treatment Bars (Phase 1) ────────────────────────
-        this._renderTreatmentBars(container, trajectory, xScale, margin, width);
+        this._renderMedicines(container, trajectory, xScale, margin);
     },
 
-    /**
-     * Render medication treatment bars below the chart SVG.
-     *
-     * Each medication that affects this lab gets a colored bar spanning
-     * its start_date → end_date, positioned using the chart's xScale.
-     * Dose change ticks and start/stop event lines are overlaid.
-     *
-     * DESIGN: Each medication is in its own .med-group container.
-     * Phase 2 will add a .side-effect-lane child inside each .med-group.
-     */
-    _renderTreatmentBars: function(container, trajectory, xScale, margin, chartWidth) {
-        var meds = trajectory.relevant_medications || [];
-        if (meds.length === 0) return;
+    // The medicines that act on the test, under the dates of the chart: one row each, with its doses
+    // and what was logged with it. The words come from trajectory.py.
+    _renderMedicines: function(container, trajectory, xScale, margin) {
+        if (!trajectory.medicine_notes.length) return;
+        var day = d3.timeParse("%Y-%m-%d");
+        var shown = xScale.domain(), now = Math.min(new Date(), shown[1]);
+        var section = mapPart("div", "traj-treatments-section");
 
-        var parseDate = d3.timeParse("%Y-%m-%d");
-        var xDomain = xScale.domain();  // [Date, Date]
-        var xMin = xDomain[0];
-        var xMax = xDomain[1];
-
-        // Remove any previous treatment section in this container
-        var existing = container.querySelector(".traj-treatments-section");
-        if (existing) existing.parentNode.removeChild(existing);
-
-        // Section container
-        var section = document.createElement("div");
-        section.className = "traj-treatments-section";
-
-        // Section label
-        var label = document.createElement("div");
-        label.className = "traj-treatments-label";
-        label.textContent = "Medicines during this time";
-        section.appendChild(label);
-
-        // Build each medication bar
-        for (var i = 0; i < meds.length; i++) {
-            var med = meds[i];
-            var medGroup = this._buildMedGroup(med, parseDate, xScale, xMin, xMax, margin, chartWidth);
-            if (medGroup) {
-                section.appendChild(medGroup);
-            }
+        if (trajectory.medicines.length) {
+            section.appendChild(mapPart("div", "traj-treatments-label", "Medicines that act on this test, from the app\u2019s own list"));
         }
+        trajectory.medicines.forEach(function(med) {
+            var group = mapPart("div", "med-group");
+            var label = mapPart("div", "med-group-label");
+            label.appendChild(mapPart("strong", "", (med.name + " " + med.dose).trim()));
+            label.appendChild(document.createTextNode(" \u2014 " + med.since));
+            group.appendChild(label);
 
-        // Append to container (after the SVG chart)
-        container.appendChild(section);
-    },
+            var lane = mapPart("div", "dose-lane");
+            med.doses.forEach(function(part) {
+                var from = Math.max(day(part.start), shown[0]), to = Math.min(part.end ? day(part.end) : now, now);
+                if (to <= from) return;
+                var wide = Math.max(xScale(to) - xScale(from) - 2, 3);
+                // A short bar has no room for its dose; the line above says what came before.
+                var bar = mapPart("div", "dose-bar", wide > 9 * part.dose.length + 12 ? part.dose : "");
+                bar.style.left = margin.left + xScale(from) + "px";
+                bar.style.width = wide + "px";
+                lane.appendChild(bar);
+            });
+            if (lane.firstChild) group.appendChild(lane);
 
-    /**
-     * Build a single .med-group for one medication.
-     * Contains: label, treatment-lane with bar + dose ticks, event lines.
-     * Leaves room for an optional .side-effect-lane child (Phase 2).
-     */
-    _buildMedGroup: function(med, parseDate, xScale, xMin, xMax, margin, chartWidth) {
-        var medName = med.name || "Unknown";
-        var color = med.color || "#3b82f6";
-        var startDate = med.start_date ? parseDate(med.start_date) : null;
-        var endDate = med.end_date ? parseDate(med.end_date) : null;
-
-        // If no start date, log and skip
-        if (!startDate) {
-            console.warn("Treatment bar skipped — no start_date for medication:", medName);
-            return null;
-        }
-
-        // Clamp to chart x domain
-        var barStart = startDate < xMin ? xMin : startDate;
-        var barEnd = endDate ? (endDate > xMax ? xMax : endDate) : xMax;
-
-        // If the medication doesn't overlap the chart's time range at all, skip
-        if (barStart >= xMax || barEnd <= xMin) {
-            return null;
-        }
-
-        var leftPx = xScale(barStart);
-        var rightPx = xScale(barEnd);
-        var barWidth = Math.max(rightPx - leftPx, 4); // minimum 4px so it's visible
-
-        // .med-group container (flex column — Phase 2 side effect lane goes below)
-        var group = document.createElement("div");
-        group.className = "med-group";
-
-        // Horizontal row: label + treatment lane
-        var row = document.createElement("div");
-        row.className = "med-group-row";
-
-        // Medication name label
-        var labelEl = document.createElement("div");
-        labelEl.className = "med-group-label";
-        labelEl.textContent = medName + (med.dosage ? " " + med.dosage : "") + ", "
-            + (med.end_date ? formatDate(med.start_date) + " to " + formatDate(med.end_date)
-                : "since " + formatDate(med.start_date));
-        row.appendChild(labelEl);
-
-        // Treatment lane (contains the bar, positioned relative)
-        var lane = document.createElement("div");
-        lane.className = "treatment-lane";
-
-        // The colored bar
-        var bar = document.createElement("div");
-        bar.className = "treatment-bar";
-        bar.style.left = (margin.left + leftPx) + "px";
-        bar.style.width = barWidth + "px";
-        bar.style.backgroundColor = color;
-
-        // Dose change ticks inside bar
-        var doseChanges = med.dose_changes || [];
-        for (var d = 0; d < doseChanges.length; d++) {
-            var dc = doseChanges[d];
-            var dcDate = dc.date ? parseDate(dc.date) : null;
-            if (dcDate && dcDate >= barStart && dcDate <= barEnd) {
-                var tickX = xScale(dcDate) - leftPx;
-
-                var tick = document.createElement("div");
-                tick.className = "dose-tick";
-                tick.style.left = tickX + "px";
-                bar.appendChild(tick);
-
-                // Tick label above
-                var tickLabel = document.createElement("div");
-                tickLabel.className = "dose-tick-label";
-                tickLabel.style.left = tickX + "px";
-                tickLabel.textContent = "\u2191 " + (dc.to_dose || "");
-                bar.appendChild(tickLabel);
-            }
-        }
-
-        lane.appendChild(bar);
-
-        // Event lines (dashed vertical lines for start/stop/dose changes)
-        var events = med.events || [];
-        for (var e = 0; e < events.length; e++) {
-            var evt = events[e];
-            var evtDate = evt.date ? parseDate(evt.date) : null;
-            if (evtDate && evtDate >= xMin && evtDate <= xMax) {
-                var evtX = margin.left + xScale(evtDate);
-
-                // Dashed event line
-                var eventLine = document.createElement("div");
-                eventLine.className = "event-line";
-                eventLine.style.left = evtX + "px";
-                lane.appendChild(eventLine);
-
-                // Event flag label
-                var flag = document.createElement("div");
-                flag.className = "event-flag";
-                flag.style.left = Math.min(Math.max(evtX, margin.left + 60), margin.left + chartWidth - 60) + "px";
-                group.classList.add("has-flags");
-                flag.textContent = evt.label || evt.type || "";
-                lane.appendChild(flag);
-            }
-        }
-
-        row.appendChild(lane);
-        group.appendChild(row);
-
-        // ── Phase 2: Side Effect Lane ───────────────────
-        var sideEffects = med.side_effects || [];
-        if (sideEffects.length > 0) {
-            var seLane = this._buildSideEffectLane(
-                sideEffects, parseDate, xScale, xMin, xMax, margin
-            );
-            group.appendChild(seLane);
-        }
-
-        return group;
-    },
-
-    /**
-     * Build the .side-effect-lane for a single medication.
-     * Contains: label + positioned dots for each side effect episode.
-     */
-    _buildSideEffectLane: function(sideEffects, parseDate, xScale, xMin, xMax, margin) {
-        var self = this;
-
-        // Outer row: label + lane container
-        var laneRow = document.createElement("div");
-        laneRow.className = "side-effect-lane";
-
-        // Left label
-        var seLabelEl = document.createElement("div");
-        seLabelEl.className = "side-effect-label";
-        seLabelEl.textContent = "side effects";
-        laneRow.appendChild(seLabelEl);
-
-        // Dot container (positioned relative, same width as treatment-lane)
-        var dotContainer = document.createElement("div");
-        dotContainer.className = "side-effect-dot-container";
-
-        for (var i = 0; i < sideEffects.length; i++) {
-            var se = sideEffects[i];
-            var epDate = se.episode_date ? parseDate(se.episode_date) : null;
-            if (!epDate) {
-                console.warn("Side effect dot skipped — no episode_date:", se);
-                continue;
-            }
-
-            // Clamp to chart domain
-            if (epDate < xMin || epDate > xMax) continue;
-
-            var dotX = margin.left + xScale(epDate);
-
-            // Severity class mapping
-            var sevClass = "se-low";
-            var sev = (se.intensity || "mid").toLowerCase();
-            if (sev === "high") sevClass = "se-high";
-            else if (sev === "mid" || sev === "moderate") sevClass = "se-mid";
-
-            // Dot wrapper (for positioning)
-            var dotWrap = document.createElement("div");
-            dotWrap.className = "se-dot-wrap";
-            dotWrap.style.left = dotX + "px";
-
-            // Dot
-            var dot = document.createElement("span");
-            dot.className = "se-dot " + sevClass;
-            dotWrap.appendChild(dot);
-
-            // Label below dot
-            var dotLabel = document.createElement("span");
-            dotLabel.className = "se-dot-label";
-            dotLabel.textContent = se.symptom_name || "";
-            dotWrap.appendChild(dotLabel);
-
-            // Tooltip on hover
-            (function(seData, wrapEl) {
-                wrapEl.addEventListener("mouseenter", function(evt) {
-                    self._showSideEffectTooltip(evt, seData, wrapEl);
-                });
-                wrapEl.addEventListener("mouseleave", function() {
-                    self._hideSideEffectTooltip();
-                });
-            })(se, dotWrap);
-
-            dotContainer.appendChild(dotWrap);
-        }
-
-        laneRow.appendChild(dotContainer);
-        return laneRow;
-    },
-
-    /**
-     * Show the "Discuss with your doctor" tooltip for a side effect dot.
-     */
-    _showSideEffectTooltip: function(evt, seData, anchorEl) {
-        this._hideSideEffectTooltip();
-
-        var tooltip = document.createElement("div");
-        tooltip.className = "se-tooltip";
-        tooltip.id = "se-tooltip-active";
-
-        // Header
-        var header = document.createElement("div");
-        header.className = "se-tooltip-header";
-        header.textContent = "\uD83D\uDCAC Discuss with your doctor";
-        tooltip.appendChild(header);
-
-        // Detail block
-        var detail = document.createElement("div");
-        detail.className = "se-tooltip-detail";
-
-        var nameRow = document.createElement("div");
-        nameRow.style.fontWeight = "600";
-        nameRow.textContent = seData.symptom_name || "Symptom";
-        detail.appendChild(nameRow);
-
-        var dateRow = document.createElement("div");
-        dateRow.style.cssText = "font-size:13px; color:var(--text-muted); margin-top:2px;";
-        dateRow.textContent = "Date: " + (seData.episode_date ? formatDate(seData.episode_date) : "Unknown") +
-            "  |  Intensity: " + (seData.intensity || "mid").toUpperCase();
-        detail.appendChild(dateRow);
-
-        tooltip.appendChild(detail);
-
-        // Likelihood badge
-        var likelihood = seData.likelihood || "low";
-        var badge = document.createElement("div");
-        badge.className = "likelihood-badge lh-" + likelihood.replace("_", "-");
-        badge.textContent = likelihood.toUpperCase().replace("_", " ");
-        tooltip.appendChild(badge);
-
-        // Factor checklist
-        var factors = seData.factors || [];
-        if (factors.length > 0) {
-            var factorSection = document.createElement("div");
-            factorSection.style.marginTop = "8px";
-            for (var f = 0; f < factors.length; f++) {
-                var factor = factors[f];
-                var fRow = document.createElement("div");
-                fRow.className = "factor-row";
-
-                var icon = document.createElement("span");
-                icon.className = factor.matched ? "factor-check" : "factor-x";
-                icon.textContent = factor.matched ? "\u2713" : "\u2717";
-                fRow.appendChild(icon);
-
-                var fText = document.createElement("span");
-                fText.textContent = " " + (factor.name || "");
-                fRow.appendChild(fText);
-
-                factorSection.appendChild(fRow);
-            }
-            tooltip.appendChild(factorSection);
-        }
-
-        // Position near the dot
-        document.body.appendChild(tooltip);
-        var rect = anchorEl.getBoundingClientRect();
-        tooltip.style.left = rect.left + "px";
-        tooltip.style.top = (rect.bottom + 6) + "px";
-
-        // Ensure tooltip stays on screen
-        requestAnimationFrame(function() {
-            var ttRect = tooltip.getBoundingClientRect();
-            if (ttRect.right > window.innerWidth - 10) {
-                tooltip.style.left = (window.innerWidth - ttRect.width - 10) + "px";
-            }
-            if (ttRect.bottom > window.innerHeight - 10) {
-                tooltip.style.top = (rect.top - ttRect.height - 6) + "px";
-            }
+            med.logged.forEach(function(entry) {
+                group.appendChild(mapPart("div", "med-group-logged", "In your symptom log: " + entry.name + ", " + entry.text));
+            });
+            section.appendChild(group);
         });
-    },
-
-    _hideSideEffectTooltip: function() {
-        var existing = document.getElementById("se-tooltip-active");
-        if (existing && existing.parentNode) {
-            existing.parentNode.removeChild(existing);
-        }
+        trajectory.medicine_notes.forEach(function(note) {
+            section.appendChild(mapPart("div", "med-group-logged", note));
+        });
+        container.appendChild(section);
     },
 
     _renderDetail: function(trajectory) {
@@ -905,46 +614,16 @@ var Trajectories = {
         if (!panel) return;
         while (panel.firstChild) panel.removeChild(panel.firstChild);
 
-        var trend = trajectory.trend;
-        var proj6 = trajectory.projection_6mo;
-        var proj12 = trajectory.projection_12mo;
-        var warnings = trajectory.warnings || [];
-
-        // Trend summary
-        var trendEl = document.createElement("div");
-        trendEl.className = "traj-detail-trend";
-        var arrow = trend.direction === "rising" ? "\u2191" :
-                    trend.direction === "falling" ? "\u2193" : "\u2192";
-        var unit = trajectory.unit ? " " + trajectory.unit : "";
-        trendEl.textContent = arrow + " " + trajectory.test_name + " is " + trend.direction +
-            (trend.direction === "stable" ? "" :
-                " by about " + Math.abs(trend.slope_per_month).toFixed(2) + unit + " a month") +
-            " (certainty of this trend: " + trend.confidence + ")";
-        panel.appendChild(trendEl);
-
-        // Projections
-        [[proj6, "In 6 months, if it goes on like this: "], [proj12, "In 12 months: "]].forEach(function(p) {
-            if (!p[0]) return;
-            var el = document.createElement("span");
-            el.className = "traj-detail-proj";
-            el.textContent = p[1] + p[0].value + unit + " (likely " + p[0].ci_low + " to " + p[0].ci_high + ")";
-            panel.appendChild(el);
+        // The same sentences as in the printout
+        panel.appendChild(mapPart("div", "traj-detail-trend", trajectory.test_name + ": " + trajectory.about));
+        if (trajectory.ahead) panel.appendChild(mapPart("div", "traj-detail-proj", trajectory.ahead));
+        trajectory.warnings.forEach(function(warning) {
+            panel.appendChild(mapPart("div", "traj-detail-warn", warning.message));
         });
-
-        // Warnings
-        for (var w = 0; w < warnings.length; w++) {
-            var warnEl = document.createElement("div");
-            warnEl.className = "traj-detail-warn";
-            warnEl.textContent = "\u26a0 " + warnings[w].message;
-            panel.appendChild(warnEl);
-        }
-
-        if (warnings.length === 0 && trend.direction === "stable") {
-            var safeEl = document.createElement("div");
-            safeEl.className = "traj-detail-safe";
-            safeEl.textContent = "This value is stable over time. No concerns.";
-            panel.appendChild(safeEl);
-        }
+        var ask = mapPart("p", "cascade-ask");
+        ask.appendChild(mapPart("strong", "", "Ask your doctor: "));
+        ask.appendChild(document.createTextNode(trajectory.question));
+        panel.appendChild(ask);
     },
 
     // ── Anomaly Investigation ────────────────────────────────
@@ -1030,16 +709,9 @@ var Trajectories = {
 
         var subtitleEl = document.createElement("div");
         subtitleEl.className = "investigation-subtitle";
-        var subtitleText = "";
-        if (anomaly.expected != null && anomaly.value != null) {
-            subtitleText = "Expected ~" + anomaly.expected + " but got " +
-                anomaly.value + " (" + anomaly.direction + ", " +
-                anomaly.severity + ")";
-        } else if (anomaly.value != null) {
-            subtitleText = "Value: " + anomaly.value + " (" +
-                anomaly.direction + ", " + anomaly.severity + ")";
-        }
-        subtitleEl.textContent = subtitleText;
+        var decimals = (String(anomaly.value).split(".")[1] || "").length;  // no more exact than the result
+        subtitleEl.textContent = "The result is " + anomaly.value + "; the line through your results is at about "
+            + Number(anomaly.expected.toFixed(decimals)) + " that day.";
         titleWrap.appendChild(subtitleEl);
 
         header.appendChild(titleWrap);
@@ -1112,8 +784,7 @@ var Trajectories = {
             noEvents.className = "investigation-window";
             noEvents.style.textAlign = "center";
             noEvents.style.padding = "16px";
-            noEvents.textContent = "No recorded events found in this window. " +
-                "Unreported changes (diet, stress, missed doses) may explain this result.";
+            noEvents.textContent = "The app finds no diagnosis, procedure, scan, visit, change of medicine or symptom entry from this time.";
             panel.appendChild(noEvents);
         }
 
@@ -1177,7 +848,7 @@ var Trajectories = {
                 desc.textContent = evt.detail || "";
             } else if (eventType === "symptom") {
                 var symText = (evt.symptom_name || "") +
-                    (evt.intensity ? " (" + evt.intensity + ")" : "") +
+                    (evt.intensity ? " (" + (SymptomLandscape.STRENGTH[evt.intensity] || evt.intensity).toLowerCase() + ")" : "") +
                     (evt.description ? " \u2014 " + evt.description : "");
                 desc.textContent = symText;
             }
@@ -1211,14 +882,14 @@ var Trajectories = {
         return group;
     },
 
-    // ── Treatment Response Rendering (Phase 3) ───────────────
+    // ── Each medicine, before and now ────────────────────────
+    // The sentences come from treatment_response.py; the printout shows the same ones.
 
     _loadTreatmentResponse: function() {
         fetch("/api/treatment-response")
             .then(function(r) { return r.json(); })
             .then(function(data) {
                 if (data && !data.error) {
-                    Trajectories._treatmentData = data;
                     Trajectories._renderTreatmentPanel(data);
                 } else {
                     console.warn("Treatment response returned error or empty:", data);
@@ -1232,181 +903,50 @@ var Trajectories = {
     _renderTreatmentPanel: function(data) {
         var panel = document.getElementById("traj-treatment");
         if (!panel) return;
-        while (panel.firstChild) panel.removeChild(panel.firstChild);
+        panel.replaceChildren();
+        if (!(data.medicines || []).length) return;
 
-        var responses = data.medication_responses || [];
-        if (responses.length === 0) return;
-
-        var sectionTitle = document.createElement("div");
-        sectionTitle.className = "traj-treatment-title";
-        sectionTitle.textContent = "Treatment Response \u2014 Discuss with your doctor";
-        panel.appendChild(sectionTitle);
-
-        for (var m = 0; m < responses.length; m++) {
-            var resp = responses[m];
-            var medGroup = document.createElement("div");
-            medGroup.className = "med-group";
-
-            var medHeading = document.createElement("div");
-            medHeading.className = "med-group-heading";
-            medHeading.textContent = resp.medication_name + (resp.dosage ? " " + resp.dosage : "");
-            medGroup.appendChild(medHeading);
-
-            var medMetaParts = [];
-            if (resp.confidence != null && typeof formatConfidence === "function") {
-                medMetaParts.push(formatConfidence(resp.confidence));
-            }
-            if (typeof provenanceText === "function") {
-                var medSource = provenanceText(resp.provenance);
-                if (medSource) medMetaParts.push("Source: " + medSource);
-            }
-            if (medMetaParts.length > 0) {
-                var medMeta = document.createElement("div");
-                medMeta.className = "finding-metadata treatment-metadata";
-                medMeta.textContent = medMetaParts.join(" • ");
-                medGroup.appendChild(medMeta);
-            }
-
-            var summaryBox = document.createElement("div");
-            summaryBox.className = "response-summary";
-
-            var row = document.createElement("div");
-            row.className = "response-row";
-
-            // Lab Effectiveness column
-            var labCol = document.createElement("div");
-            labCol.className = "response-col";
-            var labLabel = document.createElement("div");
-            labLabel.className = "response-label";
-            labLabel.textContent = "Lab Effectiveness";
-            labCol.appendChild(labLabel);
-
-            var labs = resp.lab_effectiveness || [];
-            if (labs.length === 0) {
-                var noLab = document.createElement("div");
-                noLab.className = "response-item";
-                noLab.textContent = "No relevant lab data available";
-                labCol.appendChild(noLab);
-            } else {
-                for (var l = 0; l < labs.length; l++) {
-                    var lab = labs[l];
-                    var labItem = document.createElement("div");
-                    var assessment = lab.assessment || "no baseline";
-                    if (assessment === "improved") {
-                        labItem.className = "response-item response-good";
-                        labItem.textContent = "\u2713 " + lab.lab_name;
-                        if (lab.baseline && lab.current) labItem.textContent += " improved " + lab.baseline.value + " \u2192 " + lab.current.value;
-                    } else if (assessment === "stable") {
-                        labItem.className = "response-item response-warn";
-                        labItem.textContent = "\u25cb " + lab.lab_name;
-                        if (lab.current) labItem.textContent += " stable at " + lab.current.value;
-                    } else if (assessment === "worsened") {
-                        labItem.className = "response-item response-bad";
-                        labItem.textContent = "\u25cf " + lab.lab_name;
-                        if (lab.baseline && lab.current) labItem.textContent += " worsened " + lab.baseline.value + " \u2192 " + lab.current.value;
-                    } else {
-                        labItem.className = "response-item";
-                        labItem.textContent = lab.lab_name;
-                        if (lab.current) labItem.textContent += " at " + lab.current.value + " (no baseline)";
-                    }
-
-                    var labMetaParts = [];
-                    if (lab.regression && lab.regression.confidence && typeof formatConfidence === "function") {
-                        labMetaParts.push(formatConfidence(lab.regression.confidence));
-                    }
-                    var sourceParts = [];
-                    if (lab.baseline && lab.baseline.source_file) {
-                        sourceParts.push(
-                            "baseline: " + lab.baseline.source_file
-                            + (lab.baseline.source_page ? ", p." + lab.baseline.source_page : "")
-                        );
-                    }
-                    if (lab.current && lab.current.source_file) {
-                        sourceParts.push(
-                            "current: " + lab.current.source_file
-                            + (lab.current.source_page ? ", p." + lab.current.source_page : "")
-                        );
-                    }
-                    if (sourceParts.length > 0) labMetaParts.push("Source: " + sourceParts.join("; "));
-                    if (labMetaParts.length > 0) {
-                        var labMeta = document.createElement("div");
-                        labMeta.className = "finding-metadata treatment-lab-metadata";
-                        labMeta.textContent = labMetaParts.join(" • ");
-                        labItem.appendChild(labMeta);
-                    }
-                    labCol.appendChild(labItem);
-                }
-            }
-            row.appendChild(labCol);
-
-            // Tolerability column
-            var tolCol = document.createElement("div");
-            tolCol.className = "response-col";
-            var tolLabel = document.createElement("div");
-            tolLabel.className = "response-label";
-            tolLabel.textContent = "Tolerability";
-            tolCol.appendChild(tolLabel);
-
-            var tol = resp.tolerability || {};
-            var totalEps = tol.total_episodes || 0;
-            if (totalEps === 0) {
-                var noEps = document.createElement("div");
-                noEps.className = "response-item response-good";
-                noEps.textContent = "No reported side effects";
-                tolCol.appendChild(noEps);
-            } else {
-                var epsItem = document.createElement("div");
-                epsItem.className = "response-item";
-                epsItem.textContent = totalEps + " reported episode" + (totalEps !== 1 ? "s" : "");
-                tolCol.appendChild(epsItem);
-
-                var breakdown = tol.intensity_breakdown || {};
-                var bParts = [];
-                if (breakdown.high) bParts.push(breakdown.high + " severe");
-                if (breakdown.mid) bParts.push(breakdown.mid + " moderate");
-                if (breakdown.low) bParts.push(breakdown.low + " mild");
-                if (bParts.length > 0) {
-                    var bItem = document.createElement("div");
-                    bItem.className = "response-item";
-                    bItem.textContent = bParts.join(", ");
-                    tolCol.appendChild(bItem);
-                }
-
-                var trend = tol.intensity_trend || "";
-                if (trend && trend !== "no data" && trend !== "insufficient data") {
-                    var trendItem = document.createElement("div");
-                    trendItem.className = trend === "getting worse" ? "response-item response-bad" :
-                        trend === "improving" ? "response-item response-good" : "response-item response-warn";
-                    trendItem.textContent = "Trend: " + trend;
-                    tolCol.appendChild(trendItem);
-                }
-
-                var rating = tol.rating || "unknown";
-                var ratingItem = document.createElement("div");
-                ratingItem.className = rating === "good" ? "response-item response-good" :
-                    rating === "fair" ? "response-item response-warn" :
-                    rating === "poor" ? "response-item response-bad" : "response-item";
-                ratingItem.textContent = "Overall: " + rating + " tolerability";
-                tolCol.appendChild(ratingItem);
-            }
-            row.appendChild(tolCol);
-            summaryBox.appendChild(row);
-
-            // Conversation guide
-            var guide = resp.conversation_guide || {};
-            if (guide.discuss_because) {
-                var guideWrap = document.createElement("div");
-                guideWrap.className = "response-guide";
-                var guideText = document.createElement("div");
-                guideText.className = "response-guide-text";
-                guideText.textContent = guide.discuss_because;
-                guideWrap.appendChild(guideText);
-                summaryBox.appendChild(guideWrap);
-            }
-
-            medGroup.appendChild(summaryBox);
-            panel.appendChild(medGroup);
+        function add(parent, tag, className, text) {
+            var el = document.createElement(tag);
+            el.className = className;
+            if (text) el.textContent = text;
+            parent.appendChild(el);
+            return el;
         }
+
+        function line(parent, name, text, source) {
+            var el = add(parent, "div", "response-item");
+            if (name) add(el, "strong", "response-name", name + ": ");
+            el.appendChild(document.createTextNode(text));
+            if (source) add(el, "div", "finding-metadata treatment-lab-metadata", "Source: " + source);
+        }
+
+        add(panel, "div", "traj-treatment-title", "Your medicines, before and now");
+        add(panel, "div", "response-item", data.about);
+        data.medicines.forEach(function(row) {
+            var group = add(panel, "div", "med-group");
+            add(group, "div", "med-group-heading", (row.name + " " + row.dose).trim());
+            var source = provenanceText(row.provenance);
+            var meta = [formatConfidence(row.confidence), source && "Source: " + source].filter(Boolean).join(" • ");
+            if (meta) add(group, "div", "finding-metadata treatment-metadata", meta);
+
+            var box = add(group, "div", "response-summary");
+            line(box, "", row.since);
+            row.tests.forEach(function(test) {
+                line(box, test.name, [test.text, test.also].filter(Boolean).join(" "), test.source);
+            });
+            if (row.alone) line(box, "", row.alone);
+            if (row.kidneys) line(box, "", row.kidneys);
+            row.felt.forEach(function(felt) { line(box, felt.name, felt.text); });
+            if (row.question) {
+                add(add(box, "div", "response-guide"), "div", "response-guide-text", "Ask your doctor: " + row.question);
+            }
+        });
+        [["The records don't say since when these are taken, so there is no before and now", data.undated],
+         ["No result or entry to set beside", data.nothing],
+         ["You linked these to a medicine that isn't on your list of medicines", data.not_listed]].forEach(function(rest) {
+            if (rest[1].length) add(panel, "div", "response-item", rest[0] + ": " + rest[1].join(", ") + ".");
+        });
     },
 };
 
@@ -1547,7 +1087,7 @@ var InteractionTimeline = {
         if (zones.length === 0) {
             var empty = document.createElement("div");
             empty.className = "traj-empty";
-            empty.textContent = "No overlapping medications with known interactions were found. This is good news!";
+            empty.textContent = "The app's sources name nothing about taking your medicines together. That doesn't mean there is nothing to know.";
             content.appendChild(empty);
             overlay.appendChild(content);
             document.body.appendChild(overlay);
@@ -1867,7 +1407,7 @@ var InteractionTimeline = {
         var descText = zone.duration_days + " days overlap";
         if (zone.symptoms_during && zone.symptoms_during.length > 0) {
             descText += " \u2022 " + zone.symptoms_during.length + " symptom" +
-                (zone.symptoms_during.length > 1 ? "s" : "") + " during period";
+                (zone.symptoms_during.length > 1 ? "s" : "") + " logged with one of the two";
         }
         if (zone.pgx_flags && zone.pgx_flags.length > 0) {
             descText += " \u2022 PGx flag";
@@ -1966,15 +1506,14 @@ var InteractionTimeline = {
             sympH5.style.fontSize = "13px";
             sympH5.style.fontWeight = "600";
             sympH5.style.color = "var(--text-primary)";
-            sympH5.textContent = "Symptoms During Overlap";
+            sympH5.textContent = "Logged in That Time";
             panel.appendChild(sympH5);
 
             for (var si = 0; si < zone.symptoms_during.length; si++) {
                 var symp = zone.symptoms_during[si];
                 var sympDiv = document.createElement("div");
                 sympDiv.className = "interaction-symptom";
-                sympDiv.textContent = symp.symptom_name + " \u2014 " +
-                    symp.intensity + " \u2014 " + symp.episode_date;
+                sympDiv.textContent = symp.symptom_name + " (" + symp.why + "): " + symp.when;
                 panel.appendChild(sympDiv);
             }
         }
@@ -2010,13 +1549,8 @@ var InteractionTimeline = {
         // Doctor discussion guide
         var discuss = document.createElement("div");
         discuss.className = "interaction-discuss";
-        var discussText = "Discuss with your doctor: you are taking " +
-            zone.med_a + " and " + zone.med_b + " simultaneously";
-        if (zone.is_active) {
-            discussText += " and they currently overlap";
-        }
-        discussText += ". Your doctor should review whether this combination is appropriate for your situation.";
-        discuss.textContent = discussText;
+        discuss.textContent = "Ask your doctor: I " + (zone.is_active ? "take " : "took ") + zone.med_a + " and " +
+            zone.med_b + " together. Is there anything we should watch for?";
         panel.appendChild(discuss);
 
         document.body.appendChild(backdrop);

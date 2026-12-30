@@ -1,6 +1,6 @@
 # Where a lab result's range came from
 
-Design, 2026-12-30. Arturo approved approach 1 the same day ("Build with reading"), and it is
+Design, 2026-12-30. The owner approved approach 1 the same day ("Build with reading"), and it is
 built. "What the code does today" below describes the code before it.
 
 ## Why
@@ -108,7 +108,7 @@ are opened. The tests cover what happens to its answer, not the answer itself.
 
 ## Decided while building
 
-The session decided these; Arturo has not reviewed them.
+The session decided these; the owner has not reviewed them.
 
 - The approved text checked only that each number stands somewhere in the text. The review showed
   that an ordinary letter with ages, doses and room numbers let 21 of the table's 76 ranges pass, so
@@ -121,8 +121,8 @@ The session decided these; Arturo has not reviewed them.
   with a range and no result can be folded into its result, and its range goes with it, as before.
 - "None" as a microscopy finding ("Hyaline casts: None /lpf, 0-2") stays a result beside a range. A
   printed range would otherwise have turned it into a blank, and the app's own range already did.
-  Without a unit, a range that starts above zero still makes "None" a blank. The cost: a missing
-  number that a model answers with "None", beside "<3.0" and no unit, shows as "None".
+  Without a unit, that holds only for what a microscope counts from zero (cells, casts, crystals,
+  bacteria). "LDL None <100" is a blank, so it can't stand as the newest result and hide an older one.
 - Text for the cloud reader is cut at a line's end or a space when one is near, so numbers are
   rarely cut in two. The longest documents can need one more call.
 - The Labs page does not show the field yet.

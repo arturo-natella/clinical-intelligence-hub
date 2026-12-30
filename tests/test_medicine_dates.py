@@ -12,11 +12,11 @@ from docx import Document
 
 from src.analysis.gemini_fallback import GeminiFallback
 from src.analysis.interaction_timeline import InteractionTimelineAnalyzer
-from src.analysis.treatment_response import TreatmentResponseAnalyzer
 from src.extraction.fhir_parser import FHIRParser
 from src.extraction.text_extractor import TextExtractor
 from src.models import Medication, PatientProfile, Provenance
 from src.report.builder import ReportBuilder
+from src.report.treatment_response import compare
 from src.ui import app as ui
 
 
@@ -112,6 +112,24 @@ def test_the_timeline_page_and_the_report_call_it_a_change(monkeypatch):
     assert "Changed Metformin 1000mg, before that 500mg" in said and "Started Metformin 500mg" in said
 
 
+def test_the_timeline_page_and_the_report_say_when_a_medicine_was_stopped(monkeypatch):
+    """A week of prednisone stood there as started and never as stopped."""
+    course = [*CHANGED, {"name": "Prednisone", "dosage": "40mg", "start_date": "2026-11-08", "end_date": "2026-11-15", "status": "discontinued"}]
+    monkeypatch.setattr(ui, "_profile_data", {"clinical_timeline": {"medications": course}})
+    events = ui.app.test_client().get("/api/timeline").get_json()
+    assert [(event["date"], event["title"], event["detail"]) for event in events if "Prednisone" in event["title"]] == [
+        ("2026-11-15", "Stopped Prednisone", "40mg"), ("2026-11-08", "Started Prednisone", "40mg")]
+    assert len(events) == 4, "a changed dose is no stop"
+    running = {"name": "Lisinopril", "dosage": "20mg", "start_date": "2026-01-05", "end_date": "2026-07-05", "status": "active"}
+    builder, profile = ReportBuilder(), PatientProfile()
+    profile.clinical_timeline.medications = [
+        Medication(**m, provenance=Provenance(source_file="note.pdf")) for m in [*course, running]]
+    builder._doc = Document()
+    builder._section_2_health_timeline(profile.clinical_timeline)
+    rows = [[cell.text for cell in row.cells] for table in builder._doc.tables for row in table.rows]
+    assert [row[:3] for row in rows if "Stopped" in row[2]] == [["2026-11-15", "Medication", "Stopped Prednisone 40mg"]]
+
+
 def test_two_medicines_taken_together_are_one_stretch_whatever_the_dose():
     other = {"name": "Lisinopril", "start_date": "2025-01-01", "status": "active"}
     zones = InteractionTimelineAnalyzer().analyze([*CHANGED, other], [], [], [])["overlap_zones"]
@@ -126,8 +144,8 @@ def test_a_medicine_stopped_on_an_unknown_day_is_not_said_to_be_taken_now():
 def test_the_treatment_section_speaks_of_the_current_dose_and_of_linked_symptoms():
     labs = [{"name": "HbA1c", "value": value, "unit": "%", "test_date": day} for day, value in (("2026-03-01", 9.1), ("2026-12-01", 8.2))]
     symptoms = [{"symptom_name": "Nausea", "episodes": [{"episode_date": "2026-05-01", "intensity": "mid", "linked_medication_id": "Metformin"}]}]
-    response, = TreatmentResponseAnalyzer().analyze(CHANGED, labs, symptoms, [])["medication_responses"]
-    assert response["dosage"] == "1000mg" and response["lab_effectiveness"][0]["baseline"]["value"] == 9.1
+    row, = compare({"medications": CHANGED, "labs": labs, "symptoms": symptoms})["medicines"]
+    assert row["dose"] == "1000mg" and row["tests"][0]["text"].startswith("9.1 % (Mar 1, 2026) before")
 
     builder, profile = ReportBuilder(), PatientProfile.model_validate({"clinical_timeline": {
         "medications": [{**m, "provenance": {"source_file": "note.pdf"}} for m in CHANGED], "symptoms": symptoms,
@@ -135,5 +153,5 @@ def test_the_treatment_section_speaks_of_the_current_dose_and_of_linked_symptoms
     builder._doc = Document()
     builder._section_4b_treatment_response(profile.clinical_timeline)
     said = "\n".join(paragraph.text for paragraph in builder._doc.paragraphs)
-    assert "1 symptom entry linked to Metformin." in said and "No symptoms linked" not in said and "500mg" not in said
-    assert "working well" not in said
+    assert "Metformin 1000mg\nAt this dose since Apr 2026, before that 500mg." in said
+    assert "Nausea, linked by you: May 1, 2026, moderate" in said and "working well" not in said

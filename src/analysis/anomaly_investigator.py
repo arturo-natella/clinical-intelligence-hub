@@ -11,7 +11,7 @@ Key features:
   - Detects direction reversals (improving trend that suddenly worsens)
   - Configurable investigation windows per lab type (7–90 days)
   - Aggregates events from multiple clinical sources with provenance
-  - Generates plain-language correlation summaries for doctor discussions
+  - Says in plain words what the records hold from that time, without naming a reason
 
 Results feed into:
   - Trajectories overlay (pulsing anomaly indicators)
@@ -20,10 +20,13 @@ Results feed into:
 
 import logging
 import math
+import re
 from datetime import date, datetime, timedelta
 from typing import Optional
 
-from src.standardization.record_categories import lab_has_result
+from src.analysis.text_match import tells_of_family_or_past
+from src.models import is_negated_status
+from src.standardization.record_categories import lab_has_result, matches_test, number_text
 
 logger = logging.getLogger("CIH-AnomalyInvestigator")
 
@@ -36,7 +39,9 @@ logger = logging.getLogger("CIH-AnomalyInvestigator")
 
 INVESTIGATION_WINDOWS = {
     "hba1c": 90, "hemoglobin a1c": 90,       # 3-month glycation window
+    "average glucose": 90,                    # worked out from the HbA1c
     "glucose": 7, "fasting glucose": 7,       # point-in-time, 1 week context
+    "blood sugar": 7,
     "crp": 14, "c-reactive protein": 14,      # acute phase, 2 weeks
     "tsh": 60,                                # thyroid is slow-moving
     "egfr": 60, "creatinine": 60,             # kidney changes over weeks
@@ -53,8 +58,8 @@ MIN_DEVIATION_PCT = 5
 
 class AnomalyInvestigator:
     """
-    Detects anomalous lab data points and investigates causal events
-    in the preceding clinical timeline.
+    Finds lab results away from the line through the others, and gathers what the
+    records hold from the time before.
     """
 
     # ── Anomaly Detection ─────────────────────────────────────
@@ -156,7 +161,7 @@ class AnomalyInvestigator:
             return []
 
         # Get reference range for direction context
-        ref_range = trajectory.get("reference_range", {})
+        ref_range = trajectory.get("reference_range") or {}
         trend_direction = trend.get("direction", "stable")
 
         anomalies = []
@@ -321,7 +326,7 @@ class AnomalyInvestigator:
         )
 
         # Gather events
-        timeline = profile_data.get("clinical_timeline", {})
+        timeline = profile_data.get("clinical_timeline") or {}
 
         medical_records = self._gather_medical_records(
             timeline, window_start, anom_date
@@ -338,8 +343,8 @@ class AnomalyInvestigator:
 
         # Build correlation summary
         correlation_summary = self._build_correlation_summary(
-            anomaly_info, test_name, window_days,
-            medical_records, medication_changes, symptom_reports
+            anomaly_info, window_days, medical_records, medication_changes, symptom_reports,
+            *self._taken_then(timeline, window_start, anom_date, test_name)
         )
 
         return {
@@ -366,11 +371,14 @@ class AnomalyInvestigator:
         if key in INVESTIGATION_WINDOWS:
             return INVESTIGATION_WINDOWS[key]
 
-        # Partial match
+        # The same test under another name: "Hgb A1c"
         for wk, wv in INVESTIGATION_WINDOWS.items():
-            if wk == "default":
-                continue
-            if wk in key or key in wk:
+            if wk != "default" and matches_test({"name": test_name}, wk):
+                return wv
+
+        # Whole words only: "fasting" holds the letters of AST, "cobalt" those of ALT
+        for wk, wv in INVESTIGATION_WINDOWS.items():
+            if wk != "default" and (re.search(rf"\b{re.escape(wk)}\b", key) or re.search(rf"\b{re.escape(key)}\b", wk)):
                 return wv
 
         return INVESTIGATION_WINDOWS["default"]
@@ -378,13 +386,13 @@ class AnomalyInvestigator:
     def _find_anomaly_info(
         self, anom_date: date, test_name: str, profile_data: dict
     ) -> dict:
-        """Find the anomaly value and compute expected from regression."""
-        timeline = profile_data.get("clinical_timeline", {})
-        labs = timeline.get("labs", [])
+        """The result of that day, with its unit."""
+        timeline = profile_data.get("clinical_timeline") or {}
+        labs = timeline.get("labs") or []
 
         # Find the matching lab result
         key = test_name.lower().strip()
-        actual_value = None
+        actual_value, unit = None, ""
         for lab in labs:
             lab_name = (lab.get("name") or lab.get("test_name") or "").strip()
             if lab_name.lower() != key:
@@ -397,72 +405,56 @@ class AnomalyInvestigator:
                     value if value is not None else lab.get("value_text")
                 )
                 if actual_value is not None:
+                    unit = str(lab.get("unit") or "").strip()
                     break
 
         return {
             "date": anom_date.isoformat(),
             "value": actual_value,
+            "unit": unit,
             "test_name": test_name,
         }
 
     def _gather_medical_records(
         self, timeline: dict, window_start: date, window_end: date
     ) -> list:
-        """Gather diagnoses and procedures within the window."""
+        """Diagnoses, procedures, scans, visits and hospital stays within the window. What was ruled out is
+        no diagnosis, and "Family history of diabetes" is nothing that happened then."""
+        from src.report.one_axis import is_hospital, scan_name
+
         records = []
 
-        # Diagnoses
-        for dx in timeline.get("diagnoses", []):
-            dx_date = self._parse_date(
-                dx.get("date_diagnosed") or dx.get("date")
-            )
-            if not dx_date:
-                continue
-            if window_start <= dx_date <= window_end:
-                provenance = {}
-                if dx.get("source_file"):
-                    provenance["source_file"] = dx["source_file"]
-                if dx.get("source_page"):
-                    provenance["source_page"] = dx["source_page"]
-                if dx.get("provider"):
-                    provenance["provider"] = dx["provider"]
-
+        def add(kind, day, name, more, entry):
+            day = self._parse_date(day)
+            if name and day and window_start <= day <= window_end:
+                # The page the entry comes from; older records hold it beside the other fields
+                held = {"provider": entry.get("diagnosing_provider"), **entry, **(entry.get("provenance") or {})}
                 records.append({
-                    "date": dx_date.isoformat(),
-                    "title": "Diagnosis: " + (dx.get("name") or "Unknown"),
-                    "description": (
-                        (dx.get("name") or "Unknown condition") +
-                        (" — " + dx.get("icd10") if dx.get("icd10") else "") +
-                        (" (severity: " + dx.get("severity") + ")" if dx.get("severity") else "")
-                    ),
-                    "event_type": "diagnosis",
-                    "provenance": provenance,
+                    "date": day.isoformat(), "title": f"{kind}: {name}", "description": f"{name}{more}",
+                    "event_type": kind.lower(),
+                    "provenance": {key: held[key] for key in ("source_file", "source_page", "provider") if held.get(key)},
                 })
 
-        # Procedures
-        for proc in timeline.get("procedures", []):
-            proc_date = self._parse_date(proc.get("procedure_date"))
-            if not proc_date:
-                continue
-            if window_start <= proc_date <= window_end:
-                provenance = {}
-                if proc.get("source_file"):
-                    provenance["source_file"] = proc["source_file"]
-                if proc.get("source_page"):
-                    provenance["source_page"] = proc["source_page"]
-                if proc.get("provider"):
-                    provenance["provider"] = proc["provider"]
+        for dx in timeline.get("diagnoses") or []:
+            name, status = dx.get("name"), str(dx.get("status") or "").strip()
+            if not is_negated_status(status, name) and not tells_of_family_or_past(name):
+                usual = status.lower() in ("", "active", "current", "chronic")
+                add("Diagnosis", dx.get("date_diagnosed") or dx.get("date"), name, "" if usual else f" ({status.lower()})", dx)
 
-                records.append({
-                    "date": proc_date.isoformat(),
-                    "title": "Procedure: " + (proc.get("name") or "Unknown"),
-                    "description": (
-                        (proc.get("name") or "Unknown procedure") +
-                        (" — " + proc.get("notes") if proc.get("notes") else "")
-                    ),
-                    "event_type": "procedure",
-                    "provenance": provenance,
-                })
+        for proc in timeline.get("procedures") or []:
+            add("Procedure", proc.get("procedure_date"), proc.get("name"),
+                f" \u2014 {proc['outcome']}" if proc.get("outcome") else "", proc)
+
+        def short(text):
+            text = " ".join(str(text or "").split())
+            return text if len(text) <= 160 else text[:157].rstrip() + "…"
+
+        for study in timeline.get("imaging") or []:
+            said = short(study.get("description"))
+            add("Scan", study.get("study_date"), scan_name(study), f": {said}" if said else "", study)
+
+        for note in timeline.get("notes") or []:
+            add("Hospital" if is_hospital(note) else "Visit", note.get("note_date"), short(note.get("summary")), "", note)
 
         # Sort by date
         records.sort(key=lambda r: r["date"])
@@ -471,83 +463,44 @@ class AnomalyInvestigator:
     def _gather_medication_changes(
         self, timeline: dict, window_start: date, window_end: date
     ) -> list:
-        """Find medication starts, stops, and dose changes within the window."""
-        changes = []
+        """Every start, stop and change of dose within the window, in the words of the app's chart."""
+        from src.report.one_axis import _day, _key
 
-        for med in timeline.get("medications", []):
-            med_name = med.get("name") or "Unknown medication"
+        def source(names, day):
+            """The page that gives this day for this medicine."""
+            for med in timeline.get("medications") or []:
+                if names & {_key(med.get("name")), _key(med.get("generic_name"))} and day in (
+                        _day(med.get("start_date")), _day(med.get("end_date"))):
+                    found = med.get("provenance") or {}
+                    return {key: found[key] for key in ("source_file", "source_page") if found.get(key)}
+            return {}
 
-            # Check start_date
-            start_date = self._parse_date(med.get("start_date"))
-            if start_date and window_start <= start_date <= window_end:
-                provenance = {}
-                if med.get("source_file"):
-                    provenance["source_file"] = med["source_file"]
-                if med.get("source_page"):
-                    provenance["source_page"] = med["source_page"]
-                if med.get("prescriber"):
-                    provenance["prescriber"] = med["prescriber"]
+        found, loose = self._medicines_now(timeline, window_end)
+        changes = [(med, day, text) for med in found for day, text, _ in med["changes"]]
+        changes += [(med, day, f"{med['name']} stopped") for med in loose for day in self._stops(timeline, med)]
+        return sorted(({"date": day.isoformat(), "medication": med["name"], "detail": text,
+                        "provenance": source(med["known_as"], day)}
+                       for med, day, text in changes if window_start <= day <= window_end),
+                      key=lambda change: change["date"])
 
-                changes.append({
-                    "date": start_date.isoformat(),
-                    "medication": med_name,
-                    "change_type": "started",
-                    "detail": (
-                        "Started " + med_name +
-                        (" " + med.get("dose", "") if med.get("dose") else "") +
-                        (" " + med.get("frequency", "") if med.get("frequency") else "") +
-                        (" — " + med.get("reason", "") if med.get("reason") else "")
-                    ),
-                    "provenance": provenance,
-                })
+    @staticmethod
+    def _medicines_now(timeline: dict, day: date) -> tuple:
+        """The medicines with and without a date, as the records know them today.
 
-            # Check end_date (discontinuation)
-            end_date = self._parse_date(med.get("end_date"))
-            if end_date and window_start <= end_date <= window_end:
-                provenance = {}
-                if med.get("source_file"):
-                    provenance["source_file"] = med["source_file"]
-                if med.get("source_page"):
-                    provenance["source_page"] = med["source_page"]
-                if med.get("prescriber"):
-                    provenance["prescriber"] = med["prescriber"]
+        As of the day of an old result, one that began later would count as one without a date.
+        """
+        from src.report.one_axis import _medicines
 
-                changes.append({
-                    "date": end_date.isoformat(),
-                    "medication": med_name,
-                    "change_type": "stopped",
-                    "detail": (
-                        "Stopped " + med_name +
-                        (" — " + med.get("reason", "") if med.get("reason") else "")
-                    ),
-                    "provenance": provenance,
-                })
+        dated, _, loose = _medicines(timeline, max(day, date.today()))
+        return dated, loose
 
-            # Check dose_changes if present
-            for dc in med.get("dose_changes", []):
-                dc_date = self._parse_date(dc.get("date"))
-                if dc_date and window_start <= dc_date <= window_end:
-                    provenance = {}
-                    if dc.get("source_file"):
-                        provenance["source_file"] = dc["source_file"]
-                    if dc.get("source_page"):
-                        provenance["source_page"] = dc["source_page"]
+    @staticmethod
+    def _stops(timeline: dict, med: dict) -> list:
+        """The days on which a medicine was stopped whose start isn't in the records."""
+        from src.report.one_axis import _day, _key
 
-                    changes.append({
-                        "date": dc_date.isoformat(),
-                        "medication": med_name,
-                        "change_type": "dose_changed",
-                        "detail": (
-                            med_name + " dose changed" +
-                            (" from " + str(dc.get("from_dose", "")) if dc.get("from_dose") else "") +
-                            (" to " + str(dc.get("to_dose", "")) if dc.get("to_dose") else "") +
-                            (" — " + dc.get("reason", "") if dc.get("reason") else "")
-                        ),
-                        "provenance": provenance,
-                    })
-
-        changes.sort(key=lambda c: c["date"])
-        return changes
+        return [day for row in timeline.get("medications") or []
+                if med["known_as"] & {_key(row.get("name")), _key(row.get("generic_name"))} and (day := _day(row.get("end_date")))]
 
     def _gather_symptom_reports(
         self, timeline: dict, window_start: date, window_end: date
@@ -555,10 +508,10 @@ class AnomalyInvestigator:
         """Find symptom episodes within the window."""
         reports = []
 
-        for symptom in timeline.get("symptoms", []):
+        for symptom in timeline.get("symptoms") or []:
             symptom_name = symptom.get("symptom_name") or "Unknown symptom"
 
-            for episode in symptom.get("episodes", []):
+            for episode in symptom.get("episodes") or []:
                 ep_date = self._parse_date(episode.get("episode_date"))
                 if not ep_date:
                     continue
@@ -574,85 +527,53 @@ class AnomalyInvestigator:
         reports.sort(key=lambda r: r["date"])
         return reports
 
-    def _build_correlation_summary(
-        self,
-        anomaly_info: dict,
-        test_name: str,
-        window_days: int,
-        medical_records: list,
-        medication_changes: list,
-        symptom_reports: list,
-    ) -> dict:
-        """
-        Generate a plain-language correlation summary suitable for
-        discussing with a doctor.
-        """
-        value = anomaly_info.get("value")
-        value_str = str(value) if value is not None else "an unexpected level"
+    def _taken_then(self, timeline: dict, window_start: date, day: date, test_name: str) -> tuple:
+        """Of the medicines the app's list names for this test: those taken on that day, and those that may have been."""
+        from src.report.one_axis import _acts_on
 
-        total_events = len(medical_records) + len(medication_changes) + len(symptom_reports)
+        dated, loose = self._medicines_now(timeline, day)
+        return ([med["name"] for med in dated if _acts_on(med, test_name)
+                 and any(start <= day and (end is None or day <= end) for start, end, _ in med["periods"])],
+                [med["name"] for med in loose if _acts_on(med, test_name)
+                 and max(self._stops(timeline, med), default=day) >= window_start])
 
-        if total_events == 0:
+    @staticmethod
+    def _build_correlation_summary(anomaly_info: dict, window_days: int, medical_records: list, medication_changes: list,
+                                   symptom_reports: list, taken: list, undated: list) -> dict:
+        """What the records hold from the time before, and one question for the doctor. It names no reason."""
+        from src.report.one_axis import _full, _listing
+
+        test, day = anomaly_info["test_name"], _full(date.fromisoformat(anomaly_info["date"]))
+        value = "" if anomaly_info.get("value") is None else (
+            f" of {number_text(anomaly_info['value'])} {anomaly_info.get('unit') or ''}".rstrip())
+        kinds = {kind: [entry for entry in medical_records if entry["event_type"] in names] for kind, names in (
+            ("diagnosis", ("diagnosis",)), ("procedure", ("procedure",)), ("scan", ("scan",)), ("visit", ("visit", "hospital")))}
+        counts = [f"{len(found)} {one if len(found) == 1 else many}" for found, one, many in (
+            (kinds["diagnosis"], "diagnosis", "diagnoses"), (kinds["procedure"], "procedure", "procedures"),
+            (kinds["scan"], "scan or X-ray", "scans or X-rays"),
+            (kinds["visit"], "visit or hospital stay", "visits or hospital stays"),
+            (medication_changes, "change of medicine", "changes of medicine"),
+            (symptom_reports, "entry in your symptom log", "entries in your symptom log")) if found]
+        about = f"Your {test}{value} on {day} lies away from the line through your results. In the {window_days} days before, "
+        noticed = f"I noticed that my {test}{value} ({day}) is away from my other results"
+        also = (f" You were taking {_listing(taken)} then, which the app's list names for this test." if taken else "") + (
+            f" When {_listing(undated)} {'was' if len(undated) == 1 else 'were'} started isn't in your records."
+            if undated else "")
+        if not counts:
             return {
-                "discuss_because": (
-                    "Your " + test_name + " showed an unexpected value of " +
-                    value_str + ". No recorded events were found in the " +
-                    str(window_days) + " days before this test. "
-                    "Discuss with your doctor whether unreported changes "
-                    "(diet, stress, missed doses) could explain this result."
-                ),
-                "how_to_bring_up": (
-                    "I noticed my " + test_name + " result of " + value_str +
-                    " was different from what we expected. I couldn't find "
-                    "anything obvious that changed. Can we discuss what "
-                    "might have caused this?"
-                ),
+                "discuss_because": about + "the app finds no diagnosis, no procedure, no scan, no visit, no change of medicine "
+                                   f"and no entry in your symptom log.{also} What isn't in your records, like a missed dose, a change of diet or an "
+                                   "infection, is worth telling your doctor.",
+                "how_to_bring_up": noticed + (f". I was taking {_listing(taken)} then. Could that have to do with it, and should "
+                                              "it be checked again?" if taken else
+                                              ", and I don't know of anything that changed. Should it be checked again?"),
             }
-
-        # Build event summary text
-        event_parts = []
-        if medical_records:
-            record_names = [r["title"] for r in medical_records[:3]]
-            event_parts.append(
-                str(len(medical_records)) + " medical record(s): " +
-                ", ".join(record_names)
-            )
-        if medication_changes:
-            change_descs = [c["detail"] for c in medication_changes[:3]]
-            event_parts.append(
-                str(len(medication_changes)) + " medication change(s): " +
-                ", ".join(change_descs)
-            )
-        if symptom_reports:
-            symptom_names = list(set(
-                s["symptom_name"] for s in symptom_reports
-            ))[:3]
-            event_parts.append(
-                str(len(symptom_reports)) + " symptom report(s): " +
-                ", ".join(symptom_names)
-            )
-
-        events_text = "; ".join(event_parts)
-
-        discuss_because = (
-            "Your " + test_name + " showed an unexpected value of " +
-            value_str + ". During the " + str(window_days) +
-            " days before this test, your records show: " +
-            events_text + ". Discuss with your doctor to determine "
-            "whether these events explain the change."
-        )
-
-        how_to_bring_up = (
-            "I noticed my " + test_name + " result of " + value_str +
-            " was different from what we expected. In the " +
-            str(window_days) + " days before, there were " +
-            str(total_events) + " recorded events. Can we review "
-            "whether any of these could explain the change?"
-        )
-
+        held = ", ".join(counts[:-1]) + (" and " if counts[1:] else "") + counts[-1]
+        only_one = len(medical_records) + len(medication_changes) + len(symptom_reports) == 1
+        first = f"{'it' if only_one else 'they'} came first doesn't mean that {'it is' if only_one else 'they are'}"
         return {
-            "discuss_because": discuss_because,
-            "how_to_bring_up": how_to_bring_up,
+            "discuss_because": about + f"the app finds {held}. That {first} the reason.{also}",
+            "how_to_bring_up": noticed + f". Could anything in the {window_days} days before have to do with it?",
         }
 
     def _empty_investigation(self, anomaly_date: str, test_name: str) -> dict:
@@ -667,8 +588,8 @@ class AnomalyInvestigator:
             },
             "event_count": 0,
             "correlation_summary": {
-                "discuss_because": "Unable to investigate this anomaly.",
-                "how_to_bring_up": "I had an unexpected lab result but need help understanding it.",
+                "discuss_because": "The day of this result couldn't be read.",
+                "how_to_bring_up": f"I have a question about one of my {test_name} results.",
             },
         }
 

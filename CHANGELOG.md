@@ -25,6 +25,8 @@ the record, medicines started, stopped or changed in dose, what the person
 wrote down, checks looked for and not found (each with a source), and three
 questions. The app suggests the starting day and the person can change it.
 - It prints measured facts only: no cause, no rating, no diagnosis.
+- A result the records mark as critical stands first, with its mark, its day
+  and the same "call your doctor today" note as on the other pages.
 - Nothing leaves the machine and no model is called.
 
 #### Deep Analysis dashboard card

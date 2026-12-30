@@ -118,6 +118,11 @@ var LabResults = {
     _DASHES: ["-", "--", "---", "–", "—", ".", "..", "...", "?", "??"],
     _HIGH_FLAGS: ["high", "h", "hh", "critical high", "high critical", "elevated", "↑", "▲"],
     _LOW_FLAGS: ["low", "l", "ll", "critical low", "low critical", "↓", "▼"],
+    _CRITICAL_FLAGS: {
+        "hh": "CRITICAL HIGH", "critical high": "CRITICAL HIGH", "high critical": "CRITICAL HIGH",
+        "ll": "CRITICAL LOW", "critical low": "CRITICAL LOW", "low critical": "CRITICAL LOW",
+        "crit": "CRITICAL", "critical": "CRITICAL", "aa": "CRITICALLY ABNORMAL"
+    },
     _BLANK_TEXTS: ["null", "na", "n a", "not applicable", "unknown", "tbd"],
 
     _numberText: function(value) {
@@ -210,12 +215,18 @@ var LabResults = {
         return !!key && LabResults._NOT_FLAGGED.indexOf(key) === -1;
     },
 
+    // What a microscope counts, where "None" is an answer. Kept the same in record_categories.py.
+    _COUNTED: new RegExp("\\b(?:cells?|casts?|crystals?|bacteria|yeasts?|mucus|epithelial|rbcs?|wbcs?|" +
+        "erythrocytes?|leukocytes?|trichomonas|parasites?|ova|sperm\\w*)\\b", "i"),
+
     // A test reported as a number: its unit is no count per field, or without a unit it has a
-    // range that starts above zero. "Crystals None 0-1" is a finding, "INR None 0.8-1.1" a blank.
+    // range and isn't counted from zero under a microscope. "Crystals None 0-1" is a finding,
+    // "LDL None <100" and "INR None 0.8-1.1" are blanks.
     _measured: function(lab) {
         var unit = LabResults._text(lab.unit).toLowerCase();
         if (unit) return !/hpf|lpf|field/.test(unit);
-        return !!lab.reference_low;
+        if (lab.reference_low == null && lab.reference_high == null) return false;
+        return !!lab.reference_low || !LabResults._COUNTED.test(LabResults._text(lab.name || lab.test_name));
     },
 
     // The result text, or "" for a blank written as text: "null", "-", or
@@ -297,16 +308,35 @@ var LabResults = {
         return LabResults._text(lab.name || lab.test_name).toLowerCase().replace(/[^a-z0-9]/g, "");
     },
 
-    // Entries sorted newest first; the newest with a result, else the newest.
+    // The day that puts results in order: "" without one, and for one still to
+    // come, which was misread. No such entry passes for the newest.
+    resultDay: function(lab) {
+        var now = new Date(), two = function(n) { return (n < 10 ? "0" : "") + n; };
+        var today = now.getFullYear() + "-" + two(now.getMonth() + 1) + "-" + two(now.getDate());
+        var day = (lab && lab.test_date) || "";
+        return day.slice(0, 10) > today ? "" : day;
+    },
+
+    // The one the server calls the newest: it knows the medicines, and whose range stands in for a missing one.
+    // Without its word, entries sorted newest first: the newest with a result, else the newest.
     // On one day an entry's own result comes before one listed with
-    // procedures, and a flagged one before an unflagged one.
+    // procedures, one marked critical before any other, a flagged one before an
+    // unflagged one, and one outside its range before one inside it.
     newestWithResult: function(entries) {
         var best = null, bestRank = -1;
         for (var i = 0; i < entries.length; i++) {
             var lab = entries[i];
+            if (lab.newest) return lab;
+        }
+        for (i = 0; i < entries.length; i++) {
+            lab = entries[i];
             if (!LabResults.hasResult(lab)) continue;
-            if (best && (lab.test_date || "") !== (best.test_date || "")) break;
-            var rank = (LabResults.hasResult(lab, false) ? 2 : 0) + (LabResults.isFlagged(LabResults.labFlag(lab)) ? 1 : 0);
+            if (best && LabResults.resultDay(lab) !== LabResults.resultDay(best)) break;
+            var number = LabResults.trendNumber(lab), flag = LabResults.labFlag(lab);
+            var outside = lab.outside || number != null && (lab.reference_low != null && number < lab.reference_low
+                || lab.reference_high != null && number > lab.reference_high);
+            var rank = (LabResults.hasResult(lab, false) ? 8 : 0) + (LabResults.isCritical(flag) ? 4 : 0)
+                + (LabResults.isFlagged(flag) ? 2 : 0) + (outside ? 1 : 0);
             if (rank > bestRank) { best = lab; bestRank = rank; }
         }
         return best || (entries.length ? entries[0] : null);
@@ -329,20 +359,28 @@ var LabResults = {
         return LabResults.unitKey(a) === LabResults.unitKey(b);
     },
 
-    // Two results a trend can compare: plain numbers, one unit, two days.
+    // Two results a trend can compare: plain numbers, one unit, two known days.
     comparable: function(a, b) {
         return !!a && !!b && LabResults.trendNumber(a) != null && LabResults.trendNumber(b) != null
-            && LabResults.sameUnit(a, b) && !!a.test_date && !!b.test_date && a.test_date !== b.test_date;
+            && LabResults.sameUnit(a, b) && !!LabResults.resultDay(a) && !!LabResults.resultDay(b) && a.test_date !== b.test_date;
     },
 
     // A missing flag is never shown as "Normal": the record did not say so.
     flagText: function(flag, hasResult) {
         var shown = LabResults.labFlag({flag: flag}), key = LabResults.flagKey(flag);
         if (!shown) return hasResult ? "Not flagged" : "";
+        if (Object.prototype.hasOwnProperty.call(LabResults._CRITICAL_FLAGS, key)) return LabResults._CRITICAL_FLAGS[key];
         if (LabResults._HIGH_FLAGS.indexOf(key) !== -1) return "HIGH";
         if (LabResults._LOW_FLAGS.indexOf(key) !== -1) return "LOW";
         if (LabResults._NORMAL_LABELS.indexOf(key) !== -1) return "Normal";
         return shown;
+    },
+
+    // Whether the record marks a result as critical: "HH", "Critical", "Panic low". The server writes out the
+    // other ways labs have, like "CL" and "Alert high", and leaves a "C" that means something else.
+    isCritical: function(flag) {
+        return LabResults.isFlagged(flag) && /\b(critical|critically|panic)\b/i.test(LabResults.flagText(flag, false))
+            && !/\b(not|non)\b/i.test(flag);
     },
 
     // "Not flagged" only for an entry's own result: an outcome copied from a

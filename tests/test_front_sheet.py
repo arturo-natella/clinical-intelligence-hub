@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, timedelta
 import io
 from pathlib import Path
 import pytest
@@ -845,7 +845,10 @@ def test_a_range_the_app_filled_in_on_opening_is_not_told_as_the_records(monkeyp
         _lab("Zonulin", 60, "2025-10-01", 0, 50, unit="ng/mL")]}})
     assert profile["clinical_timeline"]["labs"][0]["reference_high"] == 100, "the load step fills the range in"
     text = _built(labs=profile["clinical_timeline"]["labs"])
-    assert _lines(text, _APPS) == ["Glucose: 105 mg/dL."]
+    assert _section(text, _APPS) == {
+        "heading": _APPS, "lines": [{"text": "Glucose: 105 mg/dL.", "mark": None, "source": None}],
+        "note": "The app filled these ranges in from its own table, so nothing is measured against them.",
+        "urgent": False}
     assert _LISTED not in _headings(text)
     assert _lines(text, _AWAY) == ["Potassium: 5.4, range 3.5 to 5.1 mEq/L, first result on file.",
                                    "Zonulin: 60, range 0 to 50 ng/mL, first result on file."]
@@ -857,7 +860,7 @@ def test_the_apps_range_is_recognized_however_it_is_stored(low, high):
     assert _section(_built(labs=[lab]), _OWN) == {
         "heading": _OWN, "lines": [{"text": "Glucose: 105 mg/dL.", "mark": None, "source": None}],
         "note": "The range stored with each of these is the same as the app's own table, "
-                "so the app cannot tell if the record printed it."}
+                "so the app cannot tell if the record printed it.", "urgent": False}
     # By its code when it has one, whatever its name.
     coded = {**lab, "name": "GLU", "loinc_code": "2345-7"}
     assert _lines(_built(labs=[coded]), _OWN) == ["GLU: 105 mg/dL."]
@@ -1454,6 +1457,225 @@ def test_a_dose_that_is_only_spaces_is_no_dose():
     assert _lines(_built(medications=[med]), "Medicines")[0] == "Metformin 500 mg: started October 5, 2025"
 
 
+# Results marked critical. What to do about one goes by the real date, so these are dated from today.
+
+_CRITICAL = "Marked critical in the records"
+
+
+def _ago(days):
+    return (date.today() - timedelta(days=days)).isoformat()
+
+
+def _on(days):
+    return slv.day_text(_ago(days))
+
+
+def _potassium(value, day, flag="", low=3.5, high=5.1, **fields):
+    return {**_lab("Potassium", value, day, low, high, "mmol/L", flag), **fields}
+
+
+def _inr(value, day, flag):
+    return _lab("INR", value, day, 0.8, 1.1, None, flag)
+
+
+_WARFARIN = [_med("Warfarin", dosage="5 mg", status="active", start_date=_ago(400))]
+_FALLING = [_potassium(8.0, _ago(60), "Critical"), _potassium(7.6, _ago(30), "Critical"), _potassium(7.0, _ago(5), "Critical")]
+_MISREAD = [_potassium(4.3, "2062-11-02"), _potassium(4.4, _ago(200)), _potassium(7.5, _ago(5), "Critical")]
+_INRS = [_inr(2.5, _ago(60), "High"), _inr(6.8, _ago(5), "Critical")]
+_OVER_8 = [_potassium(4.3, _ago(200)), _potassium(None, _ago(5), "Critical", value_text=">8.0")]
+
+
+def _now_sheet(since=None, **timeline):
+    text = slv.as_text(slv.front_sheet({"clinical_timeline": timeline}, since or _ago(90)), [])
+    _no_banned_words(text)
+    return text
+
+
+def _only_critical(text, *lines):
+    """The critical section stands first and holds these lines, and no other section but Medicines is there."""
+    assert [s["heading"] for s in text["sections"]] == [_CRITICAL, "Medicines"]
+    assert _lines(text, _CRITICAL) == list(lines)
+
+
+@pytest.mark.parametrize("labs, medicines, line", [
+    (_FALLING, [], "Potassium: 7.6 (marked Critical) → 7, range 3.5 to 5.1 mmol/L. Marked Critical in the records. "
+                   f"Result dated {_on(5)}. Three results in a row, each lower: 8, 7.6, 7."),
+    (_MISREAD, [], "Potassium: 4.4 → 7.5, range 3.5 to 5.1 mmol/L. Marked Critical in the records. "
+                   f"Result dated {_on(5)}."),
+    (_INRS, _WARFARIN, f"INR: 6.8 on {_on(5)}, marked Critical in the records."),
+    (_OVER_8, [], "Potassium: >8.0, range 3.5 to 5.1 mmol/L. The result is not a plain number, so it is not compared. "
+                  f"Marked Critical in the records. Result dated {_on(5)}.")])
+def test_a_result_marked_critical_stands_first_with_its_mark_and_what_to_do(labs, medicines, line):
+    from src.analysis.flag_questions import CRITICAL
+    for stored in (labs, labs[::-1]):
+        text = _now_sheet(labs=stored, medications=medicines)
+        _only_critical(text, line)
+        assert _section(text, _CRITICAL)["note"] == CRITICAL
+
+
+@pytest.mark.parametrize("fields, line", [
+    ({"low": 3.5, "high": 5.0}, "Potassium: 7 mmol/L. Marked Critical Low in the records."),
+    ({"low": None, "high": None}, f"Potassium: 7 mmol/L ({slv._short_day(_ago(5))}). Marked Critical Low in the records."),
+    ({"low": 6, "high": 8}, "Potassium: 7, range 6 to 8 mmol/L. Marked Critical Low in the records, inside the printed range.")])
+def test_the_mark_takes_the_place_of_flagged_in_the_record(fields, line):
+    _only_critical(_now_sheet(labs=[_potassium(7.0, _ago(5), "LL", **fields)]), f"{line} Result dated {_on(5)}.")
+
+
+def test_one_marked_critical_over_a_year_ago_has_no_note():
+    for since in (_ago(500), _ago(10)):  # the printout asks nothing about one this old, so without a visit since it is left out
+        text = _now_sheet(since, labs=[_potassium(7.5, _ago(400), "Critical")])
+        if since == _ago(10):
+            assert _CRITICAL not in [s["heading"] for s in text["sections"]]
+            continue
+        _only_critical(text, "Potassium: 7.5, range 3.5 to 5.1 mmol/L, first result on file. Marked Critical in the records. "
+                             f"Result dated {_on(400)}.")
+        assert _section(text, _CRITICAL)["note"] is None
+
+
+@pytest.mark.parametrize("day, on", [
+    (_ago(40), f" on {_on(40)}"), (None, " (no date in the records)"), ("2062-11-02", " (dated November 2, 2062, which can't be right)")])
+def test_a_critical_result_the_sheet_does_not_place_is_told_alone(day, on):
+    from src.analysis.flag_questions import CRITICAL
+    text = _now_sheet(_ago(10), labs=[_potassium(7.5, day, "Critical")])
+    _only_critical(text, f"Potassium: 7.5 mmol/L{on}, marked Critical in the records.")
+    assert _section(text, _CRITICAL)["note"] == CRITICAL
+
+
+def test_an_undated_critical_result_does_not_move_the_dated_ones():
+    text = _now_sheet(labs=[_potassium(5.5, _ago(60)), _potassium(5.3, _ago(5)), _potassium(8, None, "Critical")])
+    assert _lines(text, _CRITICAL) == ["Potassium: 8 mmol/L (no date in the records), marked Critical in the records."]
+    assert _lines(text, "Results that moved toward their range") == ["Potassium: 5.5 → 5.3, range 3.5 to 5.1 mmol/L."]
+
+
+def test_of_one_day_the_result_marked_critical_is_the_one_told():
+    unmarked, marked = _potassium(7.9, _ago(5)), _potassium(7.0, _ago(5), "Critical")
+    for stored in ([unmarked, marked], [marked, unmarked]):
+        _only_critical(_now_sheet(labs=stored), "Potassium: 7, range 3.5 to 5.1 mmol/L, first result on file. "
+                                                f"Marked Critical in the records. Result dated {_on(5)}. Also that day: 7.9.")
+
+
+def test_two_critical_results_of_one_day_are_both_told_without_a_range():
+    labs = [_potassium(7.5, _ago(5), "Critical", None, None), _potassium(None, _ago(5), "Critical", None, None, value_text=">8.0")]
+    for stored in (labs, labs[::-1]):
+        text = "\n".join(_lines(_now_sheet(labs=stored), _CRITICAL))
+        assert "7.5 mmol/L" in text and ">8.0 mmol/L" in text
+
+
+@pytest.mark.parametrize("more, also", [([], "2, marked Critical Low"), ([_potassium(5.4, _ago(5), "High")], "2, marked Critical Low; 5.4")])
+def test_another_critical_result_of_that_day_says_its_mark(more, also):
+    labs = [_potassium(7.0, _ago(5), "Critical"), _potassium(2.0, _ago(5), "Critical Low"), *more]
+    for stored in (labs, labs[::-1]):
+        _only_critical(_now_sheet(labs=stored), "Potassium: 7, range 3.5 to 5.1 mmol/L, first result on file. "
+                                                f"Marked Critical in the records. Result dated {_on(5)}. Also that day: {also}.")
+
+
+def test_another_critical_inr_of_that_day_says_its_mark():
+    labs = [_inr(6.8, _ago(5), "Critical"), _inr(7.5, _ago(5), "HH"), _inr(2.5, _ago(5), "High")]
+    for stored in (labs, labs[::-1]):
+        _only_critical(_now_sheet(labs=stored, medications=_WARFARIN),
+                       f"INR: 7.5 on {_on(5)}, marked Critical High in the records. Also that day: 6.8, marked Critical; 2.5.")
+
+
+@pytest.mark.parametrize("before, now, heading, line", [
+    (_potassium(7.5, _ago(7), "Critical"), _potassium(5.4, _ago(5), "High"), "Results that moved toward their range",
+     "Potassium: 7.5 (marked Critical) → 5.4, range 3.5 to 5.1 mmol/L."),
+    (_potassium(None, _ago(7), "Critical", value_text=">8.0"), _potassium(5.4, _ago(5), "High"), _AWAY,
+     f"Potassium: 5.4, range 3.5 to 5.1 mmol/L. Before it: >8.0 mmol/L (marked Critical, {slv._short_day(_ago(7))}). "
+     "That result has no number or no range on file, so the two are not compared."),
+    (_potassium(7.5, _ago(7), "Critical", high=5.0), _potassium(5.4, _ago(5), "High", high=5.0),
+     "Not compared: the range on file may be the app's own",
+     "Potassium: 7.5 (marked Critical) → 5.4 mmol/L, flagged in the record.")])
+def test_a_critical_result_before_the_newest_says_its_mark(before, now, heading, line):
+    for stored in ([before, now], [now, before]):
+        text = _now_sheet(labs=stored)
+        assert [s["heading"] for s in text["sections"]] == [heading, "Medicines"] and _lines(text, heading) == [line]
+
+
+def test_a_copy_without_its_unit_is_not_told_again():
+    bare = _potassium(7.5, _ago(5), "Critical", None, None, unit=None)
+    labs = [bare, _potassium(7.5, _ago(5), "Critical"), _potassium(4.4, _ago(200))]
+    for stored in (labs, labs[::-1]):
+        _only_critical(_now_sheet(labs=stored), "Potassium: 4.4 → 7.5, range 3.5 to 5.1 mmol/L. "
+                                                f"Marked Critical in the records. Result dated {_on(5)}.")
+    other = _now_sheet(labs=[{**bare, "value": 7.9}, *labs[1:]])
+    assert len(_lines(other, _CRITICAL)) == 2  # another number is another result
+
+
+def test_a_copy_flagged_otherwise_does_not_hide_the_critical_mark():
+    copies = [_potassium(7.0, _ago(5), "High", provenance={"source_file": "a.pdf"}), _potassium(7.0, _ago(5), "Critical")]
+    for stored in (copies, copies[::-1]):
+        assert "Marked Critical in the records." in _lines(_now_sheet(labs=stored), _CRITICAL)[0]
+
+
+def test_a_bare_c_inside_the_range_on_file_is_not_called_critical():
+    text = _now_sheet(labs=[_potassium(4.0, _ago(5), "C", low=3.5, high=5.0)])
+    assert _CRITICAL not in [s["heading"] for s in text["sections"]]
+
+
+def test_the_ones_with_a_note_come_first_then_the_newest_then_by_name():
+    labs = [{**_potassium(7, _ago(days), "Critical"), "name": name} for name, days in (
+        ("Assay old", 400), ("Assay b", 40), ("Assay a", 40), ("Assay z", 5))]
+    lines = _lines(_now_sheet(_ago(500), labs=labs), _CRITICAL)
+    assert [line.split(":")[0] for line in lines] == ["Assay z", "Assay a", "Assay b", "Assay old"]
+
+
+def test_the_sheet_and_the_printout_agree_on_what_is_critical(tmp_path):
+    from src.analysis.flag_questions import CRITICAL
+    from src.analysis.visit_prep import VisitPrepGenerator
+    generator = VisitPrepGenerator()
+    generator._generate_narrative = lambda sections: None
+    renamed = [{**lab, "name": "Potassium, Plasma"} for lab in _MISREAD], [{**lab, "name": "Potassium, Whole Blood"} for lab in _OVER_8]
+    calm = [_potassium(4.4, _ago(5))]
+    for labs in (_FALLING + _INRS + renamed[0] + renamed[1], calm):
+        prep = generator.generate({"clinical_timeline": {"labs": labs, "medications": _WARFARIN}, "analysis": {}}, _ago(90))
+        noted = [row["name"] for row in prep["flagged_labs"] if row["note"]]
+        section = next((s for s in prep["front_sheet"]["sections"] if s["heading"] == _CRITICAL), {"lines": [], "note": None})
+        assert len(noted) == (4 if labs is not calm else 0)
+        assert set(noted) <= {line["text"].split(":")[0] for line in section["lines"]}
+        assert section["note"] == (CRITICAL if noted else None)
+        path = tmp_path / "v.docx"
+        generator.generate_docx(prep, path)
+        assert (_CRITICAL in _word_lines(path)) == bool(noted)
+
+
+def test_only_the_critical_section_with_its_note_is_urgent():
+    for days, urgent in ((5, [_CRITICAL]), (400, [])):
+        text = _now_sheet(_ago(500), labs=[_potassium(7.5, _ago(days), "Critical"), _lab("Iron", 30, _ago(5), 50, 150)])
+        assert text["sections"][0]["heading"] == _CRITICAL and len(text["sections"]) == 3
+        assert all(type(s["urgent"]) is bool for s in text["sections"])
+        assert [s["heading"] for s in text["sections"] if s["urgent"]] == urgent
+    assert not any(s["urgent"] for s in _sheet()["sections"])
+
+
+def test_the_word_file_prints_the_urgent_note_as_a_warning(tmp_path):
+    from src.analysis.flag_questions import CRITICAL
+    generator, _ = _sample_prep()
+    timeline = {"labs": [_potassium(7.5, _ago(5), "Critical")]}
+    path = tmp_path / "v.docx"
+    generator.generate_docx(generator.generate({"clinical_timeline": timeline, "analysis": {}}, _ago(90)), path)
+    paragraphs = Document(str(path)).paragraphs
+    warning = next(p for p in paragraphs if p.text == f"⚠ {CRITICAL}")
+    dose = next(p for p in paragraphs if p.text.startswith("A change of dose is listed only"))
+    assert all(run.bold and run.font.color.rgb is None for run in warning.runs)
+    assert all(not run.bold and str(run.font.color.rgb) == "808080" for run in dose.runs)
+    assert warning.paragraph_format.space_after == dose.paragraph_format.space_after
+    assert warning.paragraph_format.line_spacing == dose.paragraph_format.line_spacing == 1.0
+
+
+def test_the_screen_draws_the_urgent_note_as_the_warning_further_down():
+    code = _screen_between("_vpFrontSheet: function", "_vpSinceControl: function")
+    assert 'add(card, "p", section.urgent ? "critical-note" : "visit-prep-section-desc", section.note)' in code
+    assert code.count("critical-note") == 1
+    assert ".critical-note {" in Path("src/ui/static/styles.css").read_text()
+
+
+def test_the_sample_patient_has_no_critical_section():
+    sheet = slv.front_sheet(ui._build_demo_profile(), None, TODAY)
+    assert sheet["labs"].pop("critical") == []
+    headings = [s["heading"] for s in _sheet()["sections"]]
+    assert _CRITICAL not in headings and "critical" not in _all_text(_sheet()).lower()
+
+
 # The Word file and the routes
 
 def _sample_prep(since=None):
@@ -1651,7 +1873,8 @@ def test_a_range_the_app_filled_in_is_never_told_as_the_records(low, high):
     assert _section(text, _APPS) == {
         "heading": _APPS,
         "lines": [{"text": "Glucose: 90 → 105 mg/dL, flagged in the record.", "mark": None, "source": None}],
-        "note": "The app filled these ranges in from its own table, so nothing is measured against them."}
+        "note": "The app filled these ranges in from its own table, so nothing is measured against them.",
+        "urgent": False}
     assert _OWN not in _headings(text) and _AWAY not in _headings(text)
     assert f"{low} to {high}" not in _all_text(text)
 

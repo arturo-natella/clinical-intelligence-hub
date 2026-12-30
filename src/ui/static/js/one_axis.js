@@ -125,11 +125,14 @@ var OneAxis = (function() {
         return { node: node, cell: cell, plot: plot };
     }
 
+    /** "Typical range": it may be the app's own (loinc.is_typical_range). */
+    function rangeText(card) { return card.range ? (card.typical ? "Typical range " : "Range ") + card.range : ""; }
+
     function labRow(card, choose) {
         var it = row("", "ax-plot--lab"), inner = el("div", "ax-inner"), newest = card.points[card.points.length - 1];
         it.cell.appendChild(el("span", "ax-now" + (newest.outside ? " ax-now--outside" : ""), newest.value + unit(card)));
         it.cell.appendChild(el("span", "ax-range", "newest result"));
-        it.cell.appendChild(el("span", "ax-range", card.range ? "Range " + card.range : "No range in your records"));
+        it.cell.appendChild(el("span", "ax-range", rangeText(card) || card.unfit || "No range in your records"));
         it.plot.appendChild(inner);
         if (card.band) {
             var band = el("div", "ax-band");
@@ -256,7 +259,7 @@ var OneAxis = (function() {
                     more.appendChild(el("summary", "", symptom.name + " and " + medicine.name + ": " + fits + " of "
                         + symptom.checks.length + " checks fit"));
                     symptom.checks.forEach(function(check) {
-                        list.appendChild(el("li", check.fits ? "ax-fits" : "ax-fits-not", check.text));
+                        list.appendChild(el("li", check.fits ? "ax-fits" : check.fits === null ? "ax-fits-open" : "ax-fits-not", check.text));
                     });
                     more.appendChild(list);
                     column.appendChild(more);
@@ -324,7 +327,7 @@ var OneAxis = (function() {
         if (known) box.appendChild(el("p", "ax-means", known.summary));
         if (card.points.length) {
             var first = card.points[0], last = card.points[card.points.length - 1];
-            box.appendChild(el("p", "ax-line", [(first === last ? "" : first.value + " → ") + last.value + unit(card), card.range ? "Range " + card.range : "",
+            box.appendChild(el("p", "ax-line", [(first === last ? "" : first.value + " → ") + last.value + unit(card), rangeText(card),
                 acting ? acting + (acting === 1 ? " medicine acts on it" : " medicines act on it") : ""].filter(Boolean).join("  ·  ")));
         }
 
@@ -414,10 +417,10 @@ var OneAxis = (function() {
         nodes.forEach(function(node) {
             var size = node.offsetWidth, left = Math.min(Math.max(node.dataset.at / 100 * width - size / 2, 0), width - size), i = 0;
             while (lines[i] && lines[i].some(function(taken) { return left < taken[1] + 8 && taken[0] < left + size + 8; })) i++;
+            node.style.left = left + "px";  // a hidden one too: left at its first place, it can make the page wider than the window
             node.style.visibility = i < most ? "" : "hidden";
             if (i >= most) return;
             (lines[i] = lines[i] || []).push([left, left + size]);
-            node.style.left = left + "px";
             node.style.top = top + i * height + "px";
         });
         return lines.length;
@@ -486,7 +489,8 @@ var OneAxis = (function() {
         });
         var drawn = { labs: sheet.cards.some(function(card) { return card.points.length; }),
                       bars: sheet.medicines.some(function(row) { return row.bars.length; }),
-                      seen: sheet.medicines.some(function(row) { return row.seen.length; }) };
+                      seen: sheet.medicines.some(function(row) { return row.seen.length; }),
+                      typical: sheet.cards.some(function(card) { return card.typical; }) };
         document.querySelectorAll("[data-ax-key]").forEach(function(node) { node.hidden = !drawn[node.dataset.axKey]; });
         sheet.left_out.forEach(function(text) { below.appendChild(el("p", "ax-note", text)); });
         if (!sheet.cards.length) {
@@ -528,6 +532,6 @@ var OneAxis = (function() {
         }
     }
 
-    return { load: load, search: function() { if (sheet) render(); }, days: days, matching: matching, nearest: nearest,
-             place: place, rowsOf: rowsOf };
+    return { load: load, search: function() { if (sheet) render(); }, days: days, matching: matching, nearest: nearest, pack: pack,
+             place: place, rowsOf: rowsOf, rangeText: rangeText };
 })();

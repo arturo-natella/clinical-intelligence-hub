@@ -60,6 +60,8 @@ BODY_SYSTEM_KEYWORDS = {
         "hair loss", "sweating", "acne", "sensitivity", "eczema",
         "dermatitis", "psoriasis",
     ],
+    # Named here so that a note like "wakes me up" doesn't put them under Sleep.
+    "other": ["urinat", "urine", "bladder", "thirst", "vision"],
 }
 
 BODY_SYSTEM_LABELS = {

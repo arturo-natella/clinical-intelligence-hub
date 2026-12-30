@@ -12,7 +12,7 @@
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="/tailwind-config.js"></script>
 
-    <!-- D3.js for Snowball Differential Diagnostician graph -->
+    <!-- D3.js for the charts -->
     <script src="https://cdn.jsdelivr.net/npm/d3@7/dist/d3.min.js"></script>
 
     <!-- Text size: apply the stored scale before first paint (whitelisted values only) -->
@@ -518,7 +518,7 @@
                 <button class="btn btn-success" onclick="App.generateReport();">Generate Report</button>
                 <button class="btn btn-outline" onclick="App.navigateTo('crossdisc');">Cross-Disciplinary</button>
                 <button class="btn btn-outline" onclick="App.navigateTo('flags');">View Flags</button>
-                <button class="btn btn-outline" id="snowball-dx-btn" title="Graph-theory differential diagnosis from your findings" onclick="SnowballDx.toggle();" style="color:var(--accent-amethyst); border-color:var(--accent-amethyst);">Differential Dx</button>
+                <button class="btn btn-outline" id="snowball-dx-btn" title="Conditions worth asking your doctor about" onclick="SnowballDx.toggle();" style="color:var(--accent-amethyst); border-color:var(--accent-amethyst);">Differential Dx</button>
             </div>
         </div>
     </div>
@@ -618,6 +618,7 @@
                 <span><i class="ax-key-felt ax-key-felt--linked"></i>symptom you linked to the medicine above it</span>
                 <span><i class="ax-key-felt"></i>other symptom; the bigger the dot, the stronger</span>
             </p>
+            <p class="ax-note" data-ax-key="typical" hidden>A typical range comes from this app's own table. The range your lab uses can differ.</p>
             <div id="one-axis-chart"></div>
             <div id="one-axis-below"></div>
             <p class="ax-note">When you log a symptom, you can say which medicine you think it comes from. It then stands right under that medicine. The first four cards are also in the Word report and in Visit Prep.</p>
@@ -726,7 +727,7 @@
                 <div style="display:flex; gap:8px;">
                     <button class="btn btn-sm btn-outline" title="See your lab results, medicines and symptoms on the same dates" onclick="Symptoms.openTab('together');">With symptoms and medicines</button>
                     <button class="btn btn-sm btn-outline" id="trajectory-btn" title="See how your lab values are trending over time" onclick="Trajectories.open();" style="color:var(--accent-bluetron); border-color:var(--accent-bluetron);">Trajectories</button>
-                    <button class="btn btn-sm btn-outline" id="cascade-btn" title="See how your abnormal lab values cascade into downstream effects" onclick="BiomarkerCascades.open();">Biomarker Cascades</button>
+                    <button class="btn btn-sm btn-outline" id="cascade-btn" title="What can go along with a lab result outside its range, in general" onclick="BiomarkerCascades.open();">Biomarker Cascades</button>
                 </div>
             </div>
             <div class="table-fit"><table class="data-table">
@@ -842,7 +843,7 @@
                 <div id="env-analysis-domains" style="display:flex; flex-wrap:wrap; gap:8px; margin-top:10px;"></div>
             </div>
             <div id="env-personalized" class="mb-6">
-                <div class="text-sm font-medium mb-2" style="color:var(--text-primary);">Personalized to Your Health Profile</div>
+                <div class="text-sm font-medium mb-2" style="color:var(--text-primary);">Lines Up With Your Records</div>
                 <div id="env-personalized-list"></div>
             </div>
             <div id="env-regional">

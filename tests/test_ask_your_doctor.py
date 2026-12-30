@@ -80,7 +80,7 @@ def test_a_result_outside_its_range_becomes_a_finding_with_its_history():
 
 
 def test_hs_crp_is_the_crp_hs_of_the_record():
-    known = [{"title": "Elevated hs-CRP", "category": "Lab Finding"}]
+    known = [{"title": "Elevated hs-CRP", "description": "hs-CRP 3.8 mg/L.", "category": "Lab Finding"}]
     assert lab_flags({"labs": [_lab("CRP (hs)", 3.8, "mg/L", "H")]}, known) == []
 
 
@@ -91,6 +91,133 @@ def test_only_the_newest_result_counts_and_nothing_is_listed_twice():
     known = [{"title": "LDL above target", "description": "LDL 118 mg/dL.", "category": "Lab Finding"}]
     assert lab_flags({"labs": ldl}, known) == []
     assert len(lab_flags({"labs": ldl}, [{"title": "Watch LDL 118", "category": "Monitoring Gap"}])) == 1
+
+
+# ── The INR of somebody who takes warfarin ────────────────
+
+def _inr(value, flag="High", **more):
+    return _lab("INR", value, "", flag, reference_low=0.9, reference_high=1.1, test_date="2026-11-01", **more)
+
+
+def _takes(name, **more):
+    return {"name": name, "dosage": "5 mg", "status": "active", "start_date": "2024-01-10", **more}
+
+
+@pytest.mark.parametrize("value, flag, where, label", [
+    (2.6, "High", "within both", "Has its own goal"),
+    (2.2, "High", "within the usual goal and below the one for those heart valves", "Has its own goal"),
+    (3.3, "High", "above the usual goal and within the one for those heart valves", "Has its own goal"),
+    (3.3, "Normal", "above the usual goal and within the one for those heart valves", "Has its own goal"),
+    (4.9, "High", "above both", "Outside range"),
+    (1.4, "High", "below both", "Outside range"),  # high for the lab, too low for warfarin
+    (1.0, "Normal", "below both", "Outside range"),
+    (7.2, "Critical high", "above both", "Marked critical"),
+])
+def test_the_inr_on_warfarin_is_measured_by_its_own_goal(value, flag, where, label):
+    (found,) = lab_flags({"labs": [_inr(value, flag)], "medications": [_takes("Warfarin")]}, [])
+    assert found["title"] == f"INR {value:g} with Warfarin"
+    assert ("The usual goal with Warfarin is 2 to 3, with some heart valves 2.5 to 3.5. The newest result is "
+            f"{where}. Your own goal is the one your doctor set. The range (0.9 to 1.1) is for people who don't "
+            "take it.") in found["description"]
+    assert found["severity_label"] == label
+    marked = f", marked {flag} in the records" if label == "Marked critical" else ""
+    assert found["question_for_doctor"] == (
+        f"My INR was {value:g} on November 1, 2026{marked}. Is that where it should be for me with Warfarin?")
+
+
+@pytest.mark.parametrize("value, flag, where, label", [
+    (">8.0", "Critical High", " The newest result is above both.", "Marked critical"),
+    ("<1.0", "Normal", " The newest result is below both.", "Outside range"),
+    (">2.4", "High", "", "Has its own goal"),
+])
+def test_an_inr_with_a_sign_is_measured_by_the_goal_too(value, flag, where, label):
+    """"<1.0" is normal for the lab and no protection at all for somebody who takes warfarin."""
+    (found,) = lab_flags({"labs": [{**_inr(None, flag), "value_text": value}], "medications": [_takes("Warfarin")]}, [])
+    assert found["title"] == f"INR {value} with Warfarin" and found["severity_label"] == label
+    assert f"2.5 to 3.5.{where} Your own goal is" in found["description"]
+    assert found["question_for_doctor"].endswith("Is that where it should be for me with Warfarin?")
+
+
+def test_a_goal_the_lab_prints_counts_like_any_range():
+    """Some labs print the goal of 2 to 3 itself: it was called a range "for people who don't take it"."""
+    def flags(value, flag, **more):
+        return lab_flags({"labs": [{**_inr(value, flag), **more}], "medications": [_takes("Warfarin")]}, [])
+
+    goal = {"reference_low": 2.0, "reference_high": 3.0}
+    written = {"reference_low": None, "reference_high": None, "reference_range": "2.0-3.0"}
+    for printed in (goal, written):
+        assert flags(2.2, "Normal", **printed) == []
+        (found,) = flags(3.4, "High", **printed)
+        assert found["title"] == "INR above the reference range" and "don't take it" not in found["description"]
+
+
+@pytest.mark.parametrize("unit", ["sec", "seconds", "Secs.", "s"])
+def test_a_clotting_time_in_seconds_is_no_inr(unit):
+    """"PT/INR" 12.4 sec was "above" the goal for the INR."""
+    seconds = {**_inr(12.4, "Normal"), "name": "PT/INR", "unit": unit, "reference_low": 9.5, "reference_high": 13.5}
+    assert lab_flags({"labs": [seconds], "medications": [_takes("Warfarin")]}, []) == []
+    # The range tells it too, when the unit is missing
+    assert lab_flags({"labs": [{**seconds, "unit": ""}], "medications": [_takes("Warfarin")]}, []) == []
+
+
+def test_without_a_start_date_the_words_say_so():
+    timeline = {"labs": [_inr(1.0, "Normal")], "medications": [_takes("Warfarin", start_date=None)]}
+    (found,) = lab_flags(timeline, [])
+    assert found["title"] == "INR 1 and Warfarin"
+    assert ("The records don't say since when you take Warfarin. With it, the usual goal is 2 to 3, with some heart valves "
+            "2.5 to 3.5. The newest result is below both.") in found["description"]
+    timeline["medications"].append(_takes("Coumadin"))
+    assert lab_flags(timeline, [])[0]["title"] == "INR 1 with Coumadin"  # this one was taken that day
+
+
+def test_warfarin_that_begins_later_was_not_taken_then():
+    later = (date.today() + timedelta(days=40)).isoformat()
+    for start in ("2026-11-20", later):
+        assert lab_flags({"labs": [_inr(1.0, "Normal")], "medications": [_takes("Warfarin", start_date=start)]}, []) == []
+    from src.report.one_axis import sheet
+
+    shown = sheet({"labs": [_inr(1.0, "Normal")], "medications": [_takes("Warfarin", start_date=later)]})
+    assert shown["undated"] == [f"Warfarin (starts {date.fromisoformat(later):%b %Y})"]
+
+
+def test_the_brand_name_counts_and_the_analysis_own_finding_asks_the_same():
+    timeline = {"labs": [_inr(2.6)], "medications": [_takes("Coumadin")]}
+    flag = {"title": "Elevated INR", "category": "Lab Finding", "severity": "moderate"}
+    assert question_for_flag(flag, timeline).endswith("Is that where it should be for me with Coumadin?")
+
+
+@pytest.mark.parametrize("medicines", [
+    [], [_takes("Apixaban")], [_takes("Warfarin", status="discontinued", end_date="2025-03-01")]])
+def test_without_warfarin_the_labs_range_counts(medicines):
+    (found,) = lab_flags({"labs": [_inr(2.6)], "medications": medicines}, [])
+    assert found["title"] == "INR above the reference range" and found["severity_label"] == "Outside range"
+    assert lab_flags({"labs": [_inr(1.0, "Normal")], "medications": medicines}, []) == []
+
+
+def test_the_printout_says_what_the_newest_inr_means_with_warfarin(tmp_path):
+    from docx import Document
+
+    from src.models import PatientProfile
+    from src.report.builder import ReportBuilder
+
+    source = {"provenance": {"source_file": "invented.pdf", "source_page": 1}}
+    labs = [{**_inr(2.6), "test_date": "2026-10-01", **source}, {**_inr(1.0, "Normal"), **source}]
+    profile = PatientProfile.model_validate({"clinical_timeline": {
+        "labs": labs, "medications": [{**_takes("Warfarin"), **source}]}})
+    ReportBuilder().generate(profile, tmp_path / "report.docx")
+    text = [paragraph.text for paragraph in Document(str(tmp_path / "report.docx")).paragraphs]
+    start = next(i for i, line in enumerate(text) if line.startswith("INR: 2.6 [High]"))
+    assert any("The newest result is below both. Your own goal" in line for line in text[start:start + 4])
+
+
+def test_the_dashboard_counts_the_inr_as_unrated(sample):
+    client, profile = sample
+    before = client.get("/api/dashboard").get_json()
+    profile["clinical_timeline"]["labs"].append(_inr(2.6))
+    profile["clinical_timeline"]["medications"].append(_takes("Warfarin"))
+    after = client.get("/api/dashboard").get_json()
+    assert after["flags_outside_range"] == before["flags_outside_range"] + 1
+    assert after["flags_by_severity"] == before["flags_by_severity"]
 
 
 # ── Missing tests ─────────────────────────────────────────

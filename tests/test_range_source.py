@@ -395,3 +395,29 @@ def test_only_what_is_printed_as_a_range_is_one(text, printed):
     from src.extraction.printed_ranges import printed_ranges
 
     assert set(printed_ranges(text)) == printed
+
+
+def test_a_number_that_was_not_read_never_hides_an_older_high_result():
+    from src.analysis.biomarker_cascades import BiomarkerCascadeEngine
+    older = {"name": "LDL Cholesterol", "value": 118, "unit": "mg/dL", "flag": "High", "test_date": "2025-12-01",
+             "reference_high": 100}
+    missing = {"name": "LDL Cholesterol", "value": None, "value_text": "None", "test_date": "2026-01-02",
+               "reference_high": 100, "reference_range_source": "record"}
+    found = BiomarkerCascadeEngine().analyze({"clinical_timeline": {"labs": [older, missing]}})
+    assert "Elevated LDL Cholesterol" in [chain["title"] for chain in found["active_cascades"]]
+
+
+@pytest.mark.parametrize("source", ["record", "app"])
+def test_a_critical_result_leads_the_front_sheet_whoever_gave_its_range(source):
+    from datetime import date, timedelta
+    from src.analysis import since_last_visit as slv
+    lab = {"name": "Potassium", "value": 6.9, "unit": "mEq/L", "flag": "Critical",
+           "test_date": (date.today() - timedelta(days=30)).isoformat(),
+           "reference_low": 3.5, "reference_high": 5.0, "reference_range_source": source}
+    sheet = slv.as_text(slv.front_sheet({"clinical_timeline": {"labs": [lab]}},
+                                      (date.today() - timedelta(days=60)).isoformat(), date.today()), [])
+    first = sheet["sections"][0]
+    assert (first["heading"], first["urgent"]) == ("Marked critical in the records", True)
+    assert "Marked Critical in the records" in first["lines"][0]["text"]
+    # Only a range the record printed is told beside it.
+    assert ("3.5 to 5" in first["lines"][0]["text"]) == (source == "record")

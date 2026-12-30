@@ -185,7 +185,7 @@ def test_js_flag_text_never_calls_an_unflagged_result_normal():
         "[LabResults.flagText(null, true), LabResults.flagText('', false), LabResults.flagText('Normal', true),"
         " LabResults.flagText('h', true), LabResults.flagText('Critical low', true), LabResults.flagText('Abnormal', true)]"
     )
-    assert labels == ["Not flagged", "", "Normal", "HIGH", "LOW", "Abnormal"]
+    assert labels == ["Not flagged", "", "Normal", "HIGH", "CRITICAL LOW", "Abnormal"]
 
 
 # ── Server views ─────────────────────────────────────────────
@@ -261,8 +261,8 @@ def test_visit_prep_flags_the_measured_result_not_a_newer_listing():
             value_text="Specimen hemolyzed - test not performed"),
     ]})
     assert [(f["name"], f["result"], f["flag"], f["test_date"]) for f in flagged] == [
-        ("Urine protein", "2+", "high", "2000-01-02"),
-        ("Potassium", "5.9 mmol/L", "high", "2000-01-02"),
+        ("Urine protein", "2+", "High", "2000-01-02"),
+        ("Potassium", "5.9 mmol/L", "High", "2000-01-02"),
     ]
 
 
@@ -523,7 +523,9 @@ def test_report_flagged_results_state_the_flagged_value_and_the_latest(tmp_path,
         " → 100 mg/dL on 2000-03-04",
         "Synthetic antibody screen: Reactive [Abnormal] on 2000-01-02  [synthetic-results.pdf, p.1]",
         "    Most recent result: Nonreactive [Not flagged] on 2000-03-04",
-        "GGT: 140 U/L [High] on 2000-01-02 (Reference: 0 to 65 U/L)  [synthetic-results.pdf, p.1]",
+        "GGT: 140 U/L [High] on 2000-01-02 (Typical range: 0 to 65 U/L)  [synthetic-results.pdf, p.1]",
+        "A typical range comes from this app's own table. The range your lab uses can differ.",
+        "Ask your doctor: Which of these results need a closer look, and what could be behind them?",
     ]
 
 
@@ -555,6 +557,7 @@ def test_report_trend_compares_only_dated_numbers_in_one_unit(tmp_path, monkeypa
         "    Most recent result: 100 mmol/L [Not flagged] on 2000-03-04",
         "    Trend: ↘ Lower than the earliest dated result: 110 mmol/L on 2000-01-02"
         " → 100 mmol/L on 2000-03-04",
+        "Ask your doctor: Which of these results need a closer look, and what could be behind them?",
     ]
 
 
@@ -771,7 +774,7 @@ def test_on_the_same_day_a_measured_result_outranks_a_listed_one():
     labs = [_a1c("2026-10-01", source_procedure={"outcome": "9.4 percent"}),
             _a1c("2026-10-01", **FLAGGED_A1C)]
     flagged = VisitPrepGenerator()._flagged_labs({"labs": labs})
-    assert [(f["result"], f["flag"]) for f in flagged] == [("9.4 %", "high")]
+    assert [(f["result"], f["flag"]) for f in flagged] == [("9.4 %", "High")]
     assert [item["value"] for item in _current_flagged_labs(labs, limit=5)] == [9.4]
     assert [item["value"] for item in _get_latest_labs(labs)] == [9.4]
     assert _js_latest(labs)["value"] == 9.4
@@ -880,14 +883,14 @@ def test_cascade_nodes_match_whole_test_names_not_parts_of_others():
     assert match["display"] == "130 mg/dL"
 
 
-def test_trajectory_points_keep_a_measured_zero():
-    from src.analysis.trajectory import TrajectoryForecaster
+def test_a_course_keeps_a_measured_zero():
+    from src.report.lab_charts import series
 
-    groups = TrajectoryForecaster.__new__(TrajectoryForecaster)._group_labs([
+    (item,) = series([
         lab("Synthetic marker", test_date="2026-06-10", value=1.5),
         lab("Synthetic marker", test_date="2026-09-10", value=0.0),
-    ])
-    assert [point["value"] for point in next(iter(groups.values()))["points"]] == [1.5, 0.0]
+    ], 2)
+    assert [value for _, value, _ in item["points"]] == [1.5, 0.0]
 
 
 def test_report_trend_names_both_ends_and_skips_what_it_cannot_compare(tmp_path, monkeypatch):
@@ -972,7 +975,7 @@ def test_report_reads_normal_and_placeholder_flags_as_not_flagged(tmp_path, monk
         lab("Potassium", value=6.1, unit="mmol/L", flag="High"),
     ]})
     section = _section(paragraphs, "Flagged Results", "All Lab Results")
-    assert [line.split(":")[0] for line in section] == ["Potassium"]
+    assert [line.split(":")[0] for line in section] == ["Potassium", "Ask your doctor"]
     assert any("Lab Results on File: 4 (plus 1 test listed without a result)" in p
                for p in paragraphs)
 
@@ -1069,16 +1072,21 @@ NONE_CASES = [
     ({"value_text": "Nil", "reference_low": 3.5, "reference_high": 5.1}, False, "Result not recorded"),
     ({"value_text": "None", "unit": "/HPF"}, True, "None /HPF"),
     ({"value_text": "None"}, True, "None"),
-    # A range beside a count per field, or one that starts at zero without a unit, leaves the finding.
+    # A range beside a count per field leaves the finding. Without a unit the name decides:
+    # what is counted under a microscope can be "None", and a missing LDL can't.
     ({"value_text": "None", "unit": "/lpf", "reference_low": 0, "reference_high": 2}, True, "None /lpf"),
     ({"value_text": "None", "unit": "/hpf", "reference_low": 0, "reference_high": 0,
       "reference_range_source": "app"}, True, "None /hpf"),
-    ({"value_text": "None", "reference_low": 0, "reference_high": 1,
+    ({"name": "Crystals", "value_text": "None", "reference_low": 0, "reference_high": 1,
       "reference_range_source": "record"}, True, "None"),
-    ({"value_text": "Nil", "reference_high": 1, "reference_range_source": "record"}, True, "Nil"),
-    ({"value_text": "None", "reference_low": 0.8, "reference_high": 1.1,
+    ({"test_name": "WBC, Urine", "value_text": "Nil", "reference_high": 5}, True, "Nil"),
+    ({"name": "White Blood Cells", "value_text": "None", "reference_low": 4.5, "reference_high": 11}, False,
+     "Result not recorded"),
+    ({"name": "LDL Cholesterol", "value_text": "None", "reference_high": 100,
       "reference_range_source": "record"}, False, "Result not recorded"),
-    ({"value_text": "None", "reference_low": 0, "reference_high": 1}, True, "None"),
+    ({"name": "Direct Bilirubin", "value_text": "None", "reference_low": 0, "reference_high": 0.3}, False,
+     "Result not recorded"),
+    ({"value_text": "None", "reference_low": 0, "reference_high": 1}, False, "Result not recorded"),
     ({"value_text": "None", "unit": "mmol/L", "reference_low": 0, "reference_high": 1,
       "reference_range_source": "record"}, False, "Result not recorded"),
     ({"value_text": "null"}, False, "Result not recorded"),
@@ -1233,33 +1241,10 @@ def test_the_ldl_node_never_shows_total_cholesterol():
     assert engine._match_node(ldl_node, high_ldl)["display"] == "160 mg/dL"
 
 
-def test_treatment_response_reads_only_the_named_test_in_one_unit():
-    from src.analysis.treatment_response import TreatmentResponseAnalyzer
+def test_a_course_keeps_plain_numbers_in_the_newest_unit():
+    from src.report.lab_charts import series
 
-    analyzer = TreatmentResponseAnalyzer.__new__(TreatmentResponseAnalyzer)
-    hemoglobin = analyzer._get_lab_points("hemoglobin", [
-        lab("Hemoglobin", test_date="2026-01-10", value=9.6, unit="g/dL"),
-        lab("Hemoglobin A1c", test_date="2026-09-01", value=5.4, unit="%"),
-    ])
-    assert [p["value"] for p in hemoglobin] == [9.6]
-    glucose = analyzer._get_lab_points("glucose", [
-        lab("Glucose", test_date="2026-01-10", value=182, unit="mg/dL"),
-        lab("Urine glucose", test_date="2026-09-01", value=500, unit="mg/dL"),
-    ])
-    assert [p["value"] for p in glucose] == [182]
-    a1c = analyzer._get_lab_points("hemoglobin a1c", [
-        lab("Hemoglobin A1c", test_date="2025-01-10", value=8.4, unit="%"),
-        lab("Hemoglobin A1c", test_date="2025-06-10", value=58, unit="mmol/mol"),
-        lab("Hemoglobin A1c", test_date="2025-09-10", value=6.9, unit="%"),
-        lab("Hemoglobin A1c", test_date="2026-01-10", value=64, unit="mmol/mol"),
-    ])
-    assert [p["value"] for p in a1c] == [58, 64]
-
-
-def test_trajectories_keep_plain_numbers_in_the_newest_unit():
-    from src.analysis.trajectory import TrajectoryForecaster
-
-    groups = TrajectoryForecaster.__new__(TrajectoryForecaster)._group_labs([
+    found = series([
         lab("Hemoglobin A1c", test_date="2025-01-10", value=8.4, unit="%"),
         lab("Hemoglobin A1c", test_date="2025-06-10", value=58, unit="mmol/mol"),
         lab("Hemoglobin A1c", test_date="2025-09-10", value=6.9, unit="%"),
@@ -1267,8 +1252,8 @@ def test_trajectories_keep_plain_numbers_in_the_newest_unit():
         lab("Troponin I", test_date="2026-01-10", value=0.5, unit="ng/mL"),
         lab("Troponin I", test_date="2026-02-10", value=0.2, unit="ng/mL"),
         lab("Troponin I", test_date="2026-03-10", value=0.01, value_text="<0.01", unit="ng/mL"),
-    ])
-    points = {group["display_name"]: [p["value"] for p in group["points"]] for group in groups.values()}
+    ], 2)
+    points = {item["name"]: [value for _, value, _ in item["points"]] for item in found}
     assert points == {"Hemoglobin A1c": [58, 64], "Troponin I": [0.5, 0.2]}
 
 

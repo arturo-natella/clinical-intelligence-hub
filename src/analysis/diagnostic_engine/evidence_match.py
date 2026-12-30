@@ -18,6 +18,7 @@ from itertools import dropwhile, takewhile
 
 from src.analysis.imaging_findings import normalize_findings
 from src.models import is_negated_status
+from src.standardization.loinc import is_typical_range
 from src.standardization.record_categories import (
     FLAG_ONLY_TEXT,
     NO_RESULT_TEXT,
@@ -440,7 +441,7 @@ _WANTED = {
 _WAYS = (("high", {"high", "elevated", "increased", "hi"}), ("low", {"low", "decreased", "reduced", "deficient", "lo"}))
 # "6 (L)", "6 L": a result that carries its mark in its own text.
 _OWN_MARK = re.compile(r"[<>≤≥=]*\s*-?\d[\d.,]*\s*\(?\s*(hh|ll|h|l|hi|lo|high|low)\s*\)?")
-_OUTSIDE = {"high": "above the lab's range", "low": "below the lab's range"}
+_SIDES = {"high": "above", "low": "below"}
 
 
 def _number(value):
@@ -506,6 +507,12 @@ def _beside_range(lab) -> str:
     return "normal"
 
 
+def _outside(lab, beside: str) -> str:
+    """'above its range'. One that may be the app's own is "the typical range", as on every other page."""
+    of = "the typical range" if is_typical_range(lab) else "its range"
+    return f"{_SIDES[beside]} {of}" if beside in _SIDES else ""
+
+
 def _read(lab) -> tuple:
     """What a result says ("high", "low", "positive", "abnormal", "normal", "unmarked" or
     "unclear"), and the words that tell the reader how the app knows.
@@ -536,13 +543,13 @@ def _read(lab) -> tuple:
         return way, way
     beside = _beside_range(lab)
     if is_flagged(flag):
-        if beside in _OUTSIDE:
-            return beside, _OUTSIDE[beside]
+        if beside in _SIDES:
+            return beside, _outside(lab, beside)
         return ("abnormal", f"marked {flag.lower()}") if says_abnormal(flag) else ("unclear", "")
     if flag:
         return "normal", ""
     if beside:
-        return beside, _OUTSIDE.get(beside, "")
+        return beside, _outside(lab, beside)
     return ("unmarked", "") if _result_number(lab) is not None else ("unclear", "")
 
 
