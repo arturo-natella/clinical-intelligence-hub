@@ -19,6 +19,7 @@ from src.report.one_axis import medicines_of, sheet
 from src.report.treatment_response import compare
 
 TODAY = date(2026, 12, 20)
+pytestmark = pytest.mark.usefixtures("on_december_30")
 WARFARIN = {"name": "Warfarin 5mg", "dosage": "5mg", "start_date": "2026-03-01", "status": "active"}
 
 

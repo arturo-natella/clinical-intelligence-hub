@@ -3707,11 +3707,13 @@ var App = {
     _vpLabs: function(labs) {
         var card = this._vpTable("Flagged Lab Results", ["Test", "Value", "Flag", "Since last time", "Date"],
             labs.map(function(l) { return [l.name, l.result || LabResults.resultText(l, true), App._normalizedFlagLabel(l.flag), l.trend, formatDate(l.test_date)]; }));
-        this._vpWarnings(card, labs.map(function(l) { return l.note; }));
+        this._vpWarnings(card, labs.map(function(lab) {
+            return lab.note && labs.filter(function(l) { return l.note === lab.note; }).map(function(l) { return l.name; }).join(", ") + ": " + lab.note;
+        }));
         return card;
     },
 
-    // Each one once, whatever number of rows it belongs to
+    // Each one once, however many rows it belongs to
     _vpWarnings: function(card, texts) {
         new Set(texts.filter(Boolean)).forEach(function(text) {
             var w = document.createElement("div");

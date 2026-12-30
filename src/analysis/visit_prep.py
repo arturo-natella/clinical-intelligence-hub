@@ -20,7 +20,9 @@ from datetime import datetime, date, timedelta
 from pathlib import Path
 from typing import Optional
 
-from src.analysis.flag_questions import CRITICAL, gaps_by_test, lab_flags, question_for_flag, question_for_gap, unmarked_outside
+from src.analysis.flag_questions import (
+    critical_note, gaps_by_test, lab_flags, question_for_flag, question_for_gap, unmarked_outside, with_critical_notes,
+)
 from src.analysis.interaction_timeline import medicine_pairs, question_for_pair
 from src.analysis.symptom_analytics import STRENGTHS, claim_ratings, part_of_day, standout, strength_over_time
 from src.local_llm import call_local_text_model
@@ -30,7 +32,6 @@ from src.standardization.record_categories import (
     lab_result_text,
     lab_test_key,
     mark_text,
-    marked_critical,
     newest_results,
     plain_number,
     result_day,
@@ -167,14 +168,14 @@ class VisitPrepGenerator:
                     "unit": latest.get("unit") or "",
                     "result": lab_result_text(latest),
                     "flag": f"{outside['side']} {outside['of']}, not marked" if outside else mark_text(latest),
-                    "note": CRITICAL if marked_critical(latest) else "",
+                    "note": critical_note(latest),
                     "reference_range": latest.get("reference_range", ""),
                     "test_date": latest.get("test_date"),
                     "trend": trend,
                     "history_count": len(entries),
                 })
 
-        return flagged
+        return sorted(flagged, key=lambda row: not row["note"])
 
     # ── Section 4: Questions to Ask ──────────────────────
 
@@ -183,10 +184,11 @@ class VisitPrepGenerator:
     ) -> list:
         """Auto-generated questions from flags, interactions, symptoms,
         and missing negative monitoring gaps."""
-        # What the records mark as critical stands first
-        known, saved = analysis.get("flags", []), analysis.get("questions_for_doctor", [])
+        # What can't wait stands first
+        known, saved = with_critical_notes(analysis.get("flags"), timeline), analysis.get("questions_for_doctor", [])
         own = lab_flags(timeline, known)
-        questions = [{"source": "flag", "question": flag["question_for_doctor"]} for flag in own if flag["severity"] == "critical"]
+        questions = [{"source": "flag", "question": flag.get("question_for_doctor") or question_for_flag(flag, timeline)}
+                     for flag in known + own if flag.get("severity") == "critical" and flag.get("severity_label")]
 
         # From existing questions_for_doctor
         for q in saved:
@@ -210,6 +212,8 @@ class VisitPrepGenerator:
         # analysis wrote one; high and critical flags without one get a question
         # made from the record. The others are added from the Flags page.
         for flag in known:
+            if flag.get("severity_label"):
+                continue
             tailored = str(flag.get("question_for_doctor") or "").strip()
             if tailored:
                 questions.append({"source": "flag", "question": tailored})
@@ -469,7 +473,8 @@ class VisitPrepGenerator:
                 row[3].text = lab.get("trend") or "—"
                 row[4].text = lab.get("test_date", "") or "—"
             for note in dict.fromkeys(lab["note"] for lab in flagged if lab.get("note")):
-                doc.add_paragraph().add_run(f"⚠ {note}").bold = True
+                about = ", ".join(lab["name"] for lab in flagged if lab.get("note") == note)
+                doc.add_paragraph().add_run(f"⚠ {about}: {note}").bold = True
 
         # Section 3b: labs, medicines and symptoms on one page, then every test's course on the next
         timeline = sections.get("timeline") or {}

@@ -11,7 +11,7 @@ import logging
 import math
 from datetime import date
 
-from src.analysis.flag_questions import CRITICAL, TYPICAL, lab_name, range_text
+from src.analysis.flag_questions import TYPICAL, critical_note, lab_name, range_text
 from src.analysis.med_lab_mapping import BEYOND_BOTH, dosed_by_inr, inr_goals, inr_words, raised_by_dose
 from src.standardization.loinc import is_typical_range
 from src.standardization.record_categories import (
@@ -199,8 +199,8 @@ def series(labs, days=MIN_DAYS, medicines=()) -> list:
             item.update(low=None, high=None, range="", typical=False, mark="",
                         unfit=f"The range doesn't fit with {thinner['name']}",
                         notes=[inr_words(thinner, newest, range_text(newest) or item["range"])])
-        if marked_critical(newest):
-            item["notes"].insert(0, CRITICAL)
+        if urgent := critical_note(newest):
+            item["notes"].insert(0, (f"The records mark the newest result {mark_text(newest)}. " if thinner else "") + urgent)
         bare = sum(1 for lab, _, _ in dated if unit and not unit_key(lab))
         if bare:
             item["notes"].append(f"{'One result has' if bare == 1 else f'{bare} results have'} no unit in the records and "

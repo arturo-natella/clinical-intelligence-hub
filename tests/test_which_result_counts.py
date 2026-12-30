@@ -8,6 +8,7 @@ critical hemoglobin, and an INR far above its goal was missing where the others 
 import json
 import shutil
 import subprocess
+from datetime import date, timedelta
 
 import pytest
 
@@ -18,6 +19,8 @@ from src.report.lab_charts import series
 from src.standardization.record_categories import against, marked_critical
 from src.ui import app as ui
 from tests.test_whose_range import LISINOPRIL, STATIC, everything_said, printout, read_from_a_page
+
+pytestmark = pytest.mark.usefixtures("on_december_30")
 
 WARFARIN = {"name": "Warfarin", "dosage": "5mg", "start_date": "2025-06-01", "status": "active"}
 EARLIER = (4.1, "2026-02-10"), (4.2, "2026-05-10"), (4.0, "2026-08-10")
@@ -134,7 +137,7 @@ HEMOGLOBIN = read_from_a_page("Hemoglobin", 6.5, "2026-12-01", "g/dL", "LL")
 @pytest.mark.parametrize("lab, known, listed", [
     (HEMOGLOBIN, finding("Hemoglobin A1c above goal", "high", "Hemoglobin A1c 8.2 %"), True),
     (HEMOGLOBIN, finding("Hemoglobin A1c at 6.5 %", "high"), True),                             # the same number by chance
-    (HEMOGLOBIN, finding("Hemoglobin 6.5 g/dL, far below the range", "critical"), True),        # it doesn't say to call today
+    (HEMOGLOBIN, finding("Hemoglobin 6.5 g/dL, far below the range", "critical"), False),       # it gets the line itself, see below
     (potassium(7.5, mark="HH"), finding("Potassium slightly low in 2019", "low", "Potassium 3.3 mmol/L"), True),
     (potassium(7.5), finding("Potassium slightly low in 2019", "low", "Potassium 3.3 mmol/L"), True),
     (potassium(7.5), finding("Potassium at 7.5 mmol/L", "high"), False),
@@ -301,7 +304,7 @@ def test_a_critical_result_says_to_call_today_wherever_it_stands(tmp_path):
     bun = read_from_a_page("BUN", 22, "2026-12-01", "mg/dL", "H")
     labs = [bun, potassium(4.0, "2025-12-01"), *(potassium(value, day) for value, day in EARLIER), potassium(7.5, mark="HH")]
     said = everything_said(labs, LISINOPRIL)
-    assert [CRITICAL in flag["description"] for flag in said["flags"]] == [False, True]
+    assert [CRITICAL in flag["description"] for flag in said["flags"]] == [True, False]  # and stands first
     assert CRITICAL in said["chart"]["cards"][0]["summary"]["lab"] and CRITICAL in said["trends"]["trajectories"][0]["about"]
     assert CRITICAL in said["before and now"]["medicines"][0]["tests"][0]["text"]
     rows = {row["name"]: row for row in VisitPrepGenerator()._flagged_labs({"labs": labs})}
@@ -316,10 +319,10 @@ def test_the_word_file_of_visit_prep_says_it_too(tmp_path):
     def words(labs):
         sections = {"flagged_labs": VisitPrepGenerator()._flagged_labs({"labs": labs})}
         document = Document(str(VisitPrepGenerator().generate_docx(sections, tmp_path / "visit.docx")))
-        return [cell.text for cell in document.tables[0].rows[1].cells][2], sum(CRITICAL in p.text for p in document.paragraphs)
+        return [cell.text for cell in document.tables[0].rows[1].cells][2], [p.text for p in document.paragraphs if CRITICAL in p.text]
 
-    assert words([potassium(7.5, mark="HH"), HEMOGLOBIN]) == ("Critical High", 1)
-    assert words([potassium(5.4, mark="H")]) == ("High", 0)
+    assert words([potassium(7.5, mark="HH"), HEMOGLOBIN]) == ("Critical High", [f"⚠ Potassium, Hemoglobin: {CRITICAL}"])
+    assert words([potassium(5.4, mark="H")]) == ("High", [])
 
 
 @needs_node
@@ -327,10 +330,10 @@ def test_the_page_of_visit_prep_says_it_once():
     page = """(() => { const made = []; tidyTable = formatDate = () => 0;
         document.createElement = () => { made.push({appendChild() {}}); return made[made.length - 1]; };
         App._vpLabs(%s);
-        return made.filter(el => (el.textContent || "").includes("call your doctor today")).length; })()"""
+        return made.map(el => el.textContent || "").filter(text => text.includes("call your doctor today")); })()"""
     rows = lambda labs: json.dumps(VisitPrepGenerator()._flagged_labs({"labs": labs}))
-    assert in_the_page(page % rows([potassium(7.5, mark="HH"), HEMOGLOBIN])) == 1
-    assert in_the_page(page % rows([potassium(5.4, mark="H")])) == 0
+    assert in_the_page(page % rows([potassium(7.5, mark="HH"), HEMOGLOBIN])) == [f"⚠ Potassium, Hemoglobin: {CRITICAL}"]
+    assert in_the_page(page % rows([potassium(5.4, mark="H")])) == []
 
 
 def test_the_labs_page_says_it_under_the_newest_result_only():
@@ -350,6 +353,63 @@ def test_the_labs_page_shows_that_line_without_opening_the_row():
         return rows.filter(row => row.style.display !== "none").map(row => words(row).includes("call your doctor today")); })()"""
     assert in_the_page(page % json.dumps([{**potassium(7.5, mark="HH"), "critical_note": CRITICAL}])) == [False, True]
     assert in_the_page(page % json.dumps([{**potassium(5.4, mark="H"), "critical_note": ""}])) == [False]
+
+
+@pytest.mark.parametrize("day, waits", [
+    ("2026-12-30", False), ("2025-12-30", False), ("2025-12-29", True), ("2014-03-02", True), ("2014", True), ("2025", False),
+    (None, False), ("2062-03-02", False),  # nobody knows when that was
+])
+def test_a_critical_result_of_years_ago_waits_for_the_visit(day, waits, tmp_path):
+    """The newest lactate can be the one of a hospital stay in 2014. "Call your doctor today" under each of those
+    buries the one that can't wait."""
+    labs = [read_from_a_page("Lactate", 6.2, day, "mmol/L", "HH")]
+    timeline = {"labs": labs}
+    (flag,), (row,) = lab_flags(timeline, []), VisitPrepGenerator()._flagged_labs(timeline)
+    assert (flag["severity"], flag["severity_label"]) == ("moderate" if waits else "critical", "Marked critical")
+    ui._profile_data = {"clinical_timeline": timeline}
+    page = ui.app.test_client()
+    (shown,), board = page.get("/api/labs").get_json(), page.get("/api/dashboard").get_json()
+    says = [CRITICAL in flag["description"], CRITICAL in row["note"], CRITICAL in shown["critical_note"], "prompt attention" in board["narrative"]]
+    assert says == [not waits] * 4 and board["flags_outside_range"] == waits
+    assert flag["question_for_doctor"].startswith("My Lactate result was 6.2 mmol/L") and len(asked(labs)) == 1
+    if day is None or len(day) == 10:
+        assert (CRITICAL in printout(labs, tmp_path)) is not waits
+
+
+def test_a_finding_that_names_a_critical_result_says_it_and_nothing_is_said_twice():
+    written = finding("Critically low hemoglobin", "high", "Hemoglobin 6.5 g/dL.")
+    ui._profile_data = {"clinical_timeline": {"labs": [HEMOGLOBIN]}, "analysis": {"flags": [written, finding("Low vitamin D", "high")]}}
+    page = ui.app.test_client()
+    shown = [flag for flag in page.get("/api/flags").get_json() if flag["category"] != "Monitoring Gap"]
+    assert [(flag["title"], flag["severity"]) for flag in shown] == [("Critically low hemoglobin", "critical"), ("Low vitamin D", "high")]
+    assert shown[0]["description"] == f"Hemoglobin 6.5 g/dL. {CRITICAL}" and written["description"] == "Hemoglobin 6.5 g/dL."
+    assert page.get("/api/dashboard").get_json()["flags_by_severity"]["critical"] == 1
+    questions = asked([HEMOGLOBIN], {"flags": [finding("Low vitamin D", "high"), written]})
+    assert questions[0].startswith("My Hemoglobin result was 6.5 g/dL") and len(questions) == 2
+
+
+def test_the_chart_and_the_trends_dont_say_it_of_years_ago_either():
+    labs = [read_from_a_page("Lactate", value, day, "mmol/L", mark) for value, day, mark in (
+        (1.1, "2014-01-02", ""), (1.4, "2014-02-02", ""), (6.2, "2014-03-02", "HH"))]
+    (item,), said = series(labs), everything_said(labs)
+    assert CRITICAL not in item["notes"] and CRITICAL not in json.dumps(said)
+    assert "Critical High" in said["trends"]["trajectories"][0]["about"]
+
+
+def test_what_cant_wait_stands_first(tmp_path):
+    old = read_from_a_page("Lactate", 6.2, "2014-03-02", "mmol/L", "HH")
+    labs = [read_from_a_page("BUN", 22, "2026-12-01", "mg/dL", "H"), old, potassium(7.5, mark="HH")]
+    written = [finding("Diabetes risk", "critical"), finding("Low vitamin D", "high")]
+    ui._profile_data = {"clinical_timeline": {"labs": labs}, "analysis": {"flags": written}}
+    page = ui.app.test_client()
+    names = [flag["title"].split()[0] for flag in page.get("/api/flags").get_json() if flag["category"] != "Monitoring Gap"]
+    assert names == ["Potassium", "Diabetes", "Low", "Lactate", "BUN"]
+    board = page.get("/api/dashboard").get_json()
+    assert "Start with: Potassium" in board["narrative"] and board["flags_list"][0]["title"].startswith("Potassium")
+    assert [row["name"] for row in VisitPrepGenerator()._flagged_labs({"labs": labs})] == ["Potassium", "BUN", "Lactate"]
+    text = printout(labs, tmp_path)
+    assert text.index("Potassium: 7.5") < text.index("Lactate: 6.2") < text.index("BUN: 22")
+    assert written == ui._profile_data["analysis"]["flags"] and len(written) == 2  # nothing is added to what is saved
 
 
 @needs_node

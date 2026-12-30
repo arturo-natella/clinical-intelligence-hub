@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Optional
 
 from src.analysis.flag_questions import (
-    CRITICAL, TYPICAL, outside_words, own_goal, question_for_flag, range_text, unmarked_outside,
+    TYPICAL, critical_note, outside_words, own_goal, question_for_flag, range_text, unmarked_outside,
 )
 from src.models import (
     AlertSeverity,
@@ -423,7 +423,7 @@ class ReportBuilder:
 
         if flagged_labs:
             self._doc.add_heading("Flagged Results", level=2)
-            flagged_labs.sort(key=lambda pair: not marked_critical(pair[1][0]))
+            flagged_labs.sort(key=lambda pair: (not critical_note(pair[1][0]), not marked_critical(pair[1][0])))
             typical = False
             for flagged, resulted in flagged_labs:
                 p = self._doc.add_paragraph()
@@ -437,8 +437,8 @@ class ReportBuilder:
                 p.add_run(f"  [{self._format_provenance(flagged.provenance)}]")
 
                 latest = resulted[0]
-                if marked_critical(latest):
-                    self._doc.add_paragraph().add_run(f"    {CRITICAL}").bold = True
+                if urgent := critical_note(latest):
+                    self._doc.add_paragraph().add_run(f"    {urgent}").bold = True
                 if latest is not flagged:
                     label = self._flag_label(latest, beside)
                     self._doc.add_paragraph(

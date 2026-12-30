@@ -9,7 +9,7 @@ with a result the lab marked critical.
 
 import math
 import re
-from datetime import date
+from datetime import date, timedelta
 
 from src.analysis.med_lab_mapping import BEYOND_BOTH, INR_GOALS, clotting, dosed_by_inr, inr_goals, inr_words
 from src.analysis.text_match import mentions
@@ -20,11 +20,12 @@ from src.standardization.record_categories import (
 )
 
 # A lab must alert whoever ordered the test at once (42 CFR 493.1291(g)), so this never waits for a visit
-CRITICAL = ("Labs mark a result critical when it may need care right away, and tell the doctor who ordered it at once. "
+CRITICAL = ("A result marked critical may need care right away, and labs tell the doctor who ordered the test at once. "
             "If nobody has talked with you about it, call your doctor today.")
 
 # On these nobody has put a rating
 OUTSIDE, OWN_GOAL, MARKED = "Outside range", "Has its own goal", "Marked in the records"
+MARKED_CRITICAL = "Marked critical"
 
 _LAB_CATEGORIES = {"Lab Finding", "Trend Analysis", "Vital Sign", "lab_threshold"}
 _WHERE = {"high": "above", "low": "below"}
@@ -71,9 +72,24 @@ def _newest_by_test(timeline) -> list:
     return [found for found in map(newest_results, groups.values()) if found]
 
 
-def newest_critical(timeline) -> list:
-    """The newest result of each test that the records mark critical there."""
-    return [results[0] for results in _newest_by_test(timeline) if marked_critical(results[0])]
+def critical_note(lab) -> str:
+    """What to do about a result marked critical, else ''. One from over a year ago, like the lactate of a hospital
+    stay that nobody repeated, can wait for the visit, and would bury the one that can't."""
+    day, year_ago = result_day(lab), (date.today() - timedelta(days=365)).isoformat()
+    return CRITICAL if marked_critical(lab) and (not day or day >= year_ago[:len(day)]) else ""
+
+
+def critical_notes(timeline) -> dict:
+    """id(result) -> critical_note, for the newest result of each test."""
+    return {id(results[0]): critical_note(results[0]) for results in _newest_by_test(timeline)}
+
+
+def with_critical_notes(known, timeline) -> list:
+    """The findings of the analysis, where one names a result that can't wait with what to do about it."""
+    urgent = [results[0] for results in _newest_by_test(timeline) if critical_note(results[0])]
+    return [{**flag, "severity": "critical", "severity_label": MARKED_CRITICAL,
+             "description": f"{flag.get('description') or ''} {CRITICAL}".strip()}
+            if any(_covers(flag, lab) for lab in urgent) else flag for flag in known or []]
 
 
 def _one_test(lab, other) -> bool:
@@ -274,18 +290,17 @@ def question_for_flag(flag, timeline=None) -> str:
 
 
 def lab_flags(timeline, known) -> list:
-    """A finding for every test whose newest result is outside its range.
+    """A finding for every test whose newest result is outside its range, what can't wait first.
 
-    `known` are the findings the analysis wrote; a result one of them names isn't repeated, unless it is marked
-    critical.
+    `known` are the findings the analysis wrote; a result one of them names isn't repeated.
     The mark in the records decides, for an INR on warfarin also the usual goal, and without a mark the
     range beside the result. Nothing here rates how serious a result is.
     """
     found = []
     for results in _newest_by_test(timeline):
         newest = results[0]
-        mark, goal, critical = lab_flag(newest), own_goal(newest, timeline), marked_critical(newest)
-        if not (is_flagged(mark) or goal and not goal["met"]) or not critical and any(_covers(flag, newest) for flag in known):
+        mark, goal, urgent = lab_flag(newest), own_goal(newest, timeline), critical_note(newest)
+        if not (is_flagged(mark) or goal and not goal["met"]) or any(_covers(flag, newest) for flag in known):
             continue
         reference = range_text(newest)
         whose = "Typical range" if is_typical_range(newest) else "Reference range"
@@ -293,8 +308,9 @@ def lab_flags(timeline, known) -> list:
         words, lies, only_marked = mark_text(newest), _beside_its_mark(newest), _only_marked(newest)
         found.append({
             "category": "Lab Finding",
-            "severity": "critical" if critical else "moderate",
-            "severity_label": "Marked critical" if critical else goal["label"] if goal else MARKED if only_marked else OUTSIDE,
+            "severity": "critical" if urgent else "moderate",
+            "severity_label": MARKED_CRITICAL if marked_critical(newest) else
+                              goal["label"] if goal else MARKED if only_marked else OUTSIDE,
             "title": f"{lab_name(newest)} {lab_result_text(newest)} {goal['beside']} {goal['medicine']}" if goal
                      else f"{lab_name(newest)} marked {words}" if only_marked
                      else f"{lab_name(newest)} {_WHERE.get(flag_direction(newest), 'outside')} the reference range",
@@ -303,10 +319,11 @@ def lab_flags(timeline, known) -> list:
                               else f"The record marks it \"{mark}\".")
                            + (f" The records mark it {words}" + (f", though it's {lies} that range." if lies else ".")
                               if only_marked and reference and not goal else "")
-                           + (f" {CRITICAL}" if critical else ""),
+                           + (f" {urgent}" if urgent else ""),
             "evidence": [f"{_day(lab) or 'No date'}: {lab_result_text(lab)}" for lab in results[:3]],
             "question_for_doctor": _lab_question(newest, timeline), "tests": [lab_name(newest)],
         })
+    found.sort(key=lambda flag: (flag["severity"] != "critical", flag["severity_label"] != MARKED_CRITICAL))
     typical = []
     for entry in unmarked_outside(timeline, known):
         results, newest = entry["results"], entry["results"][0]

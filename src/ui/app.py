@@ -39,8 +39,8 @@ if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
 
 from src.analysis.flag_questions import (
-    CRITICAL, MARKED, OUTSIDE, OWN_GOAL, gaps_by_test, lab_flags, newest_critical, outside_words, own_goal,
-    question_for_flag, question_for_gap,
+    critical_notes, gaps_by_test, lab_flags, outside_words, own_goal, question_for_flag, question_for_gap,
+    with_critical_notes,
 )
 from src.models import is_negated_status
 from src.standardization.loinc import is_typical_range
@@ -2193,9 +2193,9 @@ def get_labs():
     if not _profile_data:
         return jsonify([])
     timeline = normalize_lab_procedures(_profile_data.get("clinical_timeline", {}))
-    outside, critical = outside_words(timeline), set(map(id, newest_critical(timeline)))
+    outside, notes = outside_words(timeline), critical_notes(timeline)
     return jsonify([{**lab, "typical_range": is_typical_range(lab), "outside": outside.get(id(lab), ""),
-                     "critical_note": CRITICAL if id(lab) in critical else ""} for lab in timeline.get("labs", [])])
+                     "critical_note": notes.get(id(lab), "")} for lab in timeline.get("labs", [])])
 
 
 @app.route("/api/one-axis")
@@ -2433,8 +2433,9 @@ def _all_flags():
     tests that are missing, risks where the person lives, and marks on images."""
     analysis = _profile_data.get("analysis", {})
     timeline = _profile_data.get("clinical_timeline") or {}
-    flags = list(analysis.get("flags", []))
-    flags.extend(lab_flags(timeline, flags))
+    flags = with_critical_notes(analysis.get("flags"), timeline)
+    flags = sorted([*flags, *lab_flags(timeline, flags)],  # what can't wait stands first
+                   key=lambda flag: not (flag.get("severity_label") and flag.get("severity") == "critical"))
 
     # Append missing-negative monitoring gaps as moderate flags
     try:
@@ -2809,7 +2810,7 @@ def get_dashboard():
     # Flags: the same ones the Flags page lists, so that both say one number. A result
     # that is only outside its range has no severity and is counted on its own.
     flags = _all_flags()
-    outside_range = [f for f in flags if f.get("severity_label") in (MARKED, OUTSIDE, OWN_GOAL)]
+    outside_range = [f for f in flags if f.get("severity_label") and f["severity"] != "critical"]
     severity_counts = _count_severities(f for f in flags if f not in outside_range)
     flags_list = [{"title": f.get("title") or f.get("flag") or "—",
                    "severity": (f.get("severity") or "low").lower(),
