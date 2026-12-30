@@ -203,7 +203,7 @@ var BiomarkerCascades = {
             level.forEach(function(d) {
                 var box = boxes[d.id] = mapPart("button",
                     "cascade-step" + (d.patient_has ? " is-present" : ""), d.label);
-                var value = self._valueText(d) || d.measured;
+                var value = self._valueText(d) || (d.measured ? "Yours: " + d.measured : "");
                 if (value) box.appendChild(mapPart("span", "cascade-step-value", value));
                 box.setAttribute("aria-pressed", "false");
                 box.addEventListener("click", function() {

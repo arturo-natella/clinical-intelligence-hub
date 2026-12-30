@@ -3071,6 +3071,7 @@ div.map-item.is-lit { background: var(--accent-primary-12); }
 .cascade-left-out ul {
     margin: 6px 0 0;
     padding-left: 18px;
+    list-style: disc;
 }
 
 .cascade-left-out li + li {
@@ -3246,7 +3247,7 @@ div.map-item.is-lit { background: var(--accent-primary-12); }
         border-bottom: 1px solid var(--border-faint);
         overflow: visible;
     }
-    .cascade-list-title { grid-column: 1 / -1; }
+    .cascade-list-title, .cascade-left-out { grid-column: 1 / -1; }
     .cascade-graph-panel { padding: 24px 16px; overflow: visible; }
     .cascade-level { gap: 12px; }
     .cascade-detail-panel { max-height: none; overflow: visible; }
