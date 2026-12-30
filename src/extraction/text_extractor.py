@@ -15,6 +15,7 @@ Salvaged Ollama call pattern from old medgemma_text.py.
 
 import json
 import logging
+import math
 import re
 from pathlib import Path
 from typing import Optional
@@ -315,7 +316,7 @@ class TextExtractor:
 
 Extract these categories:
 1. **medications** — name, generic_name, dosage, frequency, route, status (active/discontinued/prn), reason, start_date, end_date (YYYY-MM-DD, or YYYY-MM or YYYY when the text gives no more)
-2. **labs** — name, loinc_code (only when explicitly present), value (numeric), value_text (non-numeric), unit, flag (High/Low/Normal/Critical), test_date (YYYY-MM-DD)
+2. **labs** — name, loinc_code (only when explicitly present), value (numeric), value_text (non-numeric), unit, reference_low (numeric), reference_high (numeric), flag (High/Low/Normal/Critical), test_date (YYYY-MM-DD)
 3. **diagnoses** — name, date_diagnosed (YYYY-MM-DD), status (Active/Resolved/Chronic/Ruled out)
 4. **procedures** — name, procedure_date (YYYY-MM-DD), outcome
 5. **allergies** — allergen, reaction, severity (Mild/Moderate/Severe/Life-threatening)
@@ -324,6 +325,7 @@ Extract these categories:
 
 Rules:
 - Classify by the clinical item, not the source section heading: a single laboratory test on a specimen (blood, urine, stool, or a swab), including one done at the point of care such as urine glucose, urine protein, or rapid strep, belongs in labs even if listed under Procedures. If the record gives only a status for such a test (ordered, declined, cancelled, completed, due), keep it under procedures with that status as the outcome. Panels such as urinalysis, CBC, or a metabolic or lipid panel stay in procedures; their component tests with results go in labs. Keep specimen collection, injections, and other interventions in procedures.
+- For each lab, take reference_low and reference_high only from a reference range printed beside that result. When none is printed, still extract the lab and leave both fields null. Never fill them from general medical knowledge or typical ranges.
 - Extract EVERY clinical entity you find, no matter how minor
 - Conditions listed under a "Pertinent Negatives" heading, or explicitly negated in the text ("denies", "no history of", "negative for", "ruled out"), are conditions the patient does NOT have — set their status to "Ruled out", never "Active"
 - Use null for fields you cannot determine
@@ -507,6 +509,7 @@ Output strictly valid JSON:"""
                             )
                             value = None
 
+                    reference_low, reference_high = self._printed_range(lab_data)
                     results["labs"].append(LabResult(
                         name=lab_data["name"],
                         source_procedure=lab_data.get("source_procedure"),
@@ -514,6 +517,8 @@ Output strictly valid JSON:"""
                         value=value,
                         value_text=lab_data.get("value_text"),
                         unit=lab_data.get("unit"),
+                        reference_low=reference_low,
+                        reference_high=reference_high,
                         flag=lab_data.get("flag"),
                         test_date=self._try_parse_date(lab_data.get("test_date")),
                         provenance=provenance,
@@ -583,6 +588,36 @@ Output strictly valid JSON:"""
                     ))
                 except Exception as e:
                     self._log_parse_failure("note", e)
+
+    @staticmethod
+    def _printed_range(lab_data: dict) -> tuple:
+        """The printed range an extraction gives, as (low, high) numbers, or (None, None).
+
+        Each bound is a finite number, a string holding one, or missing. Any
+        other value, or a low above the high, drops both: half of a misread
+        range would misstate the one the record printed.
+        """
+        bounds = []
+        for key in ("reference_low", "reference_high"):
+            bound = lab_data.get(key)
+            if isinstance(bound, str):
+                bound = bound.strip() or None
+            if bound is None:
+                bounds.append(None)
+                continue
+            if isinstance(bound, bool) or not isinstance(bound, (int, float, str)):
+                return None, None
+            try:
+                bound = float(bound)
+            except (ValueError, OverflowError):
+                return None, None
+            if not math.isfinite(bound):
+                return None, None
+            bounds.append(bound)
+        low, high = bounds
+        if low is not None and high is not None and low > high:
+            return None, None
+        return low, high
 
     @staticmethod
     def _log_parse_failure(category: str, error: Exception):

@@ -197,7 +197,7 @@ entities from this PII-redacted medical document into strict JSON.
 
 Extract these categories:
 1. **medications** — name, generic_name, dosage, frequency, route, status (active/discontinued/prn), reason, start_date, end_date (YYYY-MM-DD, or YYYY-MM or YYYY when the text gives no more)
-2. **labs** — name, loinc_code (only when explicitly present), value (numeric), value_text (non-numeric), unit, flag (High/Low/Normal/Critical), test_date (YYYY-MM-DD)
+2. **labs** — name, loinc_code (only when explicitly present), value (numeric), value_text (non-numeric), unit, reference_low (numeric), reference_high (numeric), flag (High/Low/Normal/Critical), test_date (YYYY-MM-DD)
 3. **diagnoses** — name, date_diagnosed (YYYY-MM-DD), status (Active/Resolved/Chronic/Ruled out)
 4. **procedures** — name, procedure_date (YYYY-MM-DD), outcome
 5. **allergies** — allergen, reaction, severity (Mild/Moderate/Severe/Life-threatening)
@@ -206,6 +206,7 @@ Extract these categories:
 
 Rules:
 - Classify by the clinical item, not the source section heading: a single laboratory test on a specimen (blood, urine, stool, or a swab), including one done at the point of care such as urine glucose, urine protein, or rapid strep, belongs in labs even if listed under Procedures. If the record gives only a status for such a test (ordered, declined, cancelled, completed, due), keep it under procedures with that status as the outcome. Panels such as urinalysis, CBC, or a metabolic or lipid panel stay in procedures; their component tests with results go in labs. Keep specimen collection, injections, and other interventions in procedures.
+- For each lab, take reference_low and reference_high only from a reference range printed beside that result. When none is printed, still extract the lab and leave both fields null. Never fill them from general medical knowledge or typical ranges.
 - Extract EVERY clinical entity, no matter how minor
 - Conditions listed under a "Pertinent Negatives" heading, or explicitly negated ("denies", "no history of", "negative for", "ruled out"), are conditions the patient does NOT have — set their status to "Ruled out", never "Active"
 - Use null for fields you cannot determine
