@@ -202,6 +202,8 @@ class TrajectoryForecaster:
 
     def _analyze_test(self, item: dict) -> Optional[dict]:
         """A straight line through one test's results, and what can be said about it."""
+        from src.report.lab_charts import how_off, outside_now
+
         # Convert dates to days from first measurement
         first_date, last_date = item["points"][0][0], item["points"][-1][0]
         xs = [(day - first_date).days for day, _, _ in item["points"]]
@@ -267,7 +269,7 @@ class TrajectoryForecaster:
 
         in_6, in_12 = ahead(183), ahead(365)
         ref_range = {"low": item["low"], "high": item["high"]} if (item["low"], item["high"]) != (None, None) else None
-        warnings = self._toward_the_edge(slope, intercept, first_date, back, ref_range, ys[-1], unit) if ref_range and in_6 else []
+        warnings = self._toward_the_edge(slope, intercept, first_date, back, ref_range, ys[-1], unit, item["typical"]) if ref_range and in_6 else []
 
         # Trend line, from the first data point as far ahead as the results allow
         end = date.fromisoformat((in_12 or in_6 or {"date": last_date.isoformat()})["date"])
@@ -297,7 +299,9 @@ class TrajectoryForecaster:
         if is_flagged(item["mark"]):  # inside the range, and marked all the same: the mark counts
             warnings = []
             about += f" The records mark the newest result {item['mark']}."
-            moved += f", and the records mark it {item['mark']}"
+        if not newer and not item["unfit"] and outside_now(item):
+            off = how_off(item)
+            moved += f". The newest one, {said(ys[-1])}, is{off[1:]}" if " between " in moved else off
             ask = "What does that mean for me, and what should we do about it?"
         if newer:
             about = f"{newer['says']} {about}"
@@ -352,7 +356,7 @@ class TrajectoryForecaster:
         return "rising" if slope > 0 else "falling"
 
     @staticmethod
-    def _toward_the_edge(slope, intercept, first_date, back, ref_range, value, unit) -> list:
+    def _toward_the_edge(slope, intercept, first_date, back, ref_range, value, unit, typical=False) -> list:
         """The day a straight line would leave the range, for a value inside it now, no farther ahead than the
         results reach back and within two years."""
         low, high = ref_range.get("low"), ref_range.get("high")
@@ -366,7 +370,7 @@ class TrajectoryForecaster:
         return [{
             "type": "threshold_crossing",
             "message": (
-                f"If it went on in a straight line, it would pass the {'upper' if slope > 0 else 'lower'} end of its range "
+                f"If it went on in a straight line, it would pass the {'upper' if slope > 0 else 'lower'} end of {'the typical' if typical else 'its'} range "
                 f"({f'{number_text(edge)} {unit}'.rstrip()}) around {crossing_date:%B %Y}."
             ),
             "crossing_date": crossing_date.isoformat(),

@@ -15,7 +15,7 @@ from src.analysis.flag_questions import TYPICAL, lab_name, range_text
 from src.analysis.med_lab_mapping import BEYOND_BOTH, dosed_by_inr, inr_goals, inr_words, raised_by_dose
 from src.standardization.loinc import is_typical_range
 from src.standardization.record_categories import (
-    FLAG_ONLY_TEXT, against, is_flagged, lab_flag, lab_result_text, lab_test_key, mark_text, newest_results,
+    FLAG_ONLY_TEXT, against, is_flagged, lab_flag, lab_result_text, lab_test_key, mark_differs, mark_text, newest_results,
     number_text, plain_number, unit_key,
 )
 
@@ -89,6 +89,16 @@ def outside_now(item) -> bool:
     return item["newer"]["outside"] if item["newer"] else item["points"][-1][2]
 
 
+def how_off(item) -> str:
+    """How the newest result is off: by its mark, or by its side of the range. '' for one that isn't."""
+    if item["newer"]:
+        return item["newer"]["mark"]
+    if is_flagged(item["mark"]):
+        return f", marked {item['mark']} in the records"
+    side = against({"value": item["points"][-1][1]}, item["low"], item["high"])
+    return f", {side} {'the typical' if item['typical'] else 'its'} range" if side in ("below", "above") else ""
+
+
 def _in_one_unit(dated) -> list:
     """The entries in the unit of the newest one.
 
@@ -117,10 +127,11 @@ def dated_ahead(labs) -> list:
 
 
 def _other_mark(item, newest) -> str:
-    marked = next((lab for lab in newest if is_flagged(lab_flag(lab))), None)
-    lab = marked or next((lab for lab in newest if lab_flag(lab)), {})
-    inside = against({"value": item["points"][-1][1]}, item["low"], item["high"]) in ("within", "")
-    return mark_text(lab) if inside == bool(marked) and (marked or item["typical"]) else ""
+    low, high = item["low"], item["high"]
+    if marked := next((lab for lab in newest if is_flagged(lab_flag(lab))), None):
+        return mark_text(marked) if mark_differs(marked, low, high) else ""
+    outside = item["typical"] and against({"value": item["points"][-1][1]}, low, high) in ("below", "above")
+    return mark_text(next((lab for lab in newest if lab_flag(lab)), {})) if outside else ""
 
 
 def series(labs, days=MIN_DAYS, medicines=()) -> list:
@@ -133,8 +144,8 @@ def series(labs, days=MIN_DAYS, medicines=()) -> list:
     when warfarin was taken: "unfit" says so, and "notes" hold what else a reader has to know.
     newer: a newest result that is no plain number, like ">8.0". The last point is not the newest then.
     typical: the range may be the app's own (loinc.is_typical_range), and every text about it says so.
-    mark: what the records call the newest point when its range says something else: "High" inside the range or
-    without one, "Normal" outside a typical one.
+    mark: what the records call the newest point when its range says something else: "High" inside or below the
+    range or without one, "Normal" outside a typical one.
     by_dose: some of the results were raised on purpose by a dose of warfarin, so a line through them foretells nothing.
     """
     found, worded = [], newest_in_words(labs)

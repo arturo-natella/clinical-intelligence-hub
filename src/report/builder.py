@@ -23,7 +23,7 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Optional
 
-from src.analysis.flag_questions import TYPICAL, own_goal, question_for_flag
+from src.analysis.flag_questions import TYPICAL, own_goal, question_for_flag, unmarked_outside
 from src.models import (
     AlertSeverity,
     AnalysisResults,
@@ -441,6 +441,19 @@ class ReportBuilder:
                 if trend:
                     self._doc.add_paragraph(f"    Trend: {trend}")
             if typical:
+                self._doc.add_paragraph(TYPICAL)
+
+        if unmarked := unmarked_outside(entries):
+            self._doc.add_heading("Not Marked in the Records, but Outside a Range", level=2)
+            as_read = {id(entry): lab for entry, lab in zip(entries["labs"], timeline.labs)}
+            for results, side in unmarked:
+                lab = as_read[id(results[0])]
+                whose = "the typical" if is_typical_range(results[0]) else "its reference"
+                p = self._doc.add_paragraph()
+                p.add_run(f"{lab.name}: ").bold = True
+                p.add_run(f"{lab_result_text(lab)} on {self._lab_date(lab)} ({side} {whose} range, {self._reference_range(lab)})"
+                          f"  [{self._format_provenance(lab.provenance)}]")
+            if any(is_typical_range(results[0]) for results, _ in unmarked):
                 self._doc.add_paragraph(TYPICAL)
 
         readings = readings_of({"vitals_log": self._tracked, "clinical_timeline": entries})

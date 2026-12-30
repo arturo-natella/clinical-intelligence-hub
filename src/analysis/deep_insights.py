@@ -47,7 +47,7 @@ INSIGHT_ENGINE_VERSIONS = {
     "pgx_collisions": 3,
     # 5: no range of its own, no trend from a few results, the INR has its own rule, and the newest result is named (December 30, 2026).
     # 6: a range that may be the app's own is called typical (December 30, 2026).
-    "trajectories": 6,
+    "trajectories": 7,
     # 4: one rule per condition instead of a count of matches (December 28, 2026).
     # 5: what an independent review of those rules found (December 29, 2026).
     "cross_specialty": 5,

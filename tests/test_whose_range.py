@@ -15,6 +15,7 @@ import pytest
 
 from src.analysis.flag_questions import TYPICAL, lab_flags
 from src.analysis.trajectory import TrajectoryForecaster
+from src.analysis.visit_prep import VisitPrepGenerator
 from src.models import ClinicalTimeline, PatientProfile
 from src.report.builder import ReportBuilder
 from src.report.lab_charts import series
@@ -91,14 +92,18 @@ def test_a_result_with_a_sign_names_the_typical_range_too():
     assert ", above the typical range (" in item["newer"]["says"]
 
 
-@pytest.mark.parametrize("printed, words", [(None, "(Typical range: 4 to 5.6 %)"), ((4, 6), "(Reference: 4 to 6 %)")])
-def test_the_printout_says_which_range_it_is(printed, words, tmp_path):
+def printout(labs, folder) -> str:
     from docx import Document
 
-    profile = PatientProfile(clinical_timeline=ClinicalTimeline.model_validate({"labs": hba1c(printed)}))
-    document = Document(str(ReportBuilder().generate(profile, tmp_path / "report.docx")))
-    text = "\n".join([p.text for p in document.paragraphs]
+    profile = PatientProfile(clinical_timeline=ClinicalTimeline.model_validate({"labs": labs}))
+    document = Document(str(ReportBuilder().generate(profile, folder / "report.docx")))
+    return "\n".join([p.text for p in document.paragraphs]
                      + [cell.text for table in document.tables for row in table.rows for cell in row.cells])
+
+
+@pytest.mark.parametrize("printed, words", [(None, "(Typical range: 4 to 5.6 %)"), ((4, 6), "(Reference: 4 to 6 %)")])
+def test_the_printout_says_which_range_it_is(printed, words, tmp_path):
+    text = printout(hba1c(printed), tmp_path)
     assert words in text and (TYPICAL in text) is (printed is None) and "lab's range" not in text
 
 
@@ -163,7 +168,7 @@ def test_a_result_the_records_mark_is_never_just_inside_the_range():
     assert "The records mark the newest result High, though it's inside the typical range (0.6 to 1.2 mg/dL)." in card["summary"]["lab"]
     (trend,) = said["trends"]["trajectories"]
     assert trend["about"].endswith("The records mark the newest result High.") and trend["warnings"] == []
-    assert trend["question"] == ("My Creatinine went from 0.8 to 1.1 mg/dL, and the records mark it High. "
+    assert trend["question"] == ("My Creatinine went from 0.8 to 1.1 mg/dL, marked High in the records. "
                                  "What does that mean for me, and what should we do about it?")
     (row,) = said["before and now"]["medicines"]
     assert row["tests"][0]["text"].endswith("The records mark it High, though it's inside the typical range (0.6 to 1.2 mg/dL).")
@@ -278,6 +283,42 @@ def test_an_older_creatinine_doesnt_hide_a_newer_egfr_below_measure():
     assert row["question"].startswith("My eGFR was <15 mL/min")
 
 
+@pytest.mark.parametrize("beside", [{"value": None, "value_text": ">60"}, {"value": 75}])
+def test_of_one_day_the_kidney_value_that_is_off_is_asked_about(beside):
+    """A creatinine of ">2.4", marked critical, stood behind an eGFR of the same day that looked fine."""
+    creatinine = {**read_from_a_page("Creatinine", None, "2026-12-01", "mg/dL", "Critical High"), "value_text": ">2.4"}
+    egfr = {**read_from_a_page("eGFR", None, "2026-12-01", "mL/min"), **beside}
+    (row,) = everything_said([read_from_a_page("Creatinine", 0.9, "2025-06-10", "mg/dL"), creatinine, egfr])["before and now"]["medicines"]
+    assert "Creatinine: >2.4 mg/dL (Dec 1, 2026)." in row["kidneys"]
+    assert row["question"] == ("My Creatinine was >2.4 mg/dL (Dec 1, 2026), marked Critical High in the records. "
+                               "Is Metformin 1000mg still the right dose for me?")
+
+
+def test_a_mark_that_points_the_other_way_counts():
+    """An evening cortisol of 5.5 is marked High. The app only knows the morning's range and said "below"."""
+    said = everything_said(course("Cortisol", "ug/dL", (4.1, 4.8, 5.5), "High"), {"name": "Prednisone", "start_date": "2026-02-01", "status": "active"})
+    card = said["chart"]["cards"][0]
+    assert card["state"] == {"text": "Marked High", "kind": "bad"}
+    assert "The records mark the newest result High, though it's below the typical range (6 to 23 ug/dL)." in card["summary"]["lab"]
+    assert ", marked High in the records. " in said["trends"]["trajectories"][0]["question"]
+    (flag,) = said["flags"]
+    assert flag["title"] == "Cortisol marked High" and flag["description"].endswith("The records mark it High, though it's below that range.")
+    assert ", marked High in the records. " in flag["question_for_doctor"]
+
+
+def test_a_creatinine_marked_on_the_day_of_a_fine_egfr_is_asked_about():
+    labs = [read_from_a_page("Creatinine", 1.28, "2026-12-01", "mg/dL", "H"), read_from_a_page("eGFR", 66, "2026-12-01", "mL/min/1.73")]
+    (row,) = everything_said(labs)["before and now"]["medicines"]
+    assert row["kidneys"] == ("Its dose depends on the kidneys. eGFR: 66 mL/min/1.73 (Dec 1, 2026). Creatinine: 1.28 mg/dL (Dec 1, 2026).")
+    assert row["question"] == ("My Creatinine was 1.28 mg/dL (Dec 1, 2026), above the typical range. "
+                               "Is Metformin 1000mg still the right dose for me?")
+
+
+def test_the_end_of_a_typical_range_is_called_typical():
+    (trend,) = everything_said(course("Potassium", "mmol/L", (4.1, 4.4, 4.8), ""))["trends"]["trajectories"]
+    assert "it would pass the upper end of the typical range (5 mmol/L) around" in trend["warnings"][0]["message"]
+
+
 def test_before_and_now_names_a_mark_of_normal_too():
     (row,) = everything_said(course("Potassium", "mmol/L", (4.1, 4.4, 5.2), "Normal"), LISINOPRIL)["before and now"]["medicines"]
     assert row["tests"][0]["text"].endswith("Now outside the typical range (3.5 to 5 mmol/L). The records mark it Normal.")
@@ -286,10 +327,77 @@ def test_before_and_now_names_a_mark_of_normal_too():
 def test_a_value_that_stayed_the_same_went_nowhere():
     """ "My Creatinine went from 1.1 to 1.1 mg/dL ... Could any of this have to do with it?" """
     said = everything_said(course("Creatinine", "mg/dL", (1.1, 1.1, 1.1), "High"), {**LISINOPRIL, "start_date": "2026-05-20"})
-    assert said["trends"]["trajectories"][0]["question"].startswith("My Creatinine stayed at 1.1 mg/dL, and the records mark it High. ")
+    assert said["trends"]["trajectories"][0]["question"].startswith("My Creatinine stayed at 1.1 mg/dL, marked High in the records. ")
     text = json.dumps(said["chart"])
     assert "1.1 both times (Jan 2026 and Jun 2026), with this in between: Lisinopril started." in text
     assert ("My Creatinine stayed at 1.1 mg/dL between Jan 2026 and Jun 2026. In that time: Lisinopril started, 20mg "
             "(May 2026). Is that what you'd expect?") in text and "from 1.1 to 1.1" not in text
     wobbly = everything_said(course("Creatinine", "mg/dL", (1.1, 1.12, 1.1), ""))["trends"]["trajectories"][0]
     assert wobbly["question"].startswith("My Creatinine stayed between 1.1 and 1.12 mg/dL. ")
+
+
+# ── Results outside a range that nobody marked ─────────────────────────
+
+@pytest.mark.parametrize("name, unit", [
+    ("eGFR", "mL/min/1.73"), ("eGFR", "mL/min/1.73m²"), ("eGFR", "mL/min/1.73 m²"), ("eGFR", "mL/min"), ("HbA1c", "% of total Hgb"),
+    ("WBC", "Thousand/uL"), ("WBC", "x10³/µL"), ("Platelets", "×10³/µL"), ("WBC", "10⁹/L"), ("LDL Cholesterol", "mg/dL (calc)"),
+])
+def test_units_as_labs_print_them_are_recognized(name, unit):
+    """Labcorp prints the eGFR in "mL/min/1.73", Quest the HbA1c in "% of total Hgb": neither got a range."""
+    lab = read_from_a_page(name, 1, "2026-12-01", unit)
+    assert (lab["reference_low"], lab["reference_high"]) != (None, None) and is_typical_range(lab)
+
+
+def test_a_failing_kidney_is_asked_about_without_mark_range_or_unit():
+    for unit in ("mL/min", ""):
+        (row,) = everything_said([read_from_a_page("eGFR", 9, "2026-12-01", unit)])["before and now"]["medicines"]
+        assert row["question"].startswith("My eGFR was 9") and row["question"].endswith("Is Metformin 1000mg still the right dose for me?")
+    (row,) = everything_said([read_from_a_page("eGFR", 85, "2026-12-01", "mL/min")])["before and now"]["medicines"]
+    assert row["question"] == ""
+
+
+def test_results_outside_a_typical_range_that_nobody_marked_are_one_entry():
+    """A potassium of 7.5 without a mark was red on the chart, and the Flags page didn't name it."""
+    labs = [read_from_a_page("TSH", 4.2, "2026-11-01", "mIU/L"), read_from_a_page("Potassium", 7.5, "2026-12-01", "mmol/L"),
+            read_from_a_page("Sodium", 140, "2026-12-01", "mmol/L"), read_from_a_page("Calcium", 10.6, "2026-12-01", "mg/dL", "Normal")]
+    (flag,) = everything_said(labs)["flags"]
+    assert flag["title"] == "Potassium and TSH are outside a typical range, not marked in your records"
+    assert flag["severity_label"] == "Outside range" and TYPICAL in flag["description"]
+    assert flag["evidence"] == ["Potassium: 7.5 mmol/L on December 1, 2026, above the typical range (3.5 to 5 mmol/L)",
+                                "TSH: 4.2 mIU/L on November 1, 2026, above the typical range (0.4 to 4 mIU/L)"]
+    assert flag["question_for_doctor"] == (
+        "These results are outside a typical range, and nothing in my records marks them: Potassium 7.5 mmol/L (December 1, 2026) "
+        "and TSH 4.2 mIU/L (November 1, 2026). Does one of them need a closer look?")
+    (flag,) = everything_said(labs[1:])["flags"]
+    assert flag["title"] == "Potassium is above a typical range, not marked in your records"
+    assert flag["question_for_doctor"] == ("My Potassium was 7.5 mmol/L on December 1, 2026. That is above a typical range, and nothing "
+                                           "in my records marks it. Does it need a closer look?")
+
+
+def test_one_outside_the_range_the_record_brings_is_an_entry_of_its_own():
+    (flag,) = everything_said([read_from_a_page("Potassium", 5.6, "2026-12-01", "mmol/L", printed=(3.4, 5.1))])["flags"]
+    assert flag["title"] == "Potassium above the reference range"
+    assert flag["description"] == "5.6 mmol/L on December 1, 2026. Reference range: 3.4 to 5.1 mmol/L. Nothing in your records marks it."
+    assert flag["question_for_doctor"].startswith("My Potassium result was 5.6 mmol/L on December 1, 2026, above the reference range. ")
+
+
+def test_an_inr_on_warfarin_is_not_called_outside_a_typical_range():
+    warfarin = {"name": "Warfarin", "dosage": "5mg", "start_date": "2025-06-01", "status": "active"}
+    labs = [read_from_a_page("INR", 2.5, "2026-12-01", ""), read_from_a_page("Prothrombin Time", 28, "2026-12-01", "seconds")]
+    assert everything_said(labs, warfarin)["flags"] == []
+
+
+def test_visit_prep_and_the_printout_name_them_too(tmp_path):
+    labs = [read_from_a_page("Potassium", 7.5, "2026-12-01", "mmol/L"), read_from_a_page("Sodium", 140, "2026-12-01", "mmol/L")]
+    (row,) = VisitPrepGenerator()._flagged_labs({"labs": labs, "medications": []})
+    assert (row["name"], row["flag"]) == ("Potassium", "above a typical range, not marked")
+    text = printout(labs, tmp_path)
+    assert "Not Marked in the Records, but Outside a Range" in text and "Flagged Results" not in text
+    assert "Potassium: 7.5 mmol/L on 2026-12-01 (above the typical range, 3.5 to 5 mmol/L)  [lab.pdf, p.1]" in text and TYPICAL in text
+
+
+def test_the_trend_of_a_result_that_is_off_asks_what_to_do():
+    """ "My Potassium went from 4.1 to 7.5 mmol/L. Should we keep an eye on it, and how often should it be checked?" """
+    (trend,) = everything_said(course("Potassium", "mmol/L", (4.1, 4.4, 7.5), ""))["trends"]["trajectories"]
+    assert trend["question"] == ("My Potassium went from 4.1 to 7.5 mmol/L, above the typical range. "
+                                 "What does that mean for me, and what should we do about it?")

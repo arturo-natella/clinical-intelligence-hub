@@ -20,10 +20,11 @@ from datetime import datetime, date, timedelta
 from pathlib import Path
 from typing import Optional
 
-from src.analysis.flag_questions import gaps_by_test, question_for_flag, question_for_gap
+from src.analysis.flag_questions import gaps_by_test, question_for_flag, question_for_gap, unmarked_outside
 from src.analysis.interaction_timeline import medicine_pairs, question_for_pair
 from src.analysis.symptom_analytics import STRENGTHS, claim_ratings, part_of_day, standout, strength_over_time
 from src.local_llm import call_local_text_model
+from src.standardization.loinc import is_typical_range
 from src.standardization.record_categories import (
     is_flagged,
     lab_flag,
@@ -130,9 +131,10 @@ class VisitPrepGenerator:
     # ── Section 3: Flagged Labs ──────────────────────────
 
     def _flagged_labs(self, timeline: dict) -> list:
-        """Abnormal lab results with trend indicators."""
+        """Results marked in the records, or outside their range without a mark, and whether they rose or fell."""
         labs = timeline.get("labs", [])
         flagged = []
+        unmarked = {lab_test_key(results[0]): side for results, side in unmarked_outside(timeline)}
 
         # One group per test, however its name is written.
         lab_groups = {}
@@ -147,7 +149,8 @@ class VisitPrepGenerator:
                 continue
 
             latest = entries[0]
-            if is_flagged(lab_flag(latest)):
+            side = unmarked.get(lab_test_key(latest))
+            if side or is_flagged(lab_flag(latest)):
                 # Unknown unless two plain numbers in one unit, from two days, compare.
                 trend = "—"
                 previous = entries[1] if len(entries) >= 2 else {}
@@ -161,7 +164,8 @@ class VisitPrepGenerator:
                     "value": latest.get("value"),
                     "unit": latest.get("unit") or "",
                     "result": lab_result_text(latest),
-                    "flag": lab_flag(latest).lower(),
+                    "flag": (f"{side} {'a typical' if is_typical_range(latest) else 'its'} range, not marked" if side
+                             else lab_flag(latest).lower()),
                     "reference_range": latest.get("reference_range", ""),
                     "test_date": latest.get("test_date"),
                     "trend": trend,

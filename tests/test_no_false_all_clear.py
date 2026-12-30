@@ -172,9 +172,9 @@ EGFR = [lab("eGFR", value, day, "mL/min", 60, None) for value, day in (
 
 
 @pytest.mark.parametrize("value, flag, low, high, kind, where", [
-    (">60", "Normal", 60, None, "good", ", inside its range (60 mL/min or more)"),
+    (">60", "Normal", 60, None, "good", ", inside the typical range (60 mL/min or more)"),
     (">60", None, 90, None, "watch", ""),
-    ("<30", None, 60, None, "bad", ", below its range (60 mL/min or more)"),
+    ("<30", None, 60, None, "bad", ", below the typical range (60 mL/min or more)"),
     ("Trace", None, 60, None, "watch", "")])
 def test_a_newest_result_with_a_sign_is_judged_only_as_far_as_the_sign_tells(value, flag, low, high, kind, where):
     shown = card([*EGFR, {**lab("eGFR", None, "2026-12-01", "mL/min", low, high, flag), "value_text": value}])

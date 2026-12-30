@@ -343,6 +343,13 @@ def lab_flag(lab) -> str:
     return flag
 
 
+def mark_differs(lab, low, high) -> bool:
+    """Whether a result is marked and its range says something else: "High" inside or below it, or without one."""
+    side = against(lab, low, high)
+    return is_flagged(lab_flag(lab)) and (
+        side in ("within", "") or {"high": "above", "low": "below"}.get(flag_direction(lab), side) != side)
+
+
 def mark_text(lab) -> str:
     """The entry's flag in words: "High" for "H", "Critical Low" for "LL", any other as written."""
     return _SHORT_FLAGS.get(flag_key(_field(lab, "flag")), lab_flag(lab))

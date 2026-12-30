@@ -231,8 +231,14 @@ _UNIT_SYNONYMS = {
     "10*12/l": "10^6/ul", "x10e12/l": "10^6/ul",
     "ug/l": "ng/ml", "ng/l": "pg/ml", "iu/l": "u/l", "uiu/ml": "miu/l", "mu/l": "miu/l",
     "sec": "seconds", "s": "seconds", "mm/h": "mm/hr",
-    "ml/min/1.73m^2": "ml/min/1.73m2", "ml/min/{1.73_m2}": "ml/min/1.73m2",
+    # As Quest, Labcorp and older hospital systems print them
+    "thousand/ul": "10^3/ul", "th/cmm": "10^3/ul", "th/cumm": "10^3/ul",
+    "million/ul": "10^6/ul", "mil/cmm": "10^6/ul", "mil/cumm": "10^6/ul",
+    "%oftotalhgb": "%", "units/l": "u/l",
+    **dict.fromkeys(("ml/min", "ml/min/1.73", "ml/min/1.73m^2", "ml/min/1.73m*2", "ml/min/1.73sqm", "ml/min/1.73sq.m",
+                     "ml/min/{1.73_m2}"), "ml/min/1.73m2"),
 }
+_RAISED = str.maketrans("\u2070\u00b9\u00b2\u00b3\u2074\u2075\u2076\u2077\u2078\u2079", "0123456789")
 _UNITLESS = frozenset({"", "ratio", "{ratio}", "inr", "ph", "index"})
 
 # Raised when the matcher, the seed codes, or the repair below change, so a
@@ -268,8 +274,9 @@ _ADDED_ALIASES = {
 
 
 def _unit_key(unit) -> str:
-    key = str(unit or "").strip().lower().replace(" ", "").replace("µ", "u").replace("μ", "u")
-    key = key.replace("mcg", "ug")
+    key = str(unit or "").strip().lower().replace(" ", "").replace("µ", "u").replace("μ", "u").replace("\u00d7", "x")
+    key = re.sub("[\u2070\u00b9\u00b2\u00b3\u2074-\u2079]+", lambda raised: "^" + raised[0].translate(_RAISED), key)
+    key = key.replace("mcg", "ug").removesuffix("(calc)")
     return _UNIT_SYNONYMS.get(key, key)
 
 

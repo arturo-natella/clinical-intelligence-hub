@@ -656,7 +656,8 @@ def _lab_words(item, mine) -> list:
     elif item["range"] or item["mark"]:
         where = f"the {'typical ' if item['typical'] else ''}range ({item['range']})"
         lab.append(f"The records mark the newest result {item['mark']}"
-                   + (f", though it's inside {where}." if item["range"] else ".") if is_flagged(item["mark"]) else
+                   + (f", though it's {_side(item, last) or 'inside'} {where}." if item["range"] else ".")
+                   if is_flagged(item["mark"]) else
                    f"The newest result is {_side(item, last) or 'inside'} {where}"
                    + (f", though the records mark it {item['mark']}." if item["mark"] else "."))
     lab += item["notes"]
