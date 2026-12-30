@@ -17,6 +17,7 @@ import json
 import logging
 import math
 import re
+from collections import Counter
 from pathlib import Path
 from typing import Optional
 
@@ -474,7 +475,7 @@ Output strictly valid JSON:"""
             extraction_model="medgemma-27b",
         )
 
-        ranges = None if text is None else printed_ranges(text)
+        ranges = None if text is None else self._ranges_beside_results(text, extracted.get("labs"))
 
         for med_data in extracted.get("medications", []):
             if isinstance(med_data, dict) and med_data.get("name"):
@@ -598,7 +599,19 @@ Output strictly valid JSON:"""
                     self._log_parse_failure("note", e)
 
     @staticmethod
-    def _printed_range(lab_data: dict, ranges: Optional[set] = None) -> tuple:
+    def _ranges_beside_results(text: str, labs) -> Counter:
+        """The ranges the text prints, less each result that is written as a limit
+        itself: "eGFR >60" is what was measured, not what is normal."""
+        ranges = printed_ranges(text)
+        for lab in labs or []:
+            if isinstance(lab, dict):
+                stated = {limit for key in ("value", "value_text")
+                          for limit in printed_ranges(str(lab.get(key) or "")) if None in limit}
+                ranges.subtract(stated)
+        return +ranges  # only what is still there
+
+    @staticmethod
+    def _printed_range(lab_data: dict, ranges: Optional[Counter] = None) -> tuple:
         """The printed range an extraction gives, as (low, high) numbers, or (None, None).
 
         Each bound is a finite number, a string holding one, or missing. Any

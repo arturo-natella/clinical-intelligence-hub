@@ -89,10 +89,17 @@ def test_a_fhir_range_is_the_records(tmp_path):
     assert [_range(lab) for lab in labs] == [(3.5, 5.0, "record"), (3.5, 5.0, "app")]
 
 
-def test_a_finding_of_none_stays_a_result_beside_its_printed_range(tmp_path):
-    labs = _run(tmp_path, [_lab(0, 2, name="Hyaline Casts", value=None, value_text="None", unit="/lpf"),
-                           _lab(0, 2, name="Hyaline Casts", value=3, unit="/lpf")])
-    assert [(lab.value, lab.value_text) for lab in labs] == [(None, "None"), (3, None)]
+@pytest.mark.parametrize("unit", ["/lpf", None])
+def test_a_finding_of_none_stays_a_result_beside_its_printed_range(tmp_path, unit):
+    # Read as a page is: the entries are folded once before anything says whose range it is.
+    results = TextExtractor._empty_result()
+    TextExtractor.__new__(TextExtractor)._merge_results(results, {"labs": [
+        {"name": "Crystals", "value": value, "value_text": text, "unit": unit, "test_date": "2000-01-02",
+         "reference_low": 0, "reference_high": 1} for value, text in ((None, "None"), (3, None))]},
+        "synthetic.pdf", 1, "Crystals None 0-1. Crystals 3 0-1.")
+    labs = _run(tmp_path, results["labs"])
+    assert [(lab.value, lab.value_text, _range(lab)) for lab in labs] == [
+        (None, "None", (0, 1, "record")), (3, None, (0, 1, "record"))]
 
 
 # ── A second copy of one result ───────────────────────────
@@ -244,6 +251,22 @@ def test_a_low_of_zero_nobody_printed_is_left_out_only_beside_a_one_sided_range(
     assert _read("Potassium 2.9 mmol/L 3.5-5.1", 0, 5.1) == (None, None)
 
 
+def _read_all(text, *labs):
+    results = TextExtractor._empty_result()
+    TextExtractor.__new__(TextExtractor)._merge_results(
+        results, {"labs": [{"name": "eGFR", "unit": "mL/min", **lab} for lab in labs]}, "synthetic.pdf", 1, text)
+    return [(lab.reference_low, lab.reference_high) for lab in results["labs"]]
+
+
+@pytest.mark.parametrize("stated", [{"value": ">60"}, {"value_text": ">60"}, {"value": None, "value_text": "> 60"},
+                                    {"value": ">60", "value_text": ">60"}])
+def test_a_result_written_as_a_limit_is_not_a_range(stated):
+    low = {"reference_low": 60}
+    assert _read_all("eGFR >60 mL/min. eGFR 55 mL/min.", {**stated, **low}, {"value": 55, **low}) == [(None, None)] * 2
+    # Printed once more, as the range, it is one.
+    assert _read_all("eGFR >60 mL/min. eGFR 55 mL/min (>60).", {**stated, **low}, {"value": 55, **low}) == [(60, None)] * 2
+
+
 def test_a_letter_without_a_printed_range_gives_none_of_the_apps_usual_ranges():
     letter = ("Page 7. Age 62, Ht 70 in, Wt 180 lb, BP 120/80, pulse 60. Seen 12/01/2000 at 10:20, room 150, suite 200. "
               "Aspirin 81 mg, vitamin D 30 mg, atorvastatin 40 mg. Call 100 for help. Glucose 105, BUN 22, LDL 118, "
@@ -359,8 +382,16 @@ def test_the_labs_page_does_not_print_the_field_as_an_unnamed_extra():
     ("150-400 Thousand/uL", {(150, 400)}), ("no less than 40", {(40, None)}), ("no more than 5", {(None, 5)}),
     ("Ref:70-100", {(70, 100)}), ("Ref.70-100", {(70, 100)}), ("(H)70-100", {(70, 100)}),
     ("3.5-\n5.1", {(3.5, 5.1)}), ("0,125-0,5", {(0.125, 0.5)}), ("Negative", set()),
+    (">/= 60", {(60, None)}), ("</=100", {(None, 100)}), (">OR=60", {(60, None)}), ("40 and above", {(40, None)}),
+    ("greater than/equal to 60", {(60, None)}), ("less than or equal to 5", {(None, 5)}),
+    ("4.5 x10E3/uL - 11.0 x10E3/uL", {(4.5, 11)}), ("60 mL/min/1.73m2 or greater", {(60, None)}),
+    ("3.5      -      5.1", {(3.5, 5.1)}),
+    ('{"high": {"value": 5.1}, "low": {"value": 3.5}}', {(3.5, 5.1)}),
+    # Sentences and lists are not ranges.
+    ("Ht 70\n- 100 mg aspirin daily", set()), ("Pages 7-20", set()), ("page 7 to 20", set()),
+    ("walk at least 40 minutes", set()), ("LDL goal under 100", set()), ("over 60 years old", set()),
 ])
 def test_only_what_is_printed_as_a_range_is_one(text, printed):
     from src.extraction.printed_ranges import printed_ranges
 
-    assert printed_ranges(text) == printed
+    assert set(printed_ranges(text)) == printed

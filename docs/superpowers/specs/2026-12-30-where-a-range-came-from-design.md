@@ -114,13 +114,17 @@ The session decided these; Arturo has not reviewed them.
   that an ordinary letter with ages, doses and room numbers let 21 of the table's 76 ranges pass, so
   the check now asks for a printed range.
 - "<100" read as 0 to 100 is kept as "up to 100". Half of a two-sided range is dropped.
+- A limit that is a result itself ("eGFR >60") is no range, unless the text prints it once more.
 - A layout the check does not know, such as low and high in separate columns, loses its range. The
   app then fills in its own and marks it "app", so the error is on the safe side.
 - The sentence under the new heading no longer says "No range was read from the record": an entry
   with a range and no result can be folded into its result, and its range goes with it, as before.
 - "None" as a microscopy finding ("Hyaline casts: None /lpf, 0-2") stays a result beside a range. A
   printed range would otherwise have turned it into a blank, and the app's own range already did.
-- Text for the cloud reader is cut at a line's end or a space, so no number is cut in two.
+  Without a unit, a range that starts above zero still makes "None" a blank. The cost: a missing
+  number that a model answers with "None", beside "<3.0" and no unit, shows as "None".
+- Text for the cloud reader is cut at a line's end or a space when one is near, so numbers are
+  rarely cut in two. The longest documents can need one more call.
 - The Labs page does not show the field yet.
 - A copy of the sample that an older release saved is recognized but does not gain the field.
 - The one-time repair of old codes can clear a range and fill in the same numbers again. That range

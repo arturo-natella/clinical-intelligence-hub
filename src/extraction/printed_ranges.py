@@ -11,31 +11,33 @@ none, and the app then marks the range it fills in as its own.
 """
 
 import re
+from collections import Counter
 from typing import Optional
 
 _DASH = r"\-" "\u2010\u2011\u2013\u2014\u2212~"
 _NUMBER = r"(?:\d+(?:[.,]\d+)*|(?<![a-z\d])\.\d+)"  # "Ref.70" is 70, not .70
-# A number stands on its own: not inside a longer one, a day or a phone number.
-_START = rf"(?<!\d)(?<!\d[.,/:{_DASH}])"
+# A number stands on its own: not inside a longer one, a day, a phone number, a page count or "x10E3".
+_START = rf"(?<![a-z\d^*])(?<!\d[.,/:{_DASH}])(?<!page )(?<!pages )"
 _END = rf"(?!\d|[.,/:{_DASH}]\d)"
-_UNIT = r"(?:[a-z\u00b5\u03bc%][a-z\u00b5\u03bc%/]{0,11}\s{0,3})?"
-_OR_EQUAL = r"\s{0,3}(?:or\s{1,3}(?:equal\s{1,3}(?:to\s{1,3})?)?)?=?\s{0,3}"
+_GAP = r"[ \t\u00a0]{0,10}"
+_UNIT = rf"(?:[a-z\u00b5\u03bc%][a-z\u00b5\u03bc%/\d.^*]{{0,15}}{_GAP})?"
+_OR_EQUAL = r"\s{0,3}(?:(?:or\s{0,3}|/)(?:equal\s{1,3}(?:to\s{1,3})?)?)?=?\s{0,3}"
 
-# Looked for at every position: "1 -2 to +3" holds "1 -2" and "-2 to +3".
+# Looked for at every position: "1 -2 to +3" holds "1 -2" and "-2 to +3". A dash that
+# opens a line starts a list, so the two numbers may part only after it.
 _BETWEEN = re.compile(
-    rf"(?=(?:{_START}|(?<!\d)(?=[-\u2212+]))([-\u2212+]?{_NUMBER})\s{{0,3}}{_UNIT}"
-    rf"(?:[{_DASH}]{{1,2}}|to|through|thru)\s{{0,3}}([-\u2212+]?{_NUMBER}){_END})", re.I)
+    rf"(?=(?:{_START}|(?<!\d)(?=[-\u2212+]))([-\u2212+]?{_NUMBER}){_GAP}{_UNIT}"
+    rf"(?:[{_DASH}]{{1,2}}|to|through|thru)\s{{0,10}}([-\u2212+]?{_NUMBER}){_END})", re.I)
+# Words a sentence would use as well ("under 100", "at least 40 minutes") are left out.
 _UP_TO = re.compile(
-    rf"(?:<|\u2264|&lt;|\b(?<!no )(?<!not )less than|\bbelow|\bunder|\bup to|\bno more than|\bnot more than)"
-    rf"{_OR_EQUAL}({_NUMBER}){_END}"
-    rf"|{_START}({_NUMBER})\s{{0,3}}{_UNIT}or (?:less|lower|below|under)\b", re.I)
+    rf"(?:<|\u2264|&lt;|\b(?<!no )(?<!not )less than|\bnot? more than){_OR_EQUAL}({_NUMBER}){_END}"
+    rf"|{_START}({_NUMBER}){_GAP}{_UNIT}(?:or|and) (?:less|lower|below|under)\b", re.I)
 _FROM = re.compile(
-    rf"(?:>|\u2265|&gt;|\b(?<!no )(?<!not )(?:more|greater|higher) than|\babove|\bover|\bat least|\bnot? less than)"
-    rf"{_OR_EQUAL}({_NUMBER}){_END}"
-    rf"|{_START}({_NUMBER})\s{{0,3}}{_UNIT}or (?:greater|more|higher|above|over)\b", re.I)
-_FHIR_LOW, _FHIR_HIGH = (
+    rf"(?:>|\u2265|&gt;|\b(?<!no )(?<!not )(?:more|greater|higher) than|\bnot? less than){_OR_EQUAL}({_NUMBER}){_END}"
+    rf"|{_START}({_NUMBER}){_GAP}{_UNIT}(?:or|and) (?:greater|more|higher|above|over)\b", re.I)
+_LOW, _HIGH = (
     rf'"{bound}"\s*:\s*\{{[^{{}}]*?"value"\s*:\s*(-?{_NUMBER})[^{{}}]*\}}' for bound in ("low", "high"))
-_FHIR = re.compile(rf"{_FHIR_LOW}\s*,\s*{_FHIR_HIGH}|{_FHIR_LOW}|{_FHIR_HIGH}")
+_FHIR = re.compile(rf"{_LOW}\s*,\s*{_HIGH}|{_HIGH}\s*,\s*{_LOW}|{_LOW}|{_HIGH}")
 
 
 def _number(written: Optional[str]) -> Optional[float]:
@@ -50,12 +52,13 @@ def _number(written: Optional[str]) -> Optional[float]:
         return None
 
 
-def printed_ranges(text: str) -> set:
-    """Every (low, high) the text prints as a range; the open side of a limit is None."""
-    found = {(_number(low), _number(high)) for low, high in _BETWEEN.findall(text)}
-    found = {pair for pair in found if None not in pair}
-    found |= {(None, _number(before or after)) for before, after in _UP_TO.findall(text)}
-    found |= {(_number(before or after), None) for before, after in _FROM.findall(text)}
-    for low, high, only_low, only_high in _FHIR.findall(text):
-        found.add((_number(low or only_low or None), _number(high or only_high or None)))
-    return found - {(None, None)}
+def printed_ranges(text: str) -> Counter:
+    """How often the text prints each (low, high) as a range; the open side of a limit is None."""
+    found = [(_number(low), _number(high)) for low, high in _BETWEEN.findall(text)]
+    found = [pair for pair in found if None not in pair]
+    found += [(None, _number(before or after)) for before, after in _UP_TO.findall(text)]
+    found += [(_number(before or after), None) for before, after in _FROM.findall(text)]
+    for low, high, high_first, low_last, only_low, only_high in _FHIR.findall(text):
+        found.append((_number(low or low_last or only_low or None),
+                      _number(high or high_first or only_high or None)))
+    return Counter(pair for pair in found if pair != (None, None))

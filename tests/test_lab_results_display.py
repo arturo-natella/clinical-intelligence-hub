@@ -1069,7 +1069,7 @@ NONE_CASES = [
     ({"value_text": "Nil", "reference_low": 3.5, "reference_high": 5.1}, False, "Result not recorded"),
     ({"value_text": "None", "unit": "/HPF"}, True, "None /HPF"),
     ({"value_text": "None"}, True, "None"),
-    # A range beside a count per field, or one from zero that the record printed, leaves the finding.
+    # A range beside a count per field, or one that starts at zero without a unit, leaves the finding.
     ({"value_text": "None", "unit": "/lpf", "reference_low": 0, "reference_high": 2}, True, "None /lpf"),
     ({"value_text": "None", "unit": "/hpf", "reference_low": 0, "reference_high": 0,
       "reference_range_source": "app"}, True, "None /hpf"),
@@ -1078,7 +1078,7 @@ NONE_CASES = [
     ({"value_text": "Nil", "reference_high": 1, "reference_range_source": "record"}, True, "Nil"),
     ({"value_text": "None", "reference_low": 0.8, "reference_high": 1.1,
       "reference_range_source": "record"}, False, "Result not recorded"),
-    ({"value_text": "None", "reference_low": 0, "reference_high": 1}, False, "Result not recorded"),
+    ({"value_text": "None", "reference_low": 0, "reference_high": 1}, True, "None"),
     ({"value_text": "None", "unit": "mmol/L", "reference_low": 0, "reference_high": 1,
       "reference_range_source": "record"}, False, "Result not recorded"),
     ({"value_text": "null"}, False, "Result not recorded"),

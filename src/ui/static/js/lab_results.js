@@ -211,12 +211,11 @@ var LabResults = {
     },
 
     // A test reported as a number: its unit is no count per field, or without a unit it has a
-    // range. One the record printed from zero ("Crystals None 0-1") fits a count too.
+    // range that starts above zero. "Crystals None 0-1" is a finding, "INR None 0.8-1.1" a blank.
     _measured: function(lab) {
         var unit = LabResults._text(lab.unit).toLowerCase();
         if (unit) return !/hpf|lpf|field/.test(unit);
-        if (lab.reference_range_source === "record") return !!lab.reference_low;
-        return lab.reference_low != null || lab.reference_high != null;
+        return !!lab.reference_low;
     },
 
     // The result text, or "" for a blank written as text: "null", "-", or

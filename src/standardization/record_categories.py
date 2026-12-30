@@ -378,14 +378,11 @@ def flag_direction(lab) -> str:
 
 def _measured(lab) -> bool:
     """A test reported as a number: its unit is no count per field, or without a unit it has a
-    range. One the record printed from zero ("Crystals None 0-1") fits a count too, so it says nothing."""
+    range that starts above zero. "Crystals None 0-1" is a finding, "INR None 0.8-1.1" a blank."""
     unit = _text(_field(lab, "unit")).lower()
     if unit:
         return not re.search(r"hpf|lpf|field", unit)
-    low, high = _field(lab, "reference_low"), _field(lab, "reference_high")
-    if _field(lab, "reference_range_source") == "record":
-        return bool(low)
-    return low is not None or high is not None
+    return bool(_field(lab, "reference_low"))
 
 
 def _own_text(lab) -> str:
