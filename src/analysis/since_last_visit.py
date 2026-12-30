@@ -94,13 +94,17 @@ def suggest_start(timeline: dict, today: date, chosen: Optional[str] = None) -> 
 
 
 def newest_record_day(timeline: dict, today: Optional[date] = None) -> Optional[str]:
-    """The latest day in any lab, note, procedure, imaging study or medicine, not after today."""
+    """The latest day in any list of records, not after today. The person's own symptom entries are no record."""
     days = [_lab_day(lab) for lab in timeline.get("labs") or []]
     for section, fields in (
         ("notes", ("note_date",)),
         ("procedures", ("procedure_date",)),
         ("imaging", ("study_date",)),
         ("medications", ("start_date", "end_date")),
+        ("vitals", ("measurement_date",)),
+        ("diagnoses", ("date_diagnosed",)),
+        ("allergies", ("date_reported",)),
+        ("genetics", ("test_date",)),
     ):
         days += [_iso_day(record.get(field)) for record in timeline.get(section) or [] for field in fields]
     latest = (today or date.today()).isoformat()
@@ -398,8 +402,30 @@ def _last_it_can_be(day: str) -> str:
     return day
 
 
+def _without_renewals(recorded: list) -> list:
+    """The changes without the two halves of a course that carried on at the same dose.
+
+    A course that ended the day another of the same name and dose began was
+    renewed, so it neither stopped nor started. A course that began and ended on
+    one day is not a renewal of itself. Two that share only a year stay as recorded.
+    """
+    days = {}
+    for change in recorded:
+        key = (_plain(change["name"]), _plain_dose(change["dose"]), change["day"])
+        days.setdefault(key, []).append(change)
+
+    kept = []
+    for (_, _, day), group in days.items():
+        others = {change["what"] == "started" for change in group if not change["one_day"]}
+        for change in group:
+            # A start is no start when an earlier course ended that day; a stop is none when one goes on.
+            if _known_by_year(day) or (change["what"] != "started") not in others:
+                kept.append(change)
+    return kept
+
+
 def _dose_changes(changes) -> list:
-    """The changes with a dose that stopped the day another began told as one "changed".
+    """The changes with a dose that ended the day another began told as one "changed".
 
     A dose on both sides carried on, so it is no change. A change needs both doses
     on file. With more than one other dose on a side, nothing says which became
@@ -410,53 +436,77 @@ def _dose_changes(changes) -> list:
         days.setdefault((_plain(change["name"]), change["day"]), []).append(change)
 
     told = []
-    for group in days.values():
-        doses = {what: {_plain_dose(c["dose"]) for c in group if c["what"] == what}
-                 for what in ("started", "stopped")}
-        new = [c for c in group if c["what"] == "started" and _plain_dose(c["dose"]) not in doses["stopped"]]
-        old = [c for c in group if c["what"] == "stopped" and _plain_dose(c["dose"]) not in doses["started"]]
-        if len(new) == 1 and len(old) == 1 and not _known_by_year(new[0]["day"]) and all(_plain_dose(c["dose"]) for c in new + old):
-            group = [c for c in group if c is not new[0] and c is not old[0]]
-            group.append({**new[0], "what": "changed", "before_dose": old[0]["dose"]})
+    for (_, day), group in days.items():
+        begun = {_plain_dose(c["dose"]): c for c in group if c["what"] == "started"}
+        ended = {_plain_dose(c["dose"]): c for c in group if c["what"] != "started"}
+        new, old = begun.keys() - ended.keys(), ended.keys() - begun.keys()
+        if len(new) == 1 and len(old) == 1 and all(new | old) and not _known_by_year(day):
+            started, before = begun[new.pop()], ended[old.pop()]
+            group = [c for c in group if _plain_dose(c["dose"]) not in
+                     (_plain_dose(started["dose"]), _plain_dose(before["dose"]))]
+            group.append({**started, "what": "changed", "before_dose": before["dose"]})
         told += group
     return told
 
 
+def _days_of(med) -> tuple:
+    return _iso_day(med.get("start_date")), _iso_day(med.get("end_date"))
+
+
+def _dose_of(med) -> Optional[str]:
+    return med.get("dosage") or med.get("dose") or None
+
+
 def medicine_changes(medications: list, since: str, today: Optional[date] = None) -> dict:
     """The medicines started, stopped or changed in dose on or after `since`, newest first,
-    none after today.
+    none after today. A medicine whose status is active is never listed as stopped.
 
     Also how many are active, how many of those name a prescriber, how many
-    prescribers they name, and the newest change on file however old.
+    prescribers they name, the newest change on file however old, how many
+    medicines have no day at all, and whether any has a day on or after `since`.
     """
     latest = (today or date.today()).isoformat()
-    recorded, active = [], []
-    for med in medications or []:
-        name = med.get("name")
-        if not name:
-            continue
-        dose = med.get("dosage") or med.get("dose") or None
+    named = [med for med in medications or [] if med.get("name")]
+    dosed = {}
+    for med in named:
+        if _plain_dose(_dose_of(med)) and any(_days_of(med)):
+            dosed.setdefault((_plain(med["name"]), _days_of(med)), set()).add(_plain_dose(_dose_of(med)))
+
+    recorded, active, undated, dated = [], [], set(), set()
+    for med in named:
+        name, dose, days = _plain(med["name"]), _dose_of(med), _days_of(med)
+        # With no dose, and the days of a course that has one, it is a copy of that course.
+        copied = None if _plain_dose(dose) else dosed.get((name, days))
+        medicine = (name, min(copied) if copied else _plain_dose(dose))
+        (dated if any(days) else undated).add(medicine)
         status = (med.get("status") or "unknown").lower()
         if status == "active" or (status == "unknown" and not med.get("end_date")):
-            active.append((_plain(name), _plain_dose(dose), med.get("prescriber")))
-        for what, field in (("started", "start_date"), ("stopped", "end_date")):
-            if (day := _iso_day(med.get(field))) and day <= latest:
+            active.append((medicine, _plain(med.get("prescriber"))))
+        if copied:
+            continue
+        # The end of an active medicine is kept only to see what carried on from it.
+        for what, day in (("started", days[0]), ("ended" if status == "active" else "stopped", days[1])):
+            if day and day <= latest:
                 recorded.append({
-                    "name": name, "what": what, "day": day, "dose": dose, "before_dose": None,
+                    "name": med["name"], "what": what, "day": day, "dose": dose, "before_dose": None,
                     "prescriber": med.get("prescriber") or None,
                     "reason": med.get("reason") or None,
-                    "source": _source(med),
+                    "source": _source(med), "one_day": days[0] == days[1],
                 })
-    on_file = _dose_changes(_listed_once(recorded))
+    changes = [{key: value for key, value in change.items() if key != "one_day"}
+               for change in _without_renewals(recorded)]
+    on_file = [change for change in _dose_changes(_listed_once(changes)) if change["what"] != "ended"]
     # By name, then "changed", "started", "stopped"; then newest day first (a stable sort).
     on_file.sort(key=lambda c: (_plain(c["name"]), c["what"], str(c)))
     on_file.sort(key=lambda c: c["day"], reverse=True)
     newest = {key: on_file[0][key] for key in ("name", "what", "day")} if on_file else None
     return {"changes": [c for c in on_file if _last_it_can_be(c["day"]) >= since],
-            "active": len({(name, dose) for name, dose, _ in active}),
-            "prescribers": len({prescriber for _, _, prescriber in active if prescriber}),
-            "with_prescriber": len({(name, dose) for name, dose, prescriber in active if prescriber}),
-            "newest_on_file": newest}
+            "active": len({medicine for medicine, _ in active}),
+            "prescribers": len({prescriber for _, prescriber in active if prescriber}),
+            "with_prescriber": len({medicine for medicine, prescriber in active if prescriber}),
+            "newest_on_file": newest,
+            "undated": len(undated - dated),
+            "any_day_since": any(day and _last_it_can_be(day) >= since for med in named for day in _days_of(med))}
 
 
 # Stored strengths, weakest first; an entry with none of them ranks -1, which reads the last word.
@@ -468,14 +518,17 @@ def symptom_changes(symptoms: list, since: str, today: Optional[date] = None) ->
     """What the person logged on or after `since`, the most entries first, none after today.
 
     First and last are by day, never by time within a day: a day is stood for by
-    its strongest entry.
+    its strongest entry. A symptom with an entry that has no day is not called new.
     """
     latest = (today or date.today()).isoformat()
-    found, every_day = [], []
+    found, every_day, undated = [], [], 0
     for symptom in symptoms or []:
+        episodes = symptom.get("episodes") or []
+        without_day = sum(_iso_day(e.get("episode_date")) is None for e in episodes)
+        undated += without_day
         entries = [
             (day, _STRENGTHS.index(e["intensity"]) if e.get("intensity") in _STRENGTHS else -1)
-            for e in symptom.get("episodes") or []
+            for e in episodes
             if (day := _iso_day(e.get("episode_date"))) and day <= latest
         ]
         every_day += [day for day, _ in entries]
@@ -486,9 +539,9 @@ def symptom_changes(symptoms: list, since: str, today: Optional[date] = None) ->
         strongest = dict(sorted(recent))  # day -> its highest rank, days in order
         by_day = list(strongest.values())
         found.append({"name": name, "entries": len(recent), "first": _STRENGTH_WORDS[by_day[0]],
-                      "last": _STRENGTH_WORDS[by_day[-1]], "new": min(entries)[0] >= since})
+                      "last": _STRENGTH_WORDS[by_day[-1]], "new": not without_day and min(entries)[0] >= since})
     found.sort(key=lambda s: (-s["entries"], s["name"].casefold(), str(s)))
-    return {"symptoms": found, "log_begins": min(every_day, default=None)}
+    return {"symptoms": found, "log_begins": min(every_day, default=None), "undated": undated}
 
 
 def front_sheet(profile_data: dict, since: Optional[str] = None, today: Optional[date] = None) -> dict:
@@ -616,8 +669,14 @@ def _counted(count: int, word: str) -> str:
 def _medicine_lines(found: dict, day: str) -> list:
     if not found["on_file"]:
         return [_line("No medicine is on file.")]
-    lines = [_change_line(change) for change in found["changes"]] or [
-        _line(f"No medicine started or stopped since {day_text(day)} in the records uploaded.")]
+    lines = [_change_line(change) for change in found["changes"]]
+    if not lines and not found["undated"]:
+        lines.append(_line(f"No medicine started or stopped since {day_text(day)} in the records uploaded."))
+    elif not lines and not found["any_day_since"]:
+        lines.append(_line(f"No medicine has a start or stop day on or after {day_text(day)}."))
+    if found["undated"]:
+        have = "has" if found["undated"] == 1 else "have"
+        lines.append(_line(f"{_counted(found['undated'], 'medicine')} {have} no start or stop day on file."))
     text = _counted(found["active"], "active medicine")
     # With no prescriber named in the records, their number is not known: it is not "0".
     if found["prescribers"]:
@@ -668,11 +727,14 @@ def as_text(sheet: dict, questions: list[str]) -> dict:
         subtitle += f", with {start['provider']}"
     newest = sheet["newest_record"]
     in_words = medicine_day_text if sheet["newest_is_a_medicine"] else day_text
-    subtitle += f" · Newest record on file: {in_words(newest)}" if newest else " · No dated records on file"
+    subtitle += f" · Newest record on file: {in_words(newest)}" if newest else " · No dated medical records on file"
 
     log_note = None
     if symptoms["log_begins"]:
         log_note = f"The log begins {day_text(symptoms['log_begins'])}. Nothing earlier was written down."
+        if count := symptoms["undated"]:
+            log_note = (f"The dated entries begin {day_text(symptoms['log_begins'])}. "
+                        f"{count} {'entry has' if count == 1 else 'entries have'} no day.")
     sections = [
         ("Results that moved away from their range",
          [_result_line(lab, "out") for lab in labs["moved_away"]], None),

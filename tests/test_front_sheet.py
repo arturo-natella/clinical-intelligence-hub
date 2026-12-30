@@ -247,7 +247,8 @@ def test_active_medicines_and_their_prescribers_are_counted():
     found = slv.medicine_changes(meds, "2025-09-01", TODAY)
     assert found["active"] == 4 and found["prescribers"] == 2
     assert slv.medicine_changes([], "2025-09-01") == {
-        "changes": [], "active": 0, "prescribers": 0, "with_prescriber": 0, "newest_on_file": None}
+        "changes": [], "active": 0, "prescribers": 0, "with_prescriber": 0, "newest_on_file": None,
+        "undated": 0, "any_day_since": False}
 
 def test_symptoms_are_counted_from_the_day_with_their_first_and_last_strength():
     found = slv.symptom_changes(_timeline()["symptoms"], "2025-09-01")
@@ -264,8 +265,8 @@ def test_a_symptom_entry_after_today_or_without_a_day_is_ignored():
     symptoms = [_symptom("Cough", ("2025-10-01", "low"), ("2026-03-01", "high"), (None, "high")),
                 _symptom("Rash", ("2026-03-01", "high"))]
     assert slv.symptom_changes(symptoms, "2025-09-01", TODAY) == {
-        "symptoms": [{"name": "Cough", "entries": 1, "first": "mild", "last": "mild", "new": True}],
-        "log_begins": "2025-10-01"}
+        "symptoms": [{"name": "Cough", "entries": 1, "first": "mild", "last": "mild", "new": False}],
+        "log_begins": "2025-10-01", "undated": 1}
 
 def test_the_stored_order_of_entries_does_not_matter_and_a_day_counts_its_strongest():
     symptoms = [_symptom("Rash", ("2025-10-01", "low"), ("2025-10-01", "high"), ("2025-11-01", None)),
@@ -312,16 +313,15 @@ def test_a_dose_change_before_the_day_is_still_the_newest_change_on_file():
     assert found["changes"] == [] and found["newest_on_file"]["what"] == "changed"
 
 def test_a_course_renewed_at_the_same_dose_is_not_a_change():
-    changes = _both_ways(_courses("500 mg", "500 MG"))["changes"]
-    assert [(c["what"], c["before_dose"]) for c in changes] == [("started", None), ("stopped", None)]
+    found = _both_ways(_courses("500 mg", "500 MG"))
+    assert found["changes"] == [] and found["newest_on_file"]["day"] == "2024-01-01"
 
 def test_a_one_day_course_is_not_a_change_of_its_own_dose():
     changes = _both_ways([_med("Prednisone", start_date="2025-10-01", end_date="2025-10-01", dose="5mg")])["changes"]
     assert [c["what"] for c in changes] == ["started", "stopped"]
 
 def test_a_space_in_a_dose_does_not_make_it_another_dose():
-    changes = _both_ways(_courses("1000mg", "1000 mg"))["changes"]
-    assert [c["what"] for c in changes] == ["started", "stopped"]
+    assert _both_ways(_courses("1000mg", "1000 mg"))["changes"] == []
     meds = [_med("Metformin", start_date="2025-10-01", dosage=d, status="active") for d in ("1000mg", "1000 mg")]
     found = _both_ways(meds)
     assert len(found["changes"]) == 1 and found["active"] == 1
@@ -578,7 +578,7 @@ def test_the_apps_own_words_name_no_cause_and_no_judgment():
 
 def test_a_profile_with_nothing_in_it_still_prints():
     text = slv.as_text(slv.front_sheet({}, None, TODAY), [])
-    assert text["title"] == "Since September 13, 2025" and "No dated records on file" in text["subtitle"]
+    assert text["title"] == "Since September 13, 2025" and "No dated medical records on file" in text["subtitle"]
     assert [s["heading"] for s in text["sections"]] == ["Medicines"]
 
 
@@ -671,7 +671,8 @@ def test_a_medicine_with_no_dose_and_no_prescriber():
 def test_medicines_with_no_dates_are_still_medicines_on_file():
     text = _built(medications=[_med("Aspirin", status="discontinued")])
     assert _lines(text, "Medicines") == [
-        "No medicine started or stopped since September 1, 2025 in the records uploaded.",
+        "No medicine has a start or stop day on or after September 1, 2025.",
+        "1 medicine has no start or stop day on file.",
         "0 active medicines."]
 
 
@@ -694,8 +695,8 @@ def test_the_subtitle_says_where_the_day_came_from():
     assert _built(None, labs=labs)["subtitle"] == (
         "The day of your lab results before the newest · Newest record on file: June 1, 2025")
     assert _built(None)["subtitle"] == (
-        "No visit is on file, so this covers the last 90 days · No dated records on file")
-    assert _built("2025-09-01")["subtitle"] == "The day you picked · No dated records on file"
+        "No visit is on file, so this covers the last 90 days · No dated medical records on file")
+    assert _built("2025-09-01")["subtitle"] == "The day you picked · No dated medical records on file"
     visit = [{"procedure_date": "2025-10-01"}]
     assert _built(None, procedures=visit)["subtitle"] == (
         "Your last visit on file · Newest record on file: October 1, 2025")
@@ -1171,6 +1172,112 @@ def test_checks_read_lists_stored_as_none():
     empty = dict.fromkeys(("labs", "procedures", "imaging", "notes"))
     found = checks.not_found({**empty, "diagnoses": [{"name": "Type 2 diabetes"}, {"name": "Diabetic retinopathy"}]}, TODAY)
     assert [f["check"] for f in found] == ["A urine albumin result", "A dilated eye exam"]
+
+
+# Medicines without a day, still active, or carried on
+
+def test_undated_medicines_are_counted_beside_what_is_dated():
+    undated = [_med("Aspirin", status="active"), _med("Zinc", status="discontinued"), _med("Ibuprofen", status="prn")]
+    assert _lines(_built(medications=undated), "Medicines") == [
+        "No medicine has a start or stop day on or after September 1, 2025.",
+        "3 medicines have no start or stop day on file.", "1 active medicine."]
+    dated = _med("Iron", start_date="2025-10-02", status="active")
+    assert _lines(_built(medications=[dated, *undated]), "Medicines")[:2] == [
+        "Iron: started October 2, 2025", "3 medicines have no start or stop day on file."]
+    # Stored twice counts once, and a copy that has a day gives the medicine one.
+    assert _lines(_built(medications=undated[:1] * 2), "Medicines")[1].startswith("1 medicine has no")
+    assert "no start or stop day" not in _all_text(_built(medications=[dated, _med("iron", status="active")]))
+
+
+@pytest.mark.parametrize("dated", [
+    [_med("Iron", start_date="2024-02-03", end_date="2025-10-02", status="active")],
+    [_med("Iron", dose="5 mg", start_date="2024-02-03", end_date="2025-10-02", status="discontinued"),
+     _med("Iron", dose="5 mg", start_date="2025-10-02", status="active")],
+    [_med("Iron", start_date="2026-02-03", status="active")]])
+def test_no_day_is_denied_that_a_medicine_has(dated):
+    """A day on file that is no change (an active end, a renewal, one to come) is still a day on file."""
+    lines = _lines(_built(medications=[*dated, _med("Aspirin", status="discontinued")]), "Medicines")
+    assert lines[0] == "1 medicine has no start or stop day on file."
+    assert not any(line.startswith("No medicine") for line in lines)
+
+
+def test_an_active_medicine_is_never_told_as_stopped():
+    text = _built(medications=[_med("Iron", start_date="2025-09-02", end_date="2025-10-02", status="active")])
+    assert _lines(text, "Medicines") == [
+        "Iron: started September 2, 2025",
+        "1 active medicine. Newest change on file: Iron started September 2, 2025."]
+
+
+def test_an_active_course_that_carried_on_is_not_told_as_started_again():
+    courses = _courses("500 mg", "500 mg")
+    courses[0]["status"] = "active"
+    assert _both_ways(courses)["changes"] == []
+    courses[1]["dosage"] = "1000 mg"
+    assert [(c["what"], c["before_dose"]) for c in _both_ways(courses)["changes"]] == [("changed", "500 mg")]
+
+
+def test_a_renewal_known_only_by_its_year_is_told_as_recorded():
+    courses = [_med("Iron", dose="5 mg", start_date="2023-02-03", end_date="2025-01-01", status="discontinued"),
+               _med("Iron", dose="5 mg", start_date="2025-01-01", status="active")]
+    assert [c["what"] for c in _both_ways(courses)["changes"]] == ["started", "stopped"]
+
+
+def test_a_renewal_that_ends_the_same_day_is_told_as_stopped():
+    courses = [_med("Iron", dose="5 mg", start_date="2025-02-03", end_date="2025-10-02"),
+               _med("Iron", dose="5 mg", start_date="2025-10-02", end_date="2025-10-02")]
+    assert [(c["what"], c["day"]) for c in _both_ways(courses)["changes"]] == [("stopped", "2025-10-02")]
+
+
+def test_a_copy_with_no_dose_collapses_into_the_dosed_one():
+    days = {"start_date": "2025-10-02", "end_date": "2025-11-03", "status": "discontinued"}
+    dosed = _med("Iron", dose="5 mg", provenance={"source_file": "rx.pdf", "source_page": 1}, **days)
+    bare = _med(" iron", prescriber="Dr. A", reason="Low iron", provenance={"source_file": "note.pdf"}, **days)
+    changes = _both_ways([dosed, bare])["changes"]
+    assert [(c["what"], c["dose"], c["source"]["file"]) for c in changes] == [
+        ("stopped", "5 mg", "rx.pdf"), ("started", "5 mg", "rx.pdf")]
+    active = [_med("Iron", dose="5 mg", start_date="2025-10-02", status="active"),
+              _med("Iron", start_date="2025-10-02", status="active", prescriber="Dr. A")]
+    found = _both_ways(active)
+    assert found["active"] == 1 and found["with_prescriber"] == 1
+    # On other days, or with no day at all, nothing says it is the same course.
+    assert len(_both_ways([dosed, {**bare, "start_date": "2025-10-03"}])["changes"]) == 4
+    assert _both_ways([_med("Iron", dose="5 mg", status="active"), _med("Iron", status="active")])["active"] == 2
+
+
+def test_a_prescriber_written_two_ways_counts_once():
+    meds = [_med("A", status="active", prescriber="Dr. A. Lee"), _med("B", status="active", prescriber="dr. a. lee "),
+            _med("C", status="active", prescriber=" ")]
+    assert _lines(_built(medications=meds), "Medicines")[-1] == "3 active medicines, 2 of them from 1 prescriber."
+
+
+# The newest record, and entries with no day
+
+def test_the_newest_record_is_read_from_every_dated_list():
+    from src.models import ClinicalTimeline
+    read = 0
+    for section, field in ClinicalTimeline.model_fields.items():
+        if section == "symptoms":
+            continue
+        for name in field.annotation.__args__[0].model_fields:
+            if name.endswith("date") or name.startswith("date_"):
+                read += 1
+                assert slv.newest_record_day({section: [{name: "2025-12-02"}]}, TODAY) == "2025-12-02", (section, name)
+    assert read >= 10
+    assert slv.newest_record_day({"symptoms": [_symptom("Cough", ("2025-12-02", "low"))]}, TODAY) is None
+    text = _built(vitals=[{"name": "Weight", "measurement_date": "2025-12-01"}])
+    assert text["subtitle"].endswith(" · Newest record on file: December 1, 2025")
+
+
+def test_entries_with_no_day_are_counted_and_nothing_is_called_new_over_them():
+    cough = _symptom("Cough", ("2025-10-01", "low"), (None, "low"))
+    rash = _symptom("Rash", ("2025-10-02", "low"))
+    text = _built(symptoms=[cough, rash])
+    assert _lines(text, "What you wrote down") == ["Cough: 1 entry, mild", "Rash: 1 entry, mild (new)"]
+    assert _section(text, "What you wrote down")["note"] == (
+        "The dated entries begin October 1, 2025. 1 entry has no day.")
+    more = _built(symptoms=[cough, rash, _symptom("Ache", (None, "low"), ("soon", "low"))])
+    assert _section(more, "What you wrote down")["note"] == (
+        "The dated entries begin October 1, 2025. 3 entries have no day.")
 
 
 # The Word file and the routes
