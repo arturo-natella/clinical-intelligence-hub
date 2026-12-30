@@ -1,4 +1,5 @@
 from datetime import date
+import pytest
 from src.analysis import since_last_visit as slv
 from src.ui import app as ui
 
@@ -105,3 +106,36 @@ def test_a_result_without_a_plain_date_is_never_now_or_before():
             _lab("Iron", 30, "2025-07-01", 50, 150)]
     line = slv.lab_changes(labs, "2025-06-01")["moved_away"][0]
     assert line["now"]["value"] == "30" and line["first_on_file"] is True
+
+@pytest.mark.parametrize("flag", ["", "H"])
+def test_a_before_that_cannot_be_measured_is_not_compared(flag):
+    labs = [_lab("Glucose", 200, "2025-01-01", flag=flag), _lab("Glucose", 150, "2025-07-01", 70, 100)]
+    line = slv.lab_changes(labs, "2025-06-01")["moved_away"][0]
+    assert line["compared"] is False and line["first_on_file"] is False
+    assert line["before"]["value"] == "200"
+
+def test_a_flagged_before_still_counts_as_outside_for_a_result_now_inside():
+    labs = [_lab("Glucose", "Positive", "2025-01-01", flag="A"), _lab("Glucose", 80, "2025-07-01", 70, 100)]
+    assert slv.lab_changes(labs, "2025-06-01")["moved_toward"][0]["compared"] is True
+
+def test_the_sample_patients_lines_are_all_compared():
+    found = slv.lab_changes(_timeline()["labs"], "2025-09-01")
+    lines = found["moved_away"] + found["moved_toward"] + found["unchanged_outside"]
+    assert lines and all(line["compared"] is True for line in lines)
+
+def test_a_result_stored_twice_counts_once():
+    labs = [_lab("Iron", 30, "2025-01-01", 50, 150)] + [_lab("Iron", 20, "2025-07-01", 50, 150) for _ in range(2)]
+    found = slv.lab_changes(labs, "2025-06-01")
+    assert not found["unchanged_outside"]
+    line = found["moved_away"][0]
+    assert line["before"]["value"] == "30" and line["now"]["value"] == "20"
+
+def test_a_run_still_counts_when_its_newest_result_is_stored_twice():
+    labs = [_lab("Iron", value, day, 50, 150)
+            for value, day in ((40, "2025-01-01"), (30, "2025-04-01"), (20, "2025-07-01"), (20, "2025-07-01"))]
+    line = slv.lab_changes(labs, "2025-06-01")["moved_away"][0]
+    assert line["run"] == {"direction": "lower", "values": ["40", "30", "20"]}
+
+def test_a_result_dated_after_today_is_not_now():
+    labs = [_lab("Iron", 30, "2025-07-01", 50, 150), _lab("Iron", 20, "2026-03-01", 50, 150)]
+    assert slv.lab_changes(labs, "2025-06-01", TODAY)["moved_away"][0]["now"]["value"] == "30"

@@ -156,13 +156,23 @@ def _run(series) -> Optional[dict]:
     return None
 
 
-def lab_changes(labs: list, since: str) -> dict:
+def _once(results) -> list:
+    """The results with one stored twice (same day, unit and result) counted once."""
+    kept = {}
+    for lab in results:
+        kept.setdefault((_lab_day(lab), unit_key(lab), lab_result_text(lab, include_unit=False)), lab)
+    return list(kept.values())
+
+
+def lab_changes(labs: list, since: str, today: Optional[date] = None) -> dict:
     """The tests with a result on or after `since`, sorted by how they moved against their own range.
 
     Each result is measured against the range printed with it, and only results
     in one unit are compared. A result with no plain date cannot be placed, so
-    it is left out.
+    it is left out, as is one dated after today. Where the result before cannot
+    be measured, a result now outside its range is listed with compared False.
     """
+    latest = (today or date.today()).isoformat()
     found = {"moved_away": [], "moved_toward": [], "unchanged_outside": [],
              "inside_moving": [], "no_range": []}
     tests = {}
@@ -171,7 +181,8 @@ def lab_changes(labs: list, since: str) -> dict:
             tests.setdefault(lab_test_key(lab), []).append(lab)
 
     for group in tests.values():
-        dated = [lab for lab in newest_results(group) if _lab_day(lab)]
+        dated = _once(lab for lab in newest_results(group)
+                      if (day := _lab_day(lab)) and day <= latest)
         if not dated or _lab_day(dated[0]) < since:
             continue
         now = dated[0]
@@ -192,8 +203,11 @@ def lab_changes(labs: list, since: str) -> dict:
             found["inside_moving"].append({**test, "values": [_value(lab) for lab in newest_three],
                                            "direction": direction, "source": _source(now)})
 
+        compared = True
         if _outside(now):
-            if before is None or not _outside(before) or _distance(now) > _distance(before):
+            if before is not None and not _measurable(before):
+                moved, compared = "moved_away", False
+            elif before is None or not _outside(before) or _distance(now) > _distance(before):
                 moved = "moved_away"
             elif _distance(now) < _distance(before):
                 moved = "moved_toward"
@@ -205,7 +219,8 @@ def lab_changes(labs: list, since: str) -> dict:
             continue
         found[moved].append({**test, "before": None if before is None else _value(before),
                              "now": _value(now), "run": _run(series),
-                             "first_on_file": before is None, "source": _source(now)})
+                             "first_on_file": before is None, "compared": compared,
+                             "source": _source(now)})
 
     for lines in found.values():
         lines.sort(key=lambda line: line["name"].casefold())
