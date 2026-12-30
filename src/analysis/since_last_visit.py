@@ -263,36 +263,81 @@ def lab_changes(labs: list, since: str, today: Optional[date] = None) -> dict:
     return found
 
 
-def medicine_changes(medications: list, since: str, today: Optional[date] = None) -> dict:
-    """The medicines started or stopped on or after `since`, newest first, none after today.
+def _plain(text) -> str:
+    """A name or dose as compared: case and surrounding spaces aside."""
+    return str(text or "").strip().casefold()
 
-    Also how many are active, from how many prescribers, and the newest start or
-    stop on file however old.
+
+def _listed_once(changes) -> list:
+    """The changes with one recorded more than once (name, what, day and dose) listed once.
+
+    The record kept is the one that says the most; its text settles equals.
+    """
+    copies = {}
+    for change in changes:
+        key = (_plain(change["name"]), change["what"], change["day"], _plain(change["dose"]))
+        copies.setdefault(key, []).append(change)
+    return [max(group, key=lambda c: (sum(bool(c[field]) for field in
+                                          ("dose", "prescriber", "reason", "source")), str(c)))
+            for group in copies.values()]
+
+
+def _dose_changes(changes) -> list:
+    """The changes with a dose that stopped the day another began told as one "changed".
+
+    A dose on both sides carried on, so it is no change. With more than one other
+    dose on a side, nothing says which became which, so they stay as recorded.
+    """
+    days = {}
+    for change in changes:
+        days.setdefault((_plain(change["name"]), change["day"]), []).append(change)
+
+    told = []
+    for group in days.values():
+        doses = {what: {_plain(c["dose"]) for c in group if c["what"] == what}
+                 for what in ("started", "stopped")}
+        new = [c for c in group if c["what"] == "started" and _plain(c["dose"]) not in doses["stopped"]]
+        old = [c for c in group if c["what"] == "stopped" and _plain(c["dose"]) not in doses["started"]]
+        if len(new) == 1 and len(old) == 1:
+            group = [c for c in group if c is not new[0] and c is not old[0]]
+            group.append({**new[0], "what": "changed", "before_dose": old[0]["dose"]})
+        told += group
+    return told
+
+
+def medicine_changes(medications: list, since: str, today: Optional[date] = None) -> dict:
+    """The medicines started, stopped or changed in dose on or after `since`, newest first,
+    none after today.
+
+    Also how many are active, from how many prescribers, and the newest change on
+    file however old.
     """
     latest = (today or date.today()).isoformat()
-    on_file, active = [], []
+    recorded, active = [], []
     for med in medications or []:
         name = med.get("name")
         if not name:
             continue
+        dose = med.get("dosage") or med.get("dose") or None
         status = (med.get("status") or "unknown").lower()
         if status == "active" or (status == "unknown" and not med.get("end_date")):
-            active.append(med)
+            active.append((_plain(name), _plain(dose), med.get("prescriber")))
         for what, field in (("started", "start_date"), ("stopped", "end_date")):
             if (day := _iso_day(med.get(field))) and day <= latest:
-                on_file.append({
-                    "name": name, "what": what, "day": day,
-                    "dose": med.get("dosage") or med.get("dose") or None,
+                recorded.append({
+                    "name": name, "what": what, "day": day, "dose": dose, "before_dose": None,
                     "prescriber": med.get("prescriber") or None,
                     "reason": med.get("reason") or None,
                     "source": _source(med),
                 })
-    # By name, "started" first, the rest of the record last; then newest day first (a stable sort).
-    on_file.sort(key=lambda c: (c["name"].casefold(), c["what"], str(c)))
+    on_file = _dose_changes(_listed_once(recorded))
+    # By name, then "changed", "started", "stopped"; then newest day first (a stable sort).
+    on_file.sort(key=lambda c: (_plain(c["name"]), c["what"], str(c)))
     on_file.sort(key=lambda c: c["day"], reverse=True)
     newest = {key: on_file[0][key] for key in ("name", "what", "day")} if on_file else None
-    return {"changes": [c for c in on_file if c["day"] >= since], "active": len(active),
-            "prescribers": len({med["prescriber"] for med in active if med.get("prescriber")}),
+    return {"changes": [c for c in on_file if c["day"] >= since],
+            "active": len({(name, dose) for name, dose, _ in active}),
+            "prescribers": len({prescriber for _, _, prescriber in active if prescriber}),
             "newest_on_file": newest}
 
 

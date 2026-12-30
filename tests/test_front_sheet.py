@@ -218,7 +218,7 @@ def test_one_medicine_started_and_stopped_since_the_day_is_two_changes():
     changes = slv.medicine_changes([med], "2025-09-01", TODAY)["changes"]
     assert [c["what"] for c in changes] == ["started", "stopped"]
     assert changes[0] == {"name": "Prednisone", "what": "started", "day": "2025-10-01", "dose": "5mg",
-                          "prescriber": None, "reason": None, "source": {"file": "rx.pdf", "page": 3}}
+                          "before_dose": None, "prescriber": None, "reason": None, "source": {"file": "rx.pdf", "page": 3}}
 
 def test_a_medicine_change_after_today_is_not_a_change():
     med = _med("Iron", start_date="2025-10-01", end_date="2026-02-01")
@@ -269,3 +269,46 @@ def test_the_stored_order_of_entries_does_not_matter_and_a_day_counts_its_strong
     assert found == slv.symptom_changes(reversed_, "2025-09-01", TODAY)
     assert [(s["name"], s["first"], s["last"]) for s in found["symptoms"]] == [
         ("Cough", "medium", "medium"), ("Rash", "strong", "not recorded")]
+
+def _both_ways(meds, since="2025-09-01"):
+    found = slv.medicine_changes(meds, since, TODAY)
+    assert found == slv.medicine_changes(meds[::-1], since, TODAY)
+    return found
+
+def _courses(old_dose, new_dose):
+    return [_med("Metformin", start_date="2024-01-01", end_date="2025-10-01", dosage=old_dose,
+                 status="discontinued", prescriber="Dr. A"),
+            _med("metformin ", start_date="2025-10-01", dosage=new_dose, status="active",
+                 prescriber="Dr. B", reason="Diabetes")]
+
+def test_an_ended_course_beside_a_running_one_gives_one_started_line():
+    running = _med("Iron", start_date="2025-10-01", dose="65mg", prescriber="Dr. A")
+    ended = _med(" iron", start_date="2025-10-01", end_date="2025-11-01", dose="65MG ")
+    changes = _both_ways([running, ended])["changes"]
+    assert [(c["what"], c["day"]) for c in changes] == [("stopped", "2025-11-01"), ("started", "2025-10-01")]
+    assert changes[1]["prescriber"] == "Dr. A"
+
+def test_the_same_dose_written_two_ways_is_one_line_and_one_active_medicine():
+    meds = [_med("Metformin", start_date="2025-10-01", dosage="500 mg", frequency=f, status="active",
+                 prescriber="Dr. A") for f in ("twice daily", "BID")]
+    found = _both_ways(meds)
+    assert len(found["changes"]) == 1 and found["active"] == 1 and found["prescribers"] == 1
+
+def test_a_dose_that_ended_the_day_the_next_began_is_one_change():
+    found = _both_ways(_courses("500 mg", "1000 mg"))
+    assert found["changes"] == [{
+        "name": "metformin ", "what": "changed", "day": "2025-10-01", "dose": "1000 mg",
+        "before_dose": "500 mg", "prescriber": "Dr. B", "reason": "Diabetes", "source": None}]
+    assert found["newest_on_file"] == {"name": "metformin ", "what": "changed", "day": "2025-10-01"}
+
+def test_a_dose_change_before_the_day_is_still_the_newest_change_on_file():
+    found = _both_ways(_courses("500 mg", "1000 mg"), since="2025-11-01")
+    assert found["changes"] == [] and found["newest_on_file"]["what"] == "changed"
+
+def test_a_course_renewed_at_the_same_dose_is_not_a_change():
+    changes = _both_ways(_courses("500 mg", "500 MG"))["changes"]
+    assert [(c["what"], c["before_dose"]) for c in changes] == [("started", None), ("stopped", None)]
+
+def test_a_one_day_course_is_not_a_change_of_its_own_dose():
+    changes = _both_ways([_med("Prednisone", start_date="2025-10-01", end_date="2025-10-01", dose="5mg")])["changes"]
+    assert [c["what"] for c in changes] == ["started", "stopped"]
