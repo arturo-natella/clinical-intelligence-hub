@@ -423,7 +423,8 @@ class VisitPrepGenerator:
             logger.error("python-docx not installed")
             raise
         from src.report.lab_charts import CONVERSATION_STARTER, add_lab_charts
-        from src.report.one_axis import add_one_axis, medicines_of
+        from src.report.one_axis import add_one_axis, has_page, medicines_of
+        from src.report.one_axis import sheet as chart_sheet
 
         doc = Document()
 
@@ -471,6 +472,11 @@ class VisitPrepGenerator:
                     tight().add_run(f"⚠ {section['note']}").bold = True
                 elif section["note"]:
                     tight().add_run(section["note"]).font.color.rgb = gray
+            # The chart's page is named only when this file holds it (see Section 3b).
+            chart, records = sheet.get("chart"), sections.get("timeline") or {}
+            if chart and has_page(chart_sheet(records, readings=sections.get("readings") or ())):
+                tight(before=6).add_run(chart["heading"]).bold = True
+                tight(chart["print"])
             doc.add_page_break()
 
         # Narrative (if available)

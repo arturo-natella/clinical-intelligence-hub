@@ -284,6 +284,18 @@ here. The owner approved the design above and has not reviewed these.
   could not be put together this time. The rest of Visit Prep is below." The Word file leaves the
   sheet out. The log records the kind of error only, never record text.
 
+**Where the chart is (added 2026-12-30, the owner: "Add the line")**
+
+- After the questions the sheet has one line under "Over time", saying where lab values, medicines
+  and symptoms are drawn on the same dates. The screen names the tab on the Symptoms page ("With
+  Labs and Medicines"); the Word file names its own page ("Lab Values, Medicines and Symptoms
+  Together").
+- The line is printed only when the chart has a page by the chart's own rule (two of: a test's
+  course, medicines, symptoms). The Word file checks this again on the records it is handed, so it
+  never names a page it does not hold. If the chart cannot be worked out, the line is left out and
+  the sheet stands.
+- The line says where the chart is and nothing about what it shows.
+
 **Length**
 
 - "One page" is not met. The sample patient's sheet takes two pages in Word.

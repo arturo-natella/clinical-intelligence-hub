@@ -1846,3 +1846,50 @@ def test_the_show_button_is_as_large_as_the_date_box():
     styles = Path("src/ui/static/styles.css").read_text()
     rule = re.search(r"\.visit-prep-since-row \.btn \{(.*?)\}", styles, re.S)[1]
     assert "font-size: 16px" in rule and "min-height: 48px" in rule
+
+
+# Where the chart of labs, medicines and symptoms is
+
+def _with_the_chart(sections):
+    """The printout's sections as the app hands them over: with the records the chart is drawn from."""
+    from src.report.one_axis import readings_of
+    profile = ui._build_demo_profile()
+    return {**sections, "timeline": profile["clinical_timeline"], "readings": readings_of(profile)}
+
+def test_the_sample_patients_sheet_says_where_the_chart_is():
+    chart = _sheet()["chart"]
+    assert chart == {"heading": "Over time", "screen": slv.CHART["screen"], "print": slv.CHART["print"]}
+    assert f'"{slv.CHART_TAB}"' in chart["screen"] and f'"{slv.CHART_PAGE}"' in chart["print"]
+    from src.analysis.text_match import mentions
+    assert not [word for word in slv.BANNED for words in slv.CHART.values() if mentions(words, word)]
+
+def test_the_chart_is_not_pointed_to_when_there_is_nothing_to_set_side_by_side():
+    assert _built(labs=[_lab("Iron", 50, "2025-10-01", 60, 170)])["chart"] is None
+    assert _built()["chart"] is None
+
+def test_a_chart_that_fails_leaves_the_sheet_standing_without_the_pointer(monkeypatch):
+    from src.report import one_axis
+    monkeypatch.setattr(one_axis, "sheet", lambda *a, **k: 1 / 0)
+    text = _sheet()
+    assert text["chart"] is None and text["sections"]
+
+def test_the_tab_the_screen_names_is_in_the_app():
+    page = Path("src/ui/static/index.html").read_text()
+    assert f">{slv.CHART_TAB}</button>" in page
+    script = Path("src/ui/static/app.js").read_text()
+    assert "sheet.chart.heading" in script and "sheet.chart.screen" in script
+
+def test_the_word_file_points_to_the_chart_page_it_holds(tmp_path):
+    generator, sections = _sample_prep("2025-09-01")
+    path = generator.generate_docx(_with_the_chart(sections), tmp_path / "prep.docx")
+    first_page = [p.text for p in _before_the_page_break(path)]
+    assert first_page[first_page.index("Over time") + 1] == slv.CHART["print"]
+    assert first_page.index("Three things to ask") < first_page.index("Over time")
+    headings = [p.text for p in Document(str(path)).paragraphs if p.style.name.startswith("Heading")]
+    assert slv.CHART_PAGE in headings
+
+def test_the_word_file_points_to_no_chart_page_it_does_not_hold(tmp_path):
+    generator, sections = _sample_prep("2025-09-01")
+    lines = _word_lines(generator.generate_docx(sections, tmp_path / "prep.docx"))
+    assert slv.CHART_PAGE not in lines
+    assert "Over time" not in lines and slv.CHART["print"] not in lines
