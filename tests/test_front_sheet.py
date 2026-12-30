@@ -766,7 +766,7 @@ def test_a_sheet_that_fails_leaves_the_rest_of_visit_prep_and_is_logged(monkeypa
     assert whole["front_sheet_error"] is False
 
     def fail(*args, **kwargs):
-        raise RuntimeError("no sheet")
+        raise RuntimeError("Jane Sample, HbA1c 8.2")
 
     monkeypatch.setattr(visit_prep, "front_sheet", fail)
     broken = visit_prep.VisitPrepGenerator().generate(profile)
@@ -774,4 +774,8 @@ def test_a_sheet_that_fails_leaves_the_rest_of_visit_prep_and_is_logged(monkeypa
     changing = {"generated_at", "front_sheet", "front_sheet_error"}
     assert {k: v for k, v in broken.items() if k not in changing} == {
         k: v for k, v in whole.items() if k not in changing}
-    assert any(r.name == "CIH-VisitPrep" and r.levelname == "ERROR" and r.exc_info for r in caplog.records)
+    logged = [r for r in caplog.records if r.name == "CIH-VisitPrep" and r.levelname == "ERROR"]
+    assert [r.getMessage() for r in logged] == [
+        "Front sheet failed; Visit Prep is returned without it (error_type=RuntimeError)"]
+    assert not any(r.exc_info for r in logged)
+    assert "Jane Sample" not in caplog.text

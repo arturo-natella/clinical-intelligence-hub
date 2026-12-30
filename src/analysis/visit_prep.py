@@ -77,8 +77,12 @@ class VisitPrepGenerator:
             sections["front_sheet"] = {**as_text(sheet, [text for text in asked if text]),
                                        "start": sheet["start"], "choices": sheet["choices"]}
             sections["front_sheet_error"] = False
-        except Exception:
-            logger.exception("Front sheet failed; Visit Prep is returned without it")
+        except Exception as e:
+            # The type only: a message or traceback can carry text from a record.
+            logger.error(
+                "Front sheet failed; Visit Prep is returned without it (error_type=%s)",
+                type(e).__name__,
+            )
             sections["front_sheet"] = None
             sections["front_sheet_error"] = True
 
