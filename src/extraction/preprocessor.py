@@ -12,6 +12,9 @@ Responsibilities:
 
 import hashlib
 import logging
+import os
+import re
+from collections import Counter
 from pathlib import Path
 from typing import Optional
 
@@ -19,6 +22,33 @@ from src.models import FileType, ProcessedFile, ProcessingStatus
 from src.database import Database
 
 logger = logging.getLogger("CIH-Preprocessor")
+
+# ── Page-level OCR for mixed PDFs ──────────────────────────
+# Patient-portal exports often mix typed notes (with a text layer) and faxed
+# or scanned outside reports (images whose only text is the printed header
+# and footer). Each page is judged on its own, so those reports get OCR even
+# when the rest of the PDF has text.
+
+# A page with less real text than this (after headers and footers repeated
+# across the document are removed) is a candidate for OCR.
+MIN_PAGE_CONTENT_CHARS = int(os.environ.get("MEDPREP_MIN_PAGE_TEXT_CHARS", "200"))
+# A line repeated on at least this many pages, and this share of the
+# document, is treated as a header or footer rather than content.
+BOILERPLATE_MIN_PAGES = 3
+BOILERPLATE_MIN_SHARE = 0.05
+# A candidate page is only sent to OCR if it has something to read: an image
+# covering this share of the page, or this many vector paths. Text printed to
+# PDF as outlines runs to hundreds or thousands of paths per page; table
+# rules and form boxes are a few dozen.
+MIN_IMAGE_AREA_SHARE = 0.10
+MIN_VECTOR_PATHS = 100
+# OCR text replaces the text layer only when it is clearly longer.
+OCR_MIN_GAIN_CHARS = 80
+
+
+def _normalize_line(line: str) -> str:
+    """Line key for header/footer detection: digits and spacing ignored."""
+    return re.sub(r"\s+", " ", re.sub(r"\d", "#", line)).strip().lower()
 
 # Supported file extensions mapped to types
 EXTENSION_MAP = {
@@ -161,9 +191,10 @@ class Preprocessor:
             "text_chunks_total": int(state.get("text_chunks_total") or 0),
         }
 
-        # Extract text from PDFs (the primary medical record format)
+        # Extract text from PDFs (the primary medical record format).
+        # Pages without a usable text layer are read with OCR.
         if registered.file_type == FileType.PDF_TEXT:
-            pages = self.extract_text_from_pdf(file_path)
+            pages = self.extract_pdf_pages(file_path)
             result["pages"] = pages
             result["text"] = "\n\n".join(p["text"] for p in pages)
 
@@ -254,6 +285,94 @@ class Preprocessor:
             )
             return []
 
+    def extract_pdf_pages(self, pdf_path: Path) -> list[dict]:
+        """
+        Extract every page of a PDF, using OCR only where it is needed.
+
+        Pages with a real text layer keep it. Pages whose content is an image
+        (a scan or fax inside an otherwise digital record) are read with OCR
+        and marked ``"source": "ocr"`` for provenance.
+        Returns list of {page: int, text: str[, source: "ocr"]}.
+        """
+        pages = self.extract_text_from_pdf(pdf_path)
+        candidates = self.find_pages_needing_ocr(pdf_path)
+        if not candidates:
+            return pages
+
+        ocr_text = self._ocr_pages(pdf_path, candidates)
+        by_page = {p["page"]: p for p in pages}
+        used = 0
+        for page_number in candidates:
+            text = (ocr_text.get(page_number) or "").strip()
+            if not text:
+                continue
+            current = by_page.get(page_number, {}).get("text", "").strip()
+            needed = max(len(current) * 1.5, len(current) + OCR_MIN_GAIN_CHARS)
+            if len(text) < needed:
+                continue
+            by_page[page_number] = {
+                "page": page_number,
+                "text": text,
+                "source": "ocr",
+            }
+            used += 1
+
+        logger.info(
+            "Read %d of %d image-only PDF pages with OCR",
+            used,
+            len(candidates),
+        )
+        return [by_page[n] for n in sorted(by_page)]
+
+    def find_pages_needing_ocr(self, pdf_path: Path) -> list[int]:
+        """
+        Return 1-indexed numbers of pages whose content is an image.
+
+        A page qualifies when its text, after removing lines repeated across
+        the document (headers, footers, print stamps), is shorter than
+        MIN_PAGE_CONTENT_CHARS and it carries a sizable image or vector
+        drawing. Blank pages are skipped.
+        """
+        try:
+            import fitz  # PyMuPDF
+        except ImportError:
+            return []
+
+        try:
+            doc = fitz.open(str(pdf_path))
+        except Exception as e:
+            logger.error(
+                "Could not open PDF to look for scanned pages (error_type=%s)",
+                type(e).__name__,
+            )
+            return []
+
+        try:
+            page_lines = [
+                self._text_lines(doc.load_page(i)) for i in range(len(doc))
+            ]
+            repeated = self._repeated_lines(page_lines)
+            candidates = []
+            for i, lines in enumerate(page_lines):
+                content = sum(
+                    len(line.strip())
+                    for line in lines
+                    if _normalize_line(line) not in repeated
+                )
+                if content >= MIN_PAGE_CONTENT_CHARS:
+                    continue
+                if self._has_visual_content(doc.load_page(i)):
+                    candidates.append(i + 1)
+            return candidates
+        except Exception as e:
+            logger.error(
+                "Scanned-page check failed (error_type=%s)",
+                type(e).__name__,
+            )
+            return []
+        finally:
+            doc.close()
+
     def extract_text_with_ocr(self, pdf_path: Path) -> list[dict]:
         """
         Extract text from a scanned PDF using OCR.
@@ -269,6 +388,46 @@ class Preprocessor:
             return []
 
     # ── Private helpers ────────────────────────────────────
+
+    def _ocr_pages(self, pdf_path: Path, page_numbers: list[int]) -> dict[int, str]:
+        """OCR selected pages; {page_number: text}. Empty on failure."""
+        try:
+            from src.extraction.ocr import OCREngine
+            return OCREngine().ocr_pdf_pages(pdf_path, page_numbers)
+        except Exception as e:
+            logger.error("Page OCR failed (error_type=%s)", type(e).__name__)
+            return {}
+
+    @staticmethod
+    def _text_lines(page) -> list[str]:
+        return [line for line in page.get_text("text").splitlines() if line.strip()]
+
+    @staticmethod
+    def _repeated_lines(page_lines: list[list[str]]) -> set[str]:
+        """Normalized lines that recur on many pages (headers, footers)."""
+        counts = Counter()
+        for lines in page_lines:
+            counts.update({_normalize_line(line) for line in lines})
+        threshold = max(
+            BOILERPLATE_MIN_PAGES,
+            int(len(page_lines) * BOILERPLATE_MIN_SHARE),
+        )
+        return {line for line, n in counts.items() if line and n >= threshold}
+
+    @staticmethod
+    def _has_visual_content(page) -> bool:
+        """True if the page has a sizable image or many vector paths."""
+        page_area = page.rect.width * page.rect.height
+        if page_area <= 0:
+            return False
+        for info in page.get_image_info():
+            x0, y0, x1, y1 = info.get("bbox", (0, 0, 0, 0))
+            if (x1 - x0) * (y1 - y0) >= page_area * MIN_IMAGE_AREA_SHARE:
+                return True
+        try:
+            return len(page.get_drawings()) >= MIN_VECTOR_PATHS
+        except Exception:
+            return False
 
     def _classify_pdf(self, pdf_path: Path) -> FileType:
         """Check if a PDF has an extractable text layer."""
