@@ -4991,32 +4991,22 @@ def symptom_landscape():
         return jsonify({"error": str(e)}), 500
 
 
-# ── Treatment Response Analysis ──────────────────────────────────
+# ── Each Medicine, Before and Now ────────────────────────────────
 
 @app.route("/api/treatment-response")
 def treatment_response():
-    """Per-medication scorecard: lab effectiveness + tolerability + conversation guide."""
+    """For each medicine: the results before and now, and what was logged with it."""
     if not _passphrase and not _profile_data:
         return jsonify({"error": "No data loaded"}), 401
 
-    profile = _profile_data or {}
-
     try:
-        from src.analysis.treatment_response import TreatmentResponseAnalyzer
+        from src.report.treatment_response import compare
 
-        timeline = profile.get("clinical_timeline", {})
-        medications = timeline.get("medications", [])
-        labs = timeline.get("labs", [])
-        symptoms = timeline.get("symptoms", [])
-        genetics = timeline.get("genetics", [])
-
-        analyzer = TreatmentResponseAnalyzer()
-        result = analyzer.analyze(medications, labs, symptoms, genetics)
-        return jsonify(result)
+        return jsonify(compare((_profile_data or {}).get("clinical_timeline")))
 
     except Exception as e:
         logger.error("Treatment-response analysis failed (error_type=%s)", type(e).__name__)
-        return jsonify({"error": str(e)}), 500
+        return jsonify({"error": "This comparison isn't available"}), 500
 
 
 # ── Drug-Drug Interaction Timeline ───────────────────────────────

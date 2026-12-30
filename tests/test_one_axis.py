@@ -160,8 +160,11 @@ def _fits(medicines, *symptoms, genetics=()):
     return next(row["checks"] for row in data["symptoms"] if row["medicine"])
 
 
+LOGGED_BEFORE = _symptom("Headache", "2026-01-05")
+
+
 def test_everything_that_fits_is_said_and_so_is_everything_that_does_not():
-    checks = _fits(DOSES, _symptom("Upset stomach", "2026-05-25", "2026-06-02", medicine="Metformin"))
+    checks = _fits(DOSES, _symptom("Upset stomach", "2026-05-25", "2026-06-02", medicine="Metformin"), LOGGED_BEFORE)
     assert [check["fits"] for check in checks] == [True, True, True, False, True]
     assert checks[1]["text"] == "First logged after Metformin was started (Apr 2020)"
     checks = _fits([_med("Metformin", "500 mg", "2026-06-01")], _symptom("Hair loss", "2026-03-01", medicine="Metformin"))
@@ -179,8 +182,32 @@ def test_the_first_time_a_symptom_was_logged_is_looked_for_in_the_whole_record()
 
 def test_more_after_a_higher_dose_counts_what_was_logged_before_it_too():
     linked = _symptom("Nausea", "2026-05-25", medicine="Metformin")
-    assert _fits(DOSES, linked)[2]["fits"]
-    assert not _fits(DOSES, linked, _symptom("Nausea", "2026-04-02", "2026-04-20", "2026-05-01"))[2]["fits"]
+    assert _fits(DOSES, linked, LOGGED_BEFORE)[2]["fits"]
+    assert not _fits(DOSES, linked, LOGGED_BEFORE, _symptom("Nausea", "2026-04-02", "2026-04-20", "2026-05-01"))[2]["fits"]
+
+
+def test_a_log_that_starts_after_the_higher_dose_shows_nothing_about_it():
+    """An empty log isn't a time without the symptom."""
+    linked = _symptom("Nausea", "2026-05-25", medicine="Metformin")
+    for symptoms in ([linked], [linked, _symptom("Headache", "2026-05-10")]):
+        check = _fits(DOSES, *symptoms)[2]
+        assert not check["fits"] and check["short"] == "log starts too late"
+        assert check["text"] == "The symptom log starts too late to compare with the time before the dose went up (May 20, 2026)"
+
+
+def test_no_gene_result_is_denied_that_the_records_may_hold():
+    """The sample has an SLC22A1 result, which is about metformin; the app's short list doesn't know that gene."""
+    check = _fits(DOSES, _symptom("Nausea", "2026-05-25", medicine="Metformin"),
+                  genetics=[{"gene": "SLC22A1", "variant": "rs622342 A/C"}])[3]
+    assert check["text"] == "None of your gene results is on the app's list for Metformin" and check["short"] == "none on the app's list"
+
+
+def test_a_dose_that_depends_on_the_kidneys_is_said_and_not_shown_as_acting_on_them():
+    data = _sheet(labs=_lab("eGFR", ("2026-01-10", 92), ("2026-05-10", 84), ("2026-10-10", 78), low=90, high=120, unit="mL/min"),
+                  medications=[*DOSES, _med("Gabapentin", "300 mg", "2025-01-15"), _med("Lisinopril", "20 mg", "2021-02-15")])
+    card, = data["cards"]
+    assert card["medicines"] == ["Lisinopril"]
+    assert card["summary"]["lab"][-1] == "The right dose of Metformin and Gabapentin depends on this value."
 
 
 def test_another_medicine_with_the_same_side_effect_counts_even_without_dates():

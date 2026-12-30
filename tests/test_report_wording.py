@@ -65,9 +65,21 @@ def test_one_copy_of_the_statin_gene_variant_is_not_called_poor():
 def test_a_lab_found_under_two_names_is_listed_once_per_medicine(report):
     """"Glucose" and "fasting glucose" both find Fasting Glucose."""
     section = report[report.index("Metformin 1000mg"):report.index("Lisinopril 20mg")]
-    labs = [line.split(":")[0] for line in section if re.search(": (Currently at|Changed from|Improved from|Stable at) ", line)]
-    assert labs == ["Creatinine", "eGFR", "Fasting Glucose", "HbA1c"], "each once, in the same order every time"
+    labs = [line.split(":")[0] for line in section if re.match(r"[\w ]+: [\d.]+ .+ before, ", line)]
+    assert labs == ["Fasting Glucose", "HbA1c"], "each once, and no kidney value: metformin doesn't change it"
 
+
+def test_the_near_fall_is_in_the_printout(report):
+    """Its note blames metoprolol, but nobody set a link; it stood nowhere."""
+    section = report[report.index("Metoprolol Succinate 50mg"):]
+    said = next(line for line in section if line.startswith("Dizziness on standing"))
+    assert "had to grab wall" in said and "orthostatic from metoprolol" in said
+
+
+def test_no_medicine_is_rated_in_the_printout(report):
+    section = report[report.index("4b. Your Medicines, Before and Now"):report.index("5. Imaging Analysis")]
+    own_words = re.sub("“[^”]*”", "", " ".join(section))
+    assert not re.search("tolerab|Improved|worsened|worth discussing|side effect|work well", own_words, re.I)
 
 def test_no_allergy_on_file_is_not_said_to_be_no_allergy(report):
     """"Allergies: 0" reads as "none" to a doctor. The sample's records never mention any."""

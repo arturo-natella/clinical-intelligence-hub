@@ -20,7 +20,6 @@ var Trajectories = {
     _overlay: null,
     _isOpen: false,
     _data: null,
-    _treatmentData: null,
     _activeIdx: 0,
 
     /** Escape HTML entities for safe text insertion. */
@@ -1211,14 +1210,14 @@ var Trajectories = {
         return group;
     },
 
-    // ── Treatment Response Rendering (Phase 3) ───────────────
+    // ── Each medicine, before and now ────────────────────────
+    // The sentences come from treatment_response.py; the printout shows the same ones.
 
     _loadTreatmentResponse: function() {
         fetch("/api/treatment-response")
             .then(function(r) { return r.json(); })
             .then(function(data) {
                 if (data && !data.error) {
-                    Trajectories._treatmentData = data;
                     Trajectories._renderTreatmentPanel(data);
                 } else {
                     console.warn("Treatment response returned error or empty:", data);
@@ -1232,181 +1231,49 @@ var Trajectories = {
     _renderTreatmentPanel: function(data) {
         var panel = document.getElementById("traj-treatment");
         if (!panel) return;
-        while (panel.firstChild) panel.removeChild(panel.firstChild);
+        panel.replaceChildren();
+        if (!(data.medicines || []).length) return;
 
-        var responses = data.medication_responses || [];
-        if (responses.length === 0) return;
-
-        var sectionTitle = document.createElement("div");
-        sectionTitle.className = "traj-treatment-title";
-        sectionTitle.textContent = "Treatment Response \u2014 Discuss with your doctor";
-        panel.appendChild(sectionTitle);
-
-        for (var m = 0; m < responses.length; m++) {
-            var resp = responses[m];
-            var medGroup = document.createElement("div");
-            medGroup.className = "med-group";
-
-            var medHeading = document.createElement("div");
-            medHeading.className = "med-group-heading";
-            medHeading.textContent = resp.medication_name + (resp.dosage ? " " + resp.dosage : "");
-            medGroup.appendChild(medHeading);
-
-            var medMetaParts = [];
-            if (resp.confidence != null && typeof formatConfidence === "function") {
-                medMetaParts.push(formatConfidence(resp.confidence));
-            }
-            if (typeof provenanceText === "function") {
-                var medSource = provenanceText(resp.provenance);
-                if (medSource) medMetaParts.push("Source: " + medSource);
-            }
-            if (medMetaParts.length > 0) {
-                var medMeta = document.createElement("div");
-                medMeta.className = "finding-metadata treatment-metadata";
-                medMeta.textContent = medMetaParts.join(" • ");
-                medGroup.appendChild(medMeta);
-            }
-
-            var summaryBox = document.createElement("div");
-            summaryBox.className = "response-summary";
-
-            var row = document.createElement("div");
-            row.className = "response-row";
-
-            // Lab Effectiveness column
-            var labCol = document.createElement("div");
-            labCol.className = "response-col";
-            var labLabel = document.createElement("div");
-            labLabel.className = "response-label";
-            labLabel.textContent = "Lab Effectiveness";
-            labCol.appendChild(labLabel);
-
-            var labs = resp.lab_effectiveness || [];
-            if (labs.length === 0) {
-                var noLab = document.createElement("div");
-                noLab.className = "response-item";
-                noLab.textContent = "No relevant lab data available";
-                labCol.appendChild(noLab);
-            } else {
-                for (var l = 0; l < labs.length; l++) {
-                    var lab = labs[l];
-                    var labItem = document.createElement("div");
-                    var assessment = lab.assessment || "no baseline";
-                    if (assessment === "improved") {
-                        labItem.className = "response-item response-good";
-                        labItem.textContent = "\u2713 " + lab.lab_name;
-                        if (lab.baseline && lab.current) labItem.textContent += " improved " + lab.baseline.value + " \u2192 " + lab.current.value;
-                    } else if (assessment === "stable") {
-                        labItem.className = "response-item response-warn";
-                        labItem.textContent = "\u25cb " + lab.lab_name;
-                        if (lab.current) labItem.textContent += " stable at " + lab.current.value;
-                    } else if (assessment === "worsened") {
-                        labItem.className = "response-item response-bad";
-                        labItem.textContent = "\u25cf " + lab.lab_name;
-                        if (lab.baseline && lab.current) labItem.textContent += " worsened " + lab.baseline.value + " \u2192 " + lab.current.value;
-                    } else {
-                        labItem.className = "response-item";
-                        labItem.textContent = lab.lab_name;
-                        if (lab.current) labItem.textContent += " at " + lab.current.value + " (no baseline)";
-                    }
-
-                    var labMetaParts = [];
-                    if (lab.regression && lab.regression.confidence && typeof formatConfidence === "function") {
-                        labMetaParts.push(formatConfidence(lab.regression.confidence));
-                    }
-                    var sourceParts = [];
-                    if (lab.baseline && lab.baseline.source_file) {
-                        sourceParts.push(
-                            "baseline: " + lab.baseline.source_file
-                            + (lab.baseline.source_page ? ", p." + lab.baseline.source_page : "")
-                        );
-                    }
-                    if (lab.current && lab.current.source_file) {
-                        sourceParts.push(
-                            "current: " + lab.current.source_file
-                            + (lab.current.source_page ? ", p." + lab.current.source_page : "")
-                        );
-                    }
-                    if (sourceParts.length > 0) labMetaParts.push("Source: " + sourceParts.join("; "));
-                    if (labMetaParts.length > 0) {
-                        var labMeta = document.createElement("div");
-                        labMeta.className = "finding-metadata treatment-lab-metadata";
-                        labMeta.textContent = labMetaParts.join(" • ");
-                        labItem.appendChild(labMeta);
-                    }
-                    labCol.appendChild(labItem);
-                }
-            }
-            row.appendChild(labCol);
-
-            // Tolerability column
-            var tolCol = document.createElement("div");
-            tolCol.className = "response-col";
-            var tolLabel = document.createElement("div");
-            tolLabel.className = "response-label";
-            tolLabel.textContent = "Tolerability";
-            tolCol.appendChild(tolLabel);
-
-            var tol = resp.tolerability || {};
-            var totalEps = tol.total_episodes || 0;
-            if (totalEps === 0) {
-                var noEps = document.createElement("div");
-                noEps.className = "response-item response-good";
-                noEps.textContent = "No reported side effects";
-                tolCol.appendChild(noEps);
-            } else {
-                var epsItem = document.createElement("div");
-                epsItem.className = "response-item";
-                epsItem.textContent = totalEps + " reported episode" + (totalEps !== 1 ? "s" : "");
-                tolCol.appendChild(epsItem);
-
-                var breakdown = tol.intensity_breakdown || {};
-                var bParts = [];
-                if (breakdown.high) bParts.push(breakdown.high + " severe");
-                if (breakdown.mid) bParts.push(breakdown.mid + " moderate");
-                if (breakdown.low) bParts.push(breakdown.low + " mild");
-                if (bParts.length > 0) {
-                    var bItem = document.createElement("div");
-                    bItem.className = "response-item";
-                    bItem.textContent = bParts.join(", ");
-                    tolCol.appendChild(bItem);
-                }
-
-                var trend = tol.intensity_trend || "";
-                if (trend && trend !== "no data" && trend !== "insufficient data") {
-                    var trendItem = document.createElement("div");
-                    trendItem.className = trend === "getting worse" ? "response-item response-bad" :
-                        trend === "improving" ? "response-item response-good" : "response-item response-warn";
-                    trendItem.textContent = "Trend: " + trend;
-                    tolCol.appendChild(trendItem);
-                }
-
-                var rating = tol.rating || "unknown";
-                var ratingItem = document.createElement("div");
-                ratingItem.className = rating === "good" ? "response-item response-good" :
-                    rating === "fair" ? "response-item response-warn" :
-                    rating === "poor" ? "response-item response-bad" : "response-item";
-                ratingItem.textContent = "Overall: " + rating + " tolerability";
-                tolCol.appendChild(ratingItem);
-            }
-            row.appendChild(tolCol);
-            summaryBox.appendChild(row);
-
-            // Conversation guide
-            var guide = resp.conversation_guide || {};
-            if (guide.discuss_because) {
-                var guideWrap = document.createElement("div");
-                guideWrap.className = "response-guide";
-                var guideText = document.createElement("div");
-                guideText.className = "response-guide-text";
-                guideText.textContent = guide.discuss_because;
-                guideWrap.appendChild(guideText);
-                summaryBox.appendChild(guideWrap);
-            }
-
-            medGroup.appendChild(summaryBox);
-            panel.appendChild(medGroup);
+        function add(parent, tag, className, text) {
+            var el = document.createElement(tag);
+            el.className = className;
+            if (text) el.textContent = text;
+            parent.appendChild(el);
+            return el;
         }
+
+        function line(parent, name, text, source) {
+            var el = add(parent, "div", "response-item");
+            if (name) add(el, "strong", "response-name", name + ": ");
+            el.appendChild(document.createTextNode(text));
+            if (source) add(el, "div", "finding-metadata treatment-lab-metadata", "Source: " + source);
+        }
+
+        add(panel, "div", "traj-treatment-title", "Your medicines, before and now");
+        add(panel, "div", "response-item", data.about);
+        data.medicines.forEach(function(row) {
+            var group = add(panel, "div", "med-group");
+            add(group, "div", "med-group-heading", (row.name + " " + row.dose).trim());
+            var source = provenanceText(row.provenance);
+            var meta = [formatConfidence(row.confidence), source && "Source: " + source].filter(Boolean).join(" • ");
+            if (meta) add(group, "div", "finding-metadata treatment-metadata", meta);
+
+            var box = add(group, "div", "response-summary");
+            line(box, "", row.since);
+            row.tests.forEach(function(test) {
+                line(box, test.name, [test.text, test.also].filter(Boolean).join(" "), test.source);
+            });
+            if (row.alone) line(box, "", row.alone);
+            if (row.kidneys) line(box, "", row.kidneys);
+            row.felt.forEach(function(felt) { line(box, felt.name, felt.text); });
+            if (row.question) {
+                add(add(box, "div", "response-guide"), "div", "response-guide-text", "Ask your doctor: " + row.question);
+            }
+        });
+        [["The records don't say since when these are taken, so there is no before and now", data.undated],
+         ["No result or entry to set beside", data.nothing]].forEach(function(rest) {
+            if (rest[1].length) add(panel, "div", "response-item", rest[0] + ": " + rest[1].join(", ") + ".");
+        });
     },
 };
 

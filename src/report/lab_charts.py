@@ -39,8 +39,8 @@ def _is_outside(lab, value) -> bool:
     return is_flagged(lab_flag(lab)) or (low is not None and value < low) or (high is not None and value > high)
 
 
-def series(labs) -> list:
-    """Every test measured on three or more days in one unit.
+def series(labs, days=MIN_DAYS) -> list:
+    """Every test measured on three or more days (or the number given) in one unit.
 
     Tests whose newest result is outside its range come first, the farthest outside before
     the others, then those that changed most.
@@ -54,7 +54,7 @@ def series(labs) -> list:
         dated = [entry for entry in dated if entry[1] is not None and entry[2]]
         dated = [entry for entry in dated if unit_key(entry[0]) == unit_key(dated[0][0])]
         points = sorted({(day, float(value), _is_outside(lab, value)) for lab, value, day in dated})
-        if len({day for day, _, _ in points}) < MIN_DAYS:
+        if len({day for day, _, _ in points}) < days:
             continue
         newest = dated[0][0]
         ranged = next((lab for lab, _, _ in dated if range_text(lab)), {})
@@ -62,6 +62,7 @@ def series(labs) -> list:
             "name": lab_name(newest), "unit": newest.get("unit") or "", "points": points,
             "low": ranged.get("reference_low"), "high": ranged.get("reference_high"),
             "range": range_text(ranged),
+            "sources": {(day, float(value)): lab.get("provenance") or {} for lab, value, day in reversed(dated)},
         })
     first_last = lambda item: (item["points"][0][1], item["points"][-1][1])
 

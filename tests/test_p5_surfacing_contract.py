@@ -30,10 +30,9 @@ def test_cross_disciplinary_detail_renders_confidence_source_and_plain_language(
 def test_treatment_cards_render_medication_and_lab_evidence_metadata():
     trajectories_js = _read("src/ui/static/js/trajectories.js")
 
-    assert "formatConfidence(resp.confidence)" in trajectories_js
-    assert "provenanceText(resp.provenance)" in trajectories_js
-    assert "lab.regression.confidence" in trajectories_js
-    assert "lab.current.source_file" in trajectories_js
+    assert "formatConfidence(row.confidence)" in trajectories_js
+    assert "provenanceText(row.provenance)" in trajectories_js
+    assert "test.source" in trajectories_js
 
 
 def test_general_clinical_glossary_extends_lab_plain_language_pattern():

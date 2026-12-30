@@ -4339,7 +4339,7 @@ div.map-item.is-lit { background: var(--accent-primary-12); }
     .sl-systems { flex-direction: column; flex-wrap: nowrap; }
 }
 
-/* ── Treatment Response Summary ─────────────────────────── */
+/* ── Each medicine, before and now ─────────────────────── */
 
 .traj-treatment-panel {
     max-height: 260px;
@@ -4373,38 +4373,15 @@ div.map-item.is-lit { background: var(--accent-primary-12); }
     margin-top: 8px;
 }
 
-.response-row {
-    display: flex;
-    gap: 24px;
-}
-
-.response-col {
-    flex: 1;
-}
-
-.response-label {
-    font-weight: 600;
-    font-size: 0.85rem;
-    color: var(--text-primary, #fff);
-    margin-bottom: 8px;
-}
-
 .response-item {
-    font-size: 0.8rem;
+    font-size: 14px;
+    line-height: 1.5;
     color: var(--text-secondary, #a3a3a3);
-    margin-bottom: 4px;
+    margin-bottom: 6px;
 }
 
-.response-good {
-    color: #10b981;
-}
-
-.response-warn {
-    color: #f0c550;
-}
-
-.response-bad {
-    color: #f85149;
+.response-name {
+    color: var(--text-primary, #fff);
 }
 
 .response-guide {
@@ -4414,9 +4391,8 @@ div.map-item.is-lit { background: var(--accent-primary-12); }
 }
 
 .response-guide-text {
-    font-size: 0.8rem;
-    color: var(--text-secondary);
-    font-style: italic;
+    font-size: 14px;
+    color: var(--text-primary);
     line-height: 1.5;
 }
 

@@ -1221,29 +1221,6 @@ def test_the_ldl_node_never_shows_total_cholesterol():
     assert engine._match_node(ldl_node, high_ldl)["display"] == "160 mg/dL"
 
 
-def test_treatment_response_reads_only_the_named_test_in_one_unit():
-    from src.analysis.treatment_response import TreatmentResponseAnalyzer
-
-    analyzer = TreatmentResponseAnalyzer.__new__(TreatmentResponseAnalyzer)
-    hemoglobin = analyzer._get_lab_points("hemoglobin", [
-        lab("Hemoglobin", test_date="2026-01-10", value=9.6, unit="g/dL"),
-        lab("Hemoglobin A1c", test_date="2026-09-01", value=5.4, unit="%"),
-    ])
-    assert [p["value"] for p in hemoglobin] == [9.6]
-    glucose = analyzer._get_lab_points("glucose", [
-        lab("Glucose", test_date="2026-01-10", value=182, unit="mg/dL"),
-        lab("Urine glucose", test_date="2026-09-01", value=500, unit="mg/dL"),
-    ])
-    assert [p["value"] for p in glucose] == [182]
-    a1c = analyzer._get_lab_points("hemoglobin a1c", [
-        lab("Hemoglobin A1c", test_date="2025-01-10", value=8.4, unit="%"),
-        lab("Hemoglobin A1c", test_date="2025-06-10", value=58, unit="mmol/mol"),
-        lab("Hemoglobin A1c", test_date="2025-09-10", value=6.9, unit="%"),
-        lab("Hemoglobin A1c", test_date="2026-01-10", value=64, unit="mmol/mol"),
-    ])
-    assert [p["value"] for p in a1c] == [58, 64]
-
-
 def test_trajectories_keep_plain_numbers_in_the_newest_unit():
     from src.analysis.trajectory import TrajectoryForecaster
 

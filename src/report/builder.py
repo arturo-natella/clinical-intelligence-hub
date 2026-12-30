@@ -110,7 +110,7 @@ class ReportBuilder:
         # ── Section 4: Lab Trends ──
         self._section_4_lab_trends(timeline)
 
-        # ── Section 4b: Treatment Response ──
+        # ── Section 4b: Each Medicine, Before and Now ──
         self._section_4b_treatment_response(timeline)
 
         # ── Section 5: Imaging Analysis ──
@@ -564,104 +564,43 @@ class ReportBuilder:
             f" → {lab_result_text(latest)} on {latest.test_date}"
         )
 
-    # ── Section 4b: Treatment Response ──────────────────────────
+    # ── Section 4b: Each medicine, before and now ───────────────
 
     def _section_4b_treatment_response(self, timeline):
-        """Per-medication scorecard: lab effectiveness + tolerability + conversation guide."""
-        if not timeline.medications:
-            return
-
+        """The results before each medicine and now, and what was logged with it."""
         try:
-            from src.analysis.treatment_response import TreatmentResponseAnalyzer
+            from src.report.treatment_response import compare
 
-            meds_data = [{"name": m.name, "dosage": m.dosage or "",
-                          "start_date": str(m.start_date) if m.start_date else None,
-                          "end_date": str(m.end_date) if m.end_date else None,
-                          "status": m.status.value if m.status else "unknown"}
-                         for m in timeline.medications]
-
-            labs_data = [{"name": lab.name, "value": lab.value, "value_text": lab.value_text,
-                          "unit": lab.unit or "",
-                          "test_date": str(lab.test_date) if lab.test_date else None,
-                          "provenance": {"source_file": lab.provenance.source_file if lab.provenance else "",
-                                         "source_page": lab.provenance.source_page if lab.provenance else None}}
-                         for lab in timeline.labs]
-
-            symptoms_data = [{"symptom_name": s.symptom_name,
-                              "episodes": [{"episode_date": str(ep.episode_date) if ep.episode_date else None,
-                                             "intensity": ep.intensity.value if ep.intensity else "mid",
-                                             "description": ep.description or s.symptom_name,
-                                             "linked_medication_id": ep.linked_medication_id}
-                                            for ep in s.episodes]}
-                             for s in timeline.symptoms]
-
-            genetics_data = [{"gene": g.gene, "variant": g.variant, "phenotype": g.phenotype}
-                             for g in timeline.genetics]
-
-            analyzer = TreatmentResponseAnalyzer()
-            result = analyzer.analyze(meds_data, labs_data, symptoms_data, genetics_data)
+            found = compare(timeline.model_dump(mode="json"))
         except Exception as e:
-            logger.warning(
-                "Treatment response analysis failed for report (error_type=%s)",
-                type(e).__name__,
-            )
+            logger.warning("Medicine comparison failed for report (error_type=%s)", type(e).__name__)
+            return
+        if not found["medicines"]:
             return
 
-        responses = result.get("medication_responses", [])
-        if not responses:
-            return
-
-        self._doc.add_heading("4b. Treatment Response", level=1)
-        self._doc.add_paragraph(
-            "For each medication you take: the lab values before you started it, "
-            "or before its last change of dose, and now, and the symptoms you "
-            "linked to it. That things happen at the same time doesn't mean one "
-            "led to the other. Discuss these findings with your doctor at your "
-            "next visit."
-        )
-
-        for resp in responses:
-            med_name = resp.get("medication_name", "Unknown")
-            dosage = resp.get("dosage", "")
-            heading = med_name + (f" {dosage}" if dosage else "")
-            self._doc.add_heading(heading, level=2)
-
-            # Lab effectiveness
-            for lr in resp.get("lab_effectiveness", []):
-                lab_name = lr.get("lab_name", lr.get("lab_key", ""))
-                assessment = lr.get("assessment", "")
-                baseline = lr.get("baseline")
-                current = lr.get("current", {})
-                unit = lr.get("unit", "")
-                lab_p = self._doc.add_paragraph(style="List Bullet")
-                lab_p.add_run(f"{lab_name}: ").bold = True
-                if assessment == "improved" and baseline:
-                    lab_p.add_run(f"Improved from {baseline['value']} to {current.get('value', '—')} {unit}")
-                elif assessment == "worsened" and baseline:
-                    lab_p.add_run(f"Changed from {baseline['value']} to {current.get('value', '—')} {unit} (worth discussing)")
-                elif assessment == "stable":
-                    lab_p.add_run(f"Stable at {current.get('value', '—')} {unit}")
-                else:
-                    lab_p.add_run(f"Currently at {current.get('value', '—')} {unit} (no pre-medication baseline)")
-
-            # Tolerability
-            tol = resp.get("tolerability", {})
-            total_eps = tol.get("total_episodes", 0)
-            p = self._doc.add_paragraph()
-            p.add_run("What you reported: ").bold = True
-            if total_eps == 0:
-                p.add_run(f"No symptoms linked to {med_name}.")
-            else:
-                p.add_run(f"{total_eps} symptom {'entry' if total_eps == 1 else 'entries'} linked to {med_name}.")
-
-            # Conversation guide
-            guide = resp.get("conversation_guide", {})
-            if guide.get("discuss_because"):
-                p = self._doc.add_paragraph()
-                p.add_run("\u2192 ").bold = True
-                p.add_run(guide["discuss_because"])
-
-            self._doc.add_paragraph()
+        self._doc.add_heading("4b. Your Medicines, Before and Now", level=1)
+        self._doc.add_paragraph(found["about"])
+        for row in found["medicines"]:
+            self._doc.add_heading(f"{row['name']} {row['dose']}".strip(), level=2)
+            self._doc.add_paragraph(row["since"])
+            for test in row["tests"]:
+                line = self._doc.add_paragraph(style="List Bullet")
+                line.add_run(f"{test['name']}: ").bold = True
+                line.add_run(" ".join(part for part in (test["text"], test["also"]) if part))
+            for text in filter(None, (row["alone"], row["kidneys"])):
+                self._doc.add_paragraph(text, style="List Bullet")
+            for felt in row["felt"]:
+                line = self._doc.add_paragraph(style="List Bullet")
+                line.add_run(felt["name"]).bold = True
+                line.add_run(f", {felt['text']}")
+            if row["question"]:
+                ask = self._doc.add_paragraph()
+                ask.add_run("Ask your doctor: ").bold = True
+                ask.add_run(row["question"])
+        for said, names in (("The records don't say since when these are taken, so there is no before and now", found["undated"]),
+                            ("No result or entry to set beside", found["nothing"])):
+            if names:
+                self._doc.add_paragraph(f"{said}: {', '.join(names)}.")
 
     # ── Section 5: Imaging Analysis ───────────────────────────
 

@@ -44,7 +44,7 @@ _BLOOD_PRESSURE = {"blood pressure", "systolic blood pressure", "diastolic blood
 
 MED_LAB_EFFECTS = {
     # ── Diabetes ──────────────────────────────────────────
-    "metformin":            {"hba1c", "hemoglobin a1c", "glucose", "fasting glucose", "vitamin b12", "creatinine", "egfr"},
+    "metformin":            {"hba1c", "hemoglobin a1c", "glucose", "fasting glucose", "vitamin b12"},
     "glipizide":            {"hba1c", "hemoglobin a1c", "glucose", "fasting glucose"},
     "glyburide":            {"hba1c", "hemoglobin a1c", "glucose", "fasting glucose"},
     "glimepiride":          {"hba1c", "hemoglobin a1c", "glucose", "fasting glucose"},
@@ -87,15 +87,12 @@ MED_LAB_EFFECTS = {
     "propranolol":          {"glucose", "fasting glucose", "triglycerides", "tsh"} | _BLOOD_PRESSURE,
 
     # ── Cardiovascular: Other ────────────────────────────
-    "amlodipine":           {"creatinine", "egfr"} | _BLOOD_PRESSURE,
+    "amlodipine":           set(_BLOOD_PRESSURE),
     "hydrochlorothiazide":  {"potassium", "sodium", "glucose", "fasting glucose", "uric acid", "calcium", "creatinine"} | _BLOOD_PRESSURE,
     "furosemide":           {"potassium", "sodium", "creatinine", "egfr", "bun", "calcium"} | _BLOOD_PRESSURE,
     "spironolactone":       {"potassium", "sodium", "creatinine", "egfr"} | _BLOOD_PRESSURE,
     "warfarin":             {"inr"},
-    "apixaban":             {"creatinine", "egfr"},
-    "rivaroxaban":          {"creatinine", "egfr"},
     "clopidogrel":          {"platelets"},
-    "aspirin":              {"platelets"},
 
     # ── Thyroid ──────────────────────────────────────────
     "levothyroxine":        {"tsh", "free t4", "free t3", "total cholesterol", "ldl"},
@@ -109,8 +106,6 @@ MED_LAB_EFFECTS = {
     "lansoprazole":         {"vitamin b12", "calcium", "iron", "ferritin"},
 
     # ── Neurological / Pain ──────────────────────────────
-    "gabapentin":           {"creatinine", "egfr"},
-    "pregabalin":           {"creatinine", "egfr"},
     "carbamazepine":        {"sodium", "wbc", "platelets", "alt", "ast"},
     "valproic acid":        {"alt", "ast", "platelets", "ammonia"},
     "phenytoin":            {"albumin", "calcium", "folate", "vitamin d", "25-hydroxy vitamin d"},
@@ -127,10 +122,13 @@ MED_LAB_EFFECTS = {
     "hydroxychloroquine":   {"crp", "esr", "wbc"},
 
     # ── Gout ─────────────────────────────────────────────
-    "allopurinol":          {"uric acid", "alt", "ast", "creatinine", "egfr"},
+    "allopurinol":          {"uric acid", "alt", "ast"},
     "febuxostat":           {"uric acid", "alt", "ast"},
-    "colchicine":           {"uric acid", "wbc"},
+    "colchicine":           {"wbc"},
 }
+
+# These don't change the kidney values: the kidney values decide how much of them is right.
+DOSED_BY_KIDNEYS = ("metformin", "gabapentin", "pregabalin", "apixaban", "rivaroxaban", "allopurinol")
 
 
 def _normalize_name(name: str) -> str:
