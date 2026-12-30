@@ -54,7 +54,7 @@ _KIDNEYS = {"": 60}
 # CRP two weeks later, ACG 2017 for a second liver panel. A result of many years ago is no second one.
 _STAYS, _TOO_LONG_AGO = timedelta(days=14), timedelta(days=730)
 
-# The lab's range is for people who don't take these. That a medicine can change a value doesn't say that it
+# The usual range is for people who don't take these. That a medicine can change a value doesn't say that it
 # did, or that the value is as it should be, so such a result is named with a question and never called expected.
 _THINNERS = ("warfarin|coumadin|jantoven|phenprocoumon|acenocoumarol|rivaroxaban|xarelto|apixaban|eliquis|"
              "edoxaban|savaysa|dabigatran|pradaxa")
@@ -77,7 +77,7 @@ _RAISE_RENIN = (_WATER_TABLETS + r"|\w+pril|\w+sartan|zestril|prinivil|vasotec|a
 #   start    — whether a chain may start here
 #   limits   — for a start: the limit of each test, by unit
 #   stays    — for a start: whether the result must have been out of range for two weeks
-#   raised_by — medicines that raise the test, so that the lab's range doesn't fit
+#   raised_by — medicines that raise the test, so that the usual range doesn't fit
 #
 # Edges have:
 #   source   — upstream node id

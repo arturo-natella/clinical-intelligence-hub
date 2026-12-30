@@ -90,7 +90,7 @@ var DashboardCharts = {
                 + ". It isn't an exact number, so the line ends before it, with " : "")
             + self._withUnit(last) + " on " + formatDate(last.date)
             + (last.ref_low != null && last.ref_high != null
-                ? ". Reference range " + last.ref_low + " to " + last.ref_high : ""));
+                ? (last.typical ? ". Typical range " : ". Reference range ") + last.ref_low + " to " + last.ref_high : ""));
         head.append("button").attr("type", "button").attr("class", "btn btn-outline btn-sm")
             .on("click", function() { self.renderTrends(containerId, tests, showAll); })
             .text("Back to all tests");

@@ -23,7 +23,7 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Optional
 
-from src.analysis.flag_questions import own_goal, question_for_flag
+from src.analysis.flag_questions import TYPICAL, own_goal, question_for_flag
 from src.models import (
     AlertSeverity,
     AnalysisResults,
@@ -35,6 +35,7 @@ from src.models import (
 )
 from src.report.lab_charts import CONVERSATION_STARTER, add_lab_charts
 from src.report.one_axis import _STRENGTH, _full, _listing, _span, _when, add_one_axis, medicines_of, readings_of
+from src.standardization.loinc import is_typical_range
 from src.standardization.record_categories import (
     is_flagged,
     lab_flag,
@@ -415,13 +416,16 @@ class ReportBuilder:
 
         if flagged_labs:
             self._doc.add_heading("Flagged Results", level=2)
+            typical = False
             for flagged, resulted in flagged_labs:
                 p = self._doc.add_paragraph()
                 p.add_run(f"{flagged.name}: ").bold = True
                 p.add_run(f"{lab_result_text(flagged)} [{lab_flag(flagged)}] on {self._lab_date(flagged)}")
                 reference = self._reference_range(flagged)
                 if reference:
-                    p.add_run(f" (Reference: {reference})")
+                    whose = "Typical range" if is_typical_range(flagged.model_dump()) else "Reference"
+                    typical = typical or whose == "Typical range"
+                    p.add_run(f" ({whose}: {reference})")
                 p.add_run(f"  [{self._format_provenance(flagged.provenance)}]")
 
                 latest = resulted[0]
@@ -436,6 +440,8 @@ class ReportBuilder:
                 trend = self._lab_trend(resulted)
                 if trend:
                     self._doc.add_paragraph(f"    Trend: {trend}")
+            if typical:
+                self._doc.add_paragraph(TYPICAL)
 
         readings = readings_of({"vitals_log": self._tracked, "clinical_timeline": entries})
         shown = add_one_axis(self._doc, entries, level=2, readings=readings)

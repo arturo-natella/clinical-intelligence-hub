@@ -6,7 +6,8 @@ which way it goes, and where it would be in 6 and 12 months. That is arithmetic,
 forecast, and every text says so. How well the results fit the line says how straight they
 lie, not how sure anybody can be of the next one.
 
-Unit and range are the lab's own. Without a printed range there is none: a "typical" one is wrong for some people.
+The unit is the lab's own. The range is the one saved with the results: the lab's, or a typical one from the
+app's own table, which is wrong for some people. The page says which (loinc.is_typical_range).
 Results are gathered by lab_charts.series, like those of the chart.
 
 Results feed into:
@@ -21,7 +22,7 @@ from collections import Counter
 from datetime import date, timedelta
 from typing import Optional
 
-from src.analysis.flag_questions import day_text
+from src.analysis.flag_questions import TYPICAL, day_text
 from src.standardization.record_categories import number_text
 
 logger = logging.getLogger("CIH-Trajectory")
@@ -69,8 +70,9 @@ class TrajectoryForecaster:
                         "ci_low": 5.9,
                         "ci_high": 7.1,
                     },
-                    "reference_range": {"low": 4.0, "high": 6.0},  # the lab's own, or None
-                    "unfit": "",                                   # why the lab's range isn't used
+                    "reference_range": {"low": 4.0, "high": 6.0},  # or None
+                    "typical_range": False,                        # it may be the app's own
+                    "unfit": "",                                   # why no range is used
                     "warnings": [
                         {
                             "type": "threshold_crossing",
@@ -162,7 +164,8 @@ class TrajectoryForecaster:
             },
             "left_out": [f"{title}: {', '.join(names)}." for title, names in (
                 ("Tests whose results aren't in one unit", in_no_one_unit(labs)),
-                ("Results left out because their day is still to come", dated_ahead(labs))) if names],
+                ("Results left out because their day is still to come", dated_ahead(labs))) if names]
+            + ([TYPICAL] if any(trend["typical_range"] for trend in trajectories) else []),
         }
 
     # ── Internal Methods ─────────────────────────────────
@@ -316,6 +319,7 @@ class TrajectoryForecaster:
             "projection_12mo": in_12,
             "trend_line": trend_line,
             "reference_range": ref_range,
+            "typical_range": item["typical"],
             "unfit": item["unfit"],
             "warnings": warnings,
         }
@@ -326,7 +330,7 @@ class TrajectoryForecaster:
 
         Potassium between 2.9 and 5.9 had "hardly changed", because the line through it was flat. A value counts
         as steady only when all results lie close together: within a tenth of their mean (a twentieth without a
-        range to compare with), or a step of the last digit, and within a third of the lab's range. The pH
+        range to compare with), or a step of the last digit, and within a third of the range. The pH
         counts in steps ten times smaller: a blood pH of 7.2 instead of 7.4 is an emergency.
         """
         spread, mean = max(ys) - min(ys), abs(sum(ys) / len(ys))

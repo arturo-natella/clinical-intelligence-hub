@@ -47,9 +47,9 @@ def test_an_inr_on_warfarin_is_never_judged_by_the_range_of_people_who_dont_take
     row = before_and_now([WARFARIN], inr(("2026-02-20", before), ("2026-11-30", now)))
     (test,) = row["tests"]
     assert test["text"].startswith(f"{before:g} (Feb 20, 2026) before, {now:g} (Nov 30, 2026) now.")
-    assert "loser to its range" not in test["text"] and "outside its range" not in test["text"]
+    assert "loser to" not in test["text"] and "side its" not in test["text"] and "side the" not in test["text"]
     assert ("The usual goal with Warfarin is 2 to 3, with some heart valves 2.5 to 3.5. The newest result is "
-            f"{where}. Your own goal is the one your doctor set. The lab's range (0.8 to 1.1) is for people who don't "
+            f"{where}. Your own goal is the one your doctor set. The range (0.8 to 1.1) is for people who don't "
             "take it.") in test["text"]
     assert row["question"] == f"My INR was {now:g} (Nov 30, 2026). Is that where it should be for me with Warfarin 5mg?"
 
@@ -66,7 +66,7 @@ def test_the_chart_draws_no_band_for_an_inr_on_warfarin_and_marks_what_is_beyond
     shown = card(inr(("2026-01-10", 1.0), ("2026-04-10", 2.5), ("2026-07-10", 3.2), ("2026-09-10", 1.4), ("2026-11-30", 6.8)),
                  WARFARIN)
     assert shown["band"] is None and shown["state"] is None and shown["range"] == ""
-    assert shown["unfit"] == "The lab's range doesn't fit with Warfarin"
+    assert shown["unfit"] == "The range doesn't fit with Warfarin"
     # The first one is from before Warfarin: there the lab's own mark counts.
     assert [point["outside"] for point in shown["points"]] == [True, False, False, True, True]
     assert any("The newest result is above both." in line for line in shown["summary"]["lab"])
@@ -93,7 +93,7 @@ def test_the_small_charts_and_the_trends_follow_the_same_rule(tmp_path):
     doc = Document()
     add_lab_charts(doc, timeline["labs"], medicines=medicines_of(timeline))
     text = "\n".join(cell.text for row in doc.tables[0].rows for cell in row.cells)
-    assert "The lab's range doesn't fit with Warfarin" in text and "Reference range" not in text
+    assert "The range doesn't fit with Warfarin" in text and "Reference range" not in text and "ypical" not in text
     (trend,) = TrajectoryForecaster().analyze({"clinical_timeline": timeline})["trajectories"]
     assert trend["reference_range"] is None and trend["warnings"] == []
     assert "The newest result is below both." in trend["about"]
@@ -124,7 +124,7 @@ def test_the_result_before_it_is_never_called_the_newest():
     """Potassium of ">8.0", marked critical, was left out for its sign: "The newest result is inside the range"."""
     shown = card([*POTASSIUM, CRITICAL])
     assert shown["state"] == {"text": "Newest: >8.0 mmol/L", "kind": "bad"}
-    assert shown["summary"]["lab"][0] == SAID and "inside the range" not in " ".join(shown["summary"]["lab"])
+    assert shown["summary"]["lab"][0] == SAID and "inside the" not in " ".join(shown["summary"]["lab"])
     plain = card(POTASSIUM)
     assert plain["state"]["kind"] == "good" and "The newest result is inside the range" in " ".join(plain["summary"]["lab"])
 
@@ -235,7 +235,7 @@ def test_a_clotting_time_on_warfarin_is_never_inside_a_range_for_people_who_dont
         (24.4, "2026-04-10", "High"), (18.0, "2026-07-10", "High"), (12.4, "2026-11-30", "Normal"))]
     shown = card(labs, WARFARIN)
     assert shown["unfit"] and shown["state"] is None and not any(point["outside"] for point in shown["points"])
-    said = ("Warfarin raises this on purpose. The lab's range (11 to 13.5 sec) is for people who don't take it. "
+    said = ("Warfarin raises this on purpose. The range (11 to 13.5 sec) is for people who don't take it. "
             "The INR says whether the dose is right, and your goal is the one your doctor set.")
     assert said in shown["summary"]["lab"]
     (trend,) = TrajectoryForecaster().analyze({"clinical_timeline": {"labs": labs, "medications": [WARFARIN]}})["trajectories"]
@@ -357,7 +357,7 @@ def test_a_treated_value_out_of_range_is_asked_about_as_a_goal():
     labs = [lab("HbA1c", 9.1, "2026-02-20", "%", 4, 5.6), lab("HbA1c", 7.0, "2026-11-30", "%", 4, 5.6)]
     metformin = {"name": "Metformin", "dosage": "1000mg", "start_date": "2026-03-01", "status": "active"}
     assert before_and_now([metformin], labs)["question"] == (
-        "My HbA1c was 7 % (Nov 30, 2026), above the lab's range. Is that where we want it with Metformin 1000mg?")
+        "My HbA1c was 7 % (Nov 30, 2026), above the typical range. Is that where we want it with Metformin 1000mg?")
 
 
 # ── Two medicines that shouldn't meet ───────────────────────

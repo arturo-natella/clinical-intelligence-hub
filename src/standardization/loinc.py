@@ -16,6 +16,7 @@ and can load the full LOINC CSV when available.
 import csv
 import logging
 import re
+from functools import lru_cache
 from pathlib import Path
 from typing import Optional
 
@@ -618,3 +619,26 @@ class LOINCDatabase:
     @staticmethod
     def _legacy_normalize(name: str) -> str:
         return str(name or "").lower().strip().replace("-", " ").replace("_", " ")
+
+
+@lru_cache(maxsize=1)
+def _own_table() -> LOINCDatabase:
+    return LOINCDatabase()
+
+
+@lru_cache(maxsize=4096)
+def _own_range(name: str, code: str, unit: str) -> tuple:
+    table = _own_table()
+    known = table.lookup_by_code(code) if code else table.lookup(name)
+    return (known["reference_low"], known["reference_high"]) if known and units_confirm(unit, known["unit"]) else (None, None)
+
+
+def is_typical_range(lab: dict) -> bool:
+    """Whether the range saved with a result may be this table's, not the record's.
+
+    Reading a page keeps no printed range, so `standardize` filled in most saved ranges from here, and
+    nothing in a saved result says so. A lab that prints the very same range can't be told from it.
+    """
+    saved = lab.get("reference_low"), lab.get("reference_high")
+    return saved != (None, None) and saved == _own_range(
+        str(lab.get("name") or lab.get("test_name") or ""), str(lab.get("loinc_code") or ""), str(lab.get("unit") or ""))

@@ -523,7 +523,8 @@ def test_report_flagged_results_state_the_flagged_value_and_the_latest(tmp_path,
         " → 100 mg/dL on 2000-03-04",
         "Synthetic antibody screen: Reactive [Abnormal] on 2000-01-02  [synthetic-results.pdf, p.1]",
         "    Most recent result: Nonreactive [Not flagged] on 2000-03-04",
-        "GGT: 140 U/L [High] on 2000-01-02 (Reference: 0 to 65 U/L)  [synthetic-results.pdf, p.1]",
+        "GGT: 140 U/L [High] on 2000-01-02 (Typical range: 0 to 65 U/L)  [synthetic-results.pdf, p.1]",
+        "A typical range comes from this app's own table. The range your lab uses can differ.",
     ]
 
 

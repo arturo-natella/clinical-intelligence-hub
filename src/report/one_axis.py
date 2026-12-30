@@ -24,7 +24,7 @@ from src.analysis.side_effect_scorer import COMMON_SIDE_EFFECTS, GENE_DRUG_RISK
 from src.analysis.text_match import stated, tells_of_family_or_past
 from src.models import is_negated_status
 from src.report.lab_charts import (
-    MIN_DAYS, _ticks as value_ticks, dated_ahead, in_no_one_unit, limits, measured_on, outside_now, series,
+    TYPICAL, MIN_DAYS, _ticks as value_ticks, dated_ahead, in_no_one_unit, limits, measured_on, outside_now, series,
 )
 from src.standardization.record_categories import matches_test, number_text
 from src.standardization.rxnorm_db import generic_name
@@ -649,7 +649,8 @@ def _lab_words(item, mine) -> list:
     if newer:
         lab.insert(0, newer["says"])
     elif item["range"]:
-        lab.append(f"The newest result is {_side(item, last) or 'inside'} the range ({item['range']}).")
+        lab.append(f"The newest result is {_side(item, last) or 'inside'} "
+                   f"the {'typical ' if item['typical'] else ''}range ({item['range']}).")
     lab += item["notes"]
     turns = sorted(change for med in mine for change in med["changes"])
     for (since, before, _), (until, after, _) in reversed(list(zip(points, points[1:]))):
@@ -808,7 +809,7 @@ def sheet(timeline, years=None, today=None, readings=()) -> dict:
         ranged = item["low"] is not None or item["high"] is not None
         dosed = dosed_words(medicines, item["name"])
         cards.append({
-            "name": item["name"], "unit": item["unit"], "range": item["range"], "unfit": item["unfit"],
+            "name": item["name"], "unit": item["unit"], "range": item["range"], "typical": item["typical"], "unfit": item["unfit"],
             "state": _state(item), "points": points,
             "start": axis["start"].isoformat(), "end": end.isoformat(),
             "ticks": [{"date": day.isoformat(), "text": text} for day, text in _ticks(axis["start"], end)],
@@ -821,7 +822,7 @@ def sheet(timeline, years=None, today=None, readings=()) -> dict:
         # No test was measured often enough for a course: medicines and symptoms still meet on one axis
         axis = [min(start, end - timedelta(days=60)), end]
         cards.append({
-            "name": "Medicines and symptoms", "unit": "", "range": "", "unfit": "", "state": None, "points": [], "band": None,
+            "name": "Medicines and symptoms", "unit": "", "range": "", "typical": False, "unfit": "", "state": None, "points": [], "band": None,
             "scale": [],
             "start": axis[0].isoformat(), "end": end.isoformat(),
             "ticks": [{"date": day.isoformat(), "text": text} for day, text in _ticks(*axis)],
@@ -1078,6 +1079,7 @@ def add_one_axis(doc, timeline, level=1, readings=()) -> list:
     small(" ".join(text for text, needed in (
         ("On each card, everything stands on the same dates.", True),
         ("● outside the reference range   ○ inside it   Gray band: the reference range.", cards[0]["points"]),
+        (TYPICAL, any(card["typical"] for card in cards)),
         ("Dashed line: a medicine was started, stopped or changed.", any(row["changes"] for row, _ in rows)),
         ("A bar that runs to the edge: the records don't say the medicine was stopped.",
          any(not bar["to"] for row, _ in rows for bar in row["bars"])),

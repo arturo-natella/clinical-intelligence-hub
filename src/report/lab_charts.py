@@ -11,8 +11,9 @@ import logging
 import math
 from datetime import date
 
-from src.analysis.flag_questions import lab_name, range_text
+from src.analysis.flag_questions import TYPICAL, lab_name, range_text
 from src.analysis.med_lab_mapping import BEYOND_BOTH, dosed_by_inr, inr_goals, inr_words, raised_by_dose
+from src.standardization.loinc import is_typical_range
 from src.standardization.record_categories import (
     FLAG_ONLY_TEXT, against, is_flagged, lab_flag, lab_result_text, lab_test_key, newest_results, number_text,
     plain_number, unit_key,
@@ -71,7 +72,8 @@ def in_words(lab, own_goal=False) -> dict:
     outside = inr_goals(lab) in BEYOND_BOTH if own_goal else is_flagged(flag) or side in ("below", "above")
     on_day = f"({day:%b} {day.day}, {day.year})"
     mark = f", which the lab marked {flag}" if flag and (is_flagged(flag) or not side) else (
-        f", {'inside' if side == 'within' else side} its range ({range_text(lab)})" if side else "")
+        f", {'inside' if side == 'within' else side} {'the typical' if is_typical_range(lab) else 'its'} range "
+        f"({range_text(lab)})" if side else "")
     says = f"The newest result is {result} {on_day}{mark}. It isn't an exact number, so it can't be drawn or compared."
     was = f"was {result}"
     if result == FLAG_ONLY_TEXT:
@@ -120,9 +122,10 @@ def series(labs, days=MIN_DAYS, medicines=()) -> list:
     Tests whose newest result is outside its range come first, the farthest outside before
     the others, then those that changed most.
 
-    medicines: as the chart reads them (one_axis.medicines_of). An INR isn't judged by the lab's range
+    medicines: as the chart reads them (one_axis.medicines_of). An INR isn't judged by the usual range
     when warfarin was taken: "unfit" says so, and "notes" hold what else a reader has to know.
     newer: a newest result that is no plain number, like ">8.0". The last point is not the newest then.
+    typical: the range may be the app's own (loinc.is_typical_range), and every text about it says so.
     by_dose: some of the results were raised on purpose by a dose of warfarin, so a line through them foretells nothing.
     """
     found, worded = [], newest_in_words(labs)
@@ -139,7 +142,7 @@ def series(labs, days=MIN_DAYS, medicines=()) -> list:
         item = {
             "name": lab_name(dated[0][0]), "unit": unit, "points": points,
             "low": ranged.get("reference_low"), "high": ranged.get("reference_high"),
-            "range": range_text(ranged), "unfit": "", "notes": [], "newer": None,
+            "range": range_text(ranged), "typical": is_typical_range(ranged), "unfit": "", "notes": [], "newer": None,
             "by_dose": any(raised_by_dose(lab, day, medicines) for lab, _, day in dated),
             "sources": {(day, value): lab.get("provenance") or {} for lab, value, day in reversed(dated)},
         }
@@ -149,7 +152,8 @@ def series(labs, days=MIN_DAYS, medicines=()) -> list:
             if (newer["day"], newer["outside"]) > (points[-1][0], points[-1][2]):
                 newest, item["newer"] = last, newer
         if thinner := dosed_by_inr(newest, measured_on(newest), medicines):
-            item.update(low=None, high=None, range="", unfit=f"The lab's range doesn't fit with {thinner['name']}",
+            item.update(low=None, high=None, range="", typical=False,
+                        unfit=f"The range doesn't fit with {thinner['name']}",
                         notes=[inr_words(thinner, newest, range_text(newest) or item["range"])])
         bare = sum(1 for lab, _, _ in dated if unit and not unit_key(lab))
         if bare:
@@ -274,7 +278,8 @@ def add_lab_charts(doc, labs, level=1, without=(), medicines=()) -> int:
     doc.add_heading("Lab Results Over Time", level=level).paragraph_format.page_break_before = not without
     key = doc.add_paragraph().add_run(
         f"Every {'other ' if without else ''}test measured on three or more days, as it stands in the records. "
-        "● outside the reference range   ○ inside it   Gray band: the reference range.")
+        "● outside the reference range   ○ inside it   Gray band: the reference range."
+        + (f" {TYPICAL}" if any(item["typical"] for item in shown) else ""))
     key.font.size = Pt(9)
 
     def small(paragraph, text):
@@ -288,8 +293,9 @@ def add_lab_charts(doc, labs, level=1, without=(), medicines=()) -> int:
         row._tr.get_or_add_trPr().append(OxmlElement("w:cantSplit"))
         for cell, item in zip(row.cells, shown[i:i + 2]):
             title = cell.paragraphs[0]
+            whose = "Typical range: " if item["typical"] else "Reference range: "
             title.add_run(f"{item['name']}{f' ({item_unit})' if (item_unit := item['unit']) else ''}").bold = True
-            small(title, f"\n{item['unfit'] or 'Reference range: ' + (item['range'] or 'not in the records')}")
+            small(title, f"\n{item['unfit'] or whose + (item['range'] or 'not in the records')}")
             try:
                 picture = cell.add_paragraph()
                 picture.paragraph_format.space_after = Pt(0)

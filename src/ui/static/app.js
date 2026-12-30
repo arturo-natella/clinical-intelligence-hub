@@ -1724,6 +1724,7 @@ var App = {
             date: true,
             reference_low: true,
             reference_high: true,
+            typical_range: true,
             ordering_provider: true,
             provider: true,
             lab_facility: true,
@@ -1755,6 +1756,7 @@ var App = {
             test_date: lab.test_date || lab.date || "",
             reference_low: lab.reference_low,
             reference_high: lab.reference_high,
+            typical_range: lab.typical_range,
             provider: lab.ordering_provider || lab.provider || "",
             facility: lab.lab_facility || lab.facility || "",
             loinc_code: lab.loinc_code || "",
@@ -2070,7 +2072,7 @@ var App = {
         var grid = document.createElement("div");
         grid.className = "lab-detail-grid";
         App._appendLabDetailField(grid, "Date", formatDate(lab.test_date));
-        App._appendLabDetailField(grid, "Reference Range", App._formatLabReferenceRange(lab.reference_low, lab.reference_high, lab.unit));
+        App._appendLabDetailField(grid, lab.typical_range ? "Typical Range" : "Reference Range", App._formatLabReferenceRange(lab.reference_low, lab.reference_high, lab.unit));
         App._appendLabDetailField(grid, "Provider", lab.provider);
         App._appendLabDetailField(grid, "Facility", lab.facility);
         App._appendLabDetailField(grid, "LOINC", lab.loinc_code);
@@ -4184,7 +4186,7 @@ var Timeline = {
         } else if (event.type === "lab") {
             Timeline._appendListField(grid, "Result", LabResults.resultText(event, true));
             Timeline._appendListField(grid, "Flag", App._normalizedFlagLabel(event.flag));
-            Timeline._appendListField(grid, "Reference Range", Timeline._formatReferenceRange(event.reference_low, event.reference_high, event.unit));
+            Timeline._appendListField(grid, event.typical_range ? "Typical Range" : "Reference Range", Timeline._formatReferenceRange(event.reference_low, event.reference_high, event.unit));
             Timeline._appendListField(grid, "Provider", event.provider);
             Timeline._appendListField(grid, "Facility", event.facility);
         } else if (event.type === "diagnosis") {

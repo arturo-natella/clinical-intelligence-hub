@@ -42,6 +42,7 @@ from src.analysis.flag_questions import (
     OUTSIDE, OWN_GOAL, gaps_by_test, lab_flags, question_for_flag, question_for_gap,
 )
 from src.models import is_negated_status
+from src.standardization.loinc import is_typical_range
 from src.standardization.record_categories import (
     is_flagged,
     lab_flag,
@@ -2188,7 +2189,7 @@ def get_labs():
     if not _profile_data:
         return jsonify([])
     timeline = normalize_lab_procedures(_profile_data.get("clinical_timeline", {}))
-    return jsonify(timeline.get("labs", []))
+    return jsonify([{**lab, "typical_range": is_typical_range(lab)} for lab in timeline.get("labs", [])])
 
 
 @app.route("/api/one-axis")
@@ -2619,6 +2620,7 @@ def _get_lab_trends(labs):
                 "_unit_key": unit_key(lab),
                 "ref_low": lab.get("reference_low"),
                 "ref_high": lab.get("reference_high"),
+                "typical": is_typical_range(lab),
             })
         elif lab_has_result(lab) and date > worded.get(norm, {"date": ""})["date"]:
             worded[norm] = {"text": lab_result_text(lab), "date": date}
@@ -3548,6 +3550,7 @@ def get_timeline():
                 "flag": lab.get("flag"),
                 "reference_low": lab.get("reference_low"),
                 "reference_high": lab.get("reference_high"),
+                "typical_range": is_typical_range(lab),
                 "source_procedure": lab.get("source_procedure"),
                 "provider": provider,
                 "facility": _first_value(lab.get("lab_facility"), lab.get("facility")),

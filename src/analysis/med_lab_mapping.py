@@ -172,13 +172,13 @@ def inr_words(medicine: dict, lab, lab_range: str) -> str:
     if clotting(lab) == "seconds":
         return ((f"{medicine['name']} raises this on purpose." if medicine["periods"] else
                  f"The records don't say since when you take {medicine['name']}, which raises this on purpose.")
-                + (f" The lab's range ({lab_range}) is for people who don't take it." if lab_range else "")
+                + (f" The range ({lab_range}) is for people who don't take it." if lab_range else "")
                 + " The INR says whether the dose is right, and your goal is the one your doctor set.")
     lead = (f"The usual goal with {medicine['name']} is" if medicine["periods"] else
             f"The records don't say since when you take {medicine['name']}. With it, the usual goal is")
     return (f"{lead} {low} to {high}, with some heart valves {number_text(valves_low)} to {number_text(valves_high)}."
             + (f" The newest result is {where}." if where else "") + " Your own goal is the one your doctor set."
-            + (f" The lab's range ({lab_range}) is for people who don't take it." if lab_range else ""))
+            + (f" The range ({lab_range}) is for people who don't take it." if lab_range else ""))
 
 
 @lru_cache(maxsize=4096)

@@ -324,7 +324,7 @@ var Trajectories = {
 
         // Reference range bands
         if (ref) {
-            var whose = "Your lab\u2019s range ";
+            var whose = trajectory.typical_range ? "The typical range " : "The range in your records ";
             if (ref.low != null && ref.high != null) {
                 g.append("rect")
                     .attr("x", 0)

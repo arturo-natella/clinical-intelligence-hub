@@ -117,7 +117,7 @@ def test_the_inr_on_warfarin_is_measured_by_its_own_goal(value, flag, where, lab
     (found,) = lab_flags({"labs": [_inr(value, flag)], "medications": [_takes("Warfarin")]}, [])
     assert found["title"] == f"INR {value:g} with Warfarin"
     assert ("The usual goal with Warfarin is 2 to 3, with some heart valves 2.5 to 3.5. The newest result is "
-            f"{where}. Your own goal is the one your doctor set. The lab's range (0.9 to 1.1) is for people who don't "
+            f"{where}. Your own goal is the one your doctor set. The range (0.9 to 1.1) is for people who don't "
             "take it.") in found["description"]
     assert found["severity_label"] == label
     assert found["question_for_doctor"] == (

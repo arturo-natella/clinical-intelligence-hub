@@ -45,8 +45,9 @@ INSIGHT_ENGINE_VERSIONS = {
     "biomarker_cascades": 5,
     # 3: medicines taken when needed count too, and an empty map says why (December 30, 2026).
     "pgx_collisions": 3,
-    # 5: no typical ranges, no trend from a few results, the INR has its own rule, and the newest result is named (December 30, 2026).
-    "trajectories": 5,
+    # 5: no range of its own, no trend from a few results, the INR has its own rule, and the newest result is named (December 30, 2026).
+    # 6: a range that may be the app's own is called typical (December 30, 2026).
+    "trajectories": 6,
     # 4: one rule per condition instead of a count of matches (December 28, 2026).
     # 5: what an independent review of those rules found (December 29, 2026).
     "cross_specialty": 5,

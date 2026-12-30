@@ -125,11 +125,14 @@ var OneAxis = (function() {
         return { node: node, cell: cell, plot: plot };
     }
 
+    /** "Typical range": it may be the app's own (loinc.is_typical_range). */
+    function rangeText(card) { return card.range ? (card.typical ? "Typical range " : "Range ") + card.range : ""; }
+
     function labRow(card, choose) {
         var it = row("", "ax-plot--lab"), inner = el("div", "ax-inner"), newest = card.points[card.points.length - 1];
         it.cell.appendChild(el("span", "ax-now" + (newest.outside ? " ax-now--outside" : ""), newest.value + unit(card)));
         it.cell.appendChild(el("span", "ax-range", "newest result"));
-        it.cell.appendChild(el("span", "ax-range", card.range ? "Range " + card.range : card.unfit || "No range in your records"));
+        it.cell.appendChild(el("span", "ax-range", rangeText(card) || card.unfit || "No range in your records"));
         it.plot.appendChild(inner);
         if (card.band) {
             var band = el("div", "ax-band");
@@ -324,7 +327,7 @@ var OneAxis = (function() {
         if (known) box.appendChild(el("p", "ax-means", known.summary));
         if (card.points.length) {
             var first = card.points[0], last = card.points[card.points.length - 1];
-            box.appendChild(el("p", "ax-line", [(first === last ? "" : first.value + " → ") + last.value + unit(card), card.range ? "Range " + card.range : "",
+            box.appendChild(el("p", "ax-line", [(first === last ? "" : first.value + " → ") + last.value + unit(card), rangeText(card),
                 acting ? acting + (acting === 1 ? " medicine acts on it" : " medicines act on it") : ""].filter(Boolean).join("  ·  ")));
         }
 
@@ -486,7 +489,8 @@ var OneAxis = (function() {
         });
         var drawn = { labs: sheet.cards.some(function(card) { return card.points.length; }),
                       bars: sheet.medicines.some(function(row) { return row.bars.length; }),
-                      seen: sheet.medicines.some(function(row) { return row.seen.length; }) };
+                      seen: sheet.medicines.some(function(row) { return row.seen.length; }),
+                      typical: sheet.cards.some(function(card) { return card.typical; }) };
         document.querySelectorAll("[data-ax-key]").forEach(function(node) { node.hidden = !drawn[node.dataset.axKey]; });
         sheet.left_out.forEach(function(text) { below.appendChild(el("p", "ax-note", text)); });
         if (!sheet.cards.length) {
@@ -529,5 +533,5 @@ var OneAxis = (function() {
     }
 
     return { load: load, search: function() { if (sheet) render(); }, days: days, matching: matching, nearest: nearest, pack: pack,
-             place: place, rowsOf: rowsOf };
+             place: place, rowsOf: rowsOf, rangeText: rangeText };
 })();

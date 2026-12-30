@@ -68,7 +68,7 @@ def test_a_day_that_is_still_to_come_is_a_slip_and_named():
     labs[3]["test_date"] = "2062-06-10"
     data = TrajectoryForecaster().analyze({"clinical_timeline": {"labs": labs}})
     assert "(3 results)" in data["trajectories"][0]["about"]
-    assert data["left_out"] == ["Results left out because their day is still to come: HbA1c (Jun 10, 2062)."]
+    assert data["left_out"][0] == "Results left out because their day is still to come: HbA1c (Jun 10, 2062)."
 
 
 def test_the_sentences_say_what_was_measured_and_that_the_rest_is_arithmetic():

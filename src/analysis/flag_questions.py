@@ -11,6 +11,7 @@ from datetime import date
 
 from src.analysis.med_lab_mapping import BEYOND_BOTH, clotting, dosed_by_inr, inr_goals, inr_words
 from src.analysis.text_match import mentions
+from src.standardization.loinc import is_typical_range
 from src.standardization.record_categories import (
     FLAG_ONLY_TEXT, flag_direction, is_flagged, lab_flag, lab_result_text, lab_test_key, newest_results, number_text,
 )
@@ -38,6 +39,9 @@ def lab_name(lab) -> str:
 def _day(lab) -> str:
     """The day a result was measured, in words, or '' when the record gives none."""
     return day_text(lab.get("test_date") or lab.get("date") or lab.get("collected_date"))
+
+
+TYPICAL = "A typical range comes from this app's own table. The range your lab uses can differ."
 
 
 def range_text(lab) -> str:
@@ -154,6 +158,7 @@ def lab_flags(timeline, known) -> list:
         if not (is_flagged(mark) or goal and not goal["met"]) or any(_is_about(flag, newest) for flag in known):
             continue
         reference = range_text(newest)
+        whose = "Typical range" if is_typical_range(newest) else "Reference range"
         on_day = f" on {_day(newest)}" if _day(newest) else ""
         critical = re.search(r"\b(critical|panic|hh|ll)\b", mark.lower())
         found.append({
@@ -163,7 +168,7 @@ def lab_flags(timeline, known) -> list:
             "title": f"{lab_name(newest)} {lab_result_text(newest)} {goal['beside']} {goal['medicine']}" if goal
                      else f"{lab_name(newest)} {_WHERE.get(flag_direction(newest), 'outside')} the reference range",
             "description": f"{lab_result_text(newest)}{on_day}. "
-                           + (goal["says"] if goal else f"Reference range: {reference}." if reference
+                           + (goal["says"] if goal else f"{whose}: {reference}." if reference
                               else f"The record marks it \"{mark}\"."),
             "evidence": [f"{_day(lab) or 'No date'}: {lab_result_text(lab)}" for lab in results[:3]],
             "question_for_doctor": _lab_question(newest, timeline),

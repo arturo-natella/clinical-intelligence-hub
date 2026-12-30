@@ -56,7 +56,7 @@ def _direction(item, before, now) -> str:
     if item["low"] is None and item["high"] is None:
         return ""
     first, last = _off(item, before[1]), _off(item, now[1])
-    where = f"its range ({item['range']})"
+    where = f"{'the typical' if item['typical'] else 'its'} range ({item['range']})"
     if not last:
         return f" Now inside {where}." if first else f" Inside {where} both times."
     if not first:
@@ -260,7 +260,8 @@ def _question(name, label, felt, kidneys, mine, missing, today) -> str:
     def off(item):
         """How the newest result is off: by its mark, or by its side of the range."""
         side = _side(item, item["points"][-1][1])
-        return item["newer"]["mark"] if item["newer"] else f", {side} the lab's range" if side else ", and the lab marked it"
+        whose = "the typical" if item["typical"] else "its"
+        return item["newer"]["mark"] if item["newer"] else f", {side} {whose} range" if side else ", and the lab marked it"
 
     inr = [about(item, ". Is that where it should be for me") for item in mine if item["unfit"]]
     out = [about(item, f"{off(item)}. Is that where we want it") for item in mine if outside_now(item)]

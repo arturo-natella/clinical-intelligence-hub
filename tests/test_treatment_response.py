@@ -57,16 +57,16 @@ def test_the_result_before_the_medicine_stands_beside_the_newest_one():
     test, = row["tests"]
     assert test["name"] == "HbA1c"
     assert test["text"] == ("9.1 % (Mar 1, 2025) before, 8.2 % (Dec 1, 2025) now, in between 8.5 and 7.8. "
-                            "Closer to its range (4 to 5.6 %) than before.")
+                            "Closer to the typical range (4 to 5.6 %) than before.")
     assert row["since"] == "Taken since Apr 2025."
 
 
 @pytest.mark.parametrize("before, now, said", [
-    (5.0, 5.2, "Inside its range (4 to 5.6 %) both times."),
-    (9.1, 5.2, "Now inside its range (4 to 5.6 %)."),
-    (5.0, 7.0, "Now outside its range (4 to 5.6 %)."),
-    (7.0, 9.1, "Farther from its range (4 to 5.6 %) than before."),
-    (9.1, 9.1, "About as far from its range (4 to 5.6 %) as before."),
+    (5.0, 5.2, "Inside the typical range (4 to 5.6 %) both times."),
+    (9.1, 5.2, "Now inside the typical range (4 to 5.6 %)."),
+    (5.0, 7.0, "Now outside the typical range (4 to 5.6 %)."),
+    (7.0, 9.1, "Farther from the typical range (4 to 5.6 %) than before."),
+    (9.1, 9.1, "About as far from the typical range (4 to 5.6 %) as before."),
 ])
 def test_only_the_range_says_which_way_a_result_went(before, now, said):
     test, = _about([METFORMIN], [_lab("HbA1c", before, "2025-03-01"), _lab("HbA1c", now, "2025-12-01")])["Metformin"]["tests"]
@@ -271,7 +271,7 @@ def test_an_old_complaint_comes_after_what_is_out_of_range_now():
     nausea = _log("Nausea", ("2025-04-08", "high", "Much worse", None), medicine="Metformin")
     sugar = [_lab("HbA1c", 9.1, "2025-03-01"), _lab("HbA1c", 8.2, "2025-12-01")]
     assert _about([METFORMIN], sugar, [nausea])["Metformin"]["question"] == (
-        "My HbA1c was 8.2 % (Dec 1, 2025), above the lab's range. Is that where we want it with Metformin 1000mg?")
+        "My HbA1c was 8.2 % (Dec 1, 2025), above the typical range. Is that where we want it with Metformin 1000mg?")
     assert "Nausea" in _about([METFORMIN], [], [nausea])["Metformin"]["question"]
 
 
