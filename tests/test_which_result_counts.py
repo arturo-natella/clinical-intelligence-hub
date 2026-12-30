@@ -333,6 +333,25 @@ def test_the_page_of_visit_prep_says_it_once():
     assert in_the_page(page % rows([potassium(5.4, mark="H")])) == 0
 
 
+def test_the_labs_page_says_it_under_the_newest_result_only():
+    ui._profile_data = {"clinical_timeline": {"labs": [potassium(7.5, mark="HH"), potassium(8.0, "2026-08-10", "HH"), HEMOGLOBIN,
+                                                       read_from_a_page("TSH", 2.1, "2026-12-01", "mIU/L"), read_from_a_page("TSH", 90, "2019-03-01", "mIU/L", "HH")]}}
+    rows = ui.app.test_client().get("/api/labs").get_json()
+    assert [bool(row["critical_note"]) for row in rows] == [True, False, True, False, False] and rows[0]["critical_note"] == CRITICAL
+
+
+@needs_node
+def test_the_labs_page_shows_that_line_without_opening_the_row():
+    page = """(() => { const rows = [], node = () => { const el = {kids: [], style: {}, classList: {add() {}, toggle() {}}, setAttribute() {},
+                 addEventListener() {}, appendChild(kid) { el.kids.push(kid); return kid; }}; return el; };
+        document.createElement = node; formatDate = () => ""; App._populateLabDetail = App._buildSparkline = () => null;
+        const words = el => (el.textContent || "") + el.kids.map(words).join(" "), labs = %s.map(App._normalizeLabRecord);
+        App._appendGroupedLabRow({appendChild(row) { rows.push(row); }}, App._groupLabsByName(labs)[0], labs);
+        return rows.filter(row => row.style.display !== "none").map(row => words(row).includes("call your doctor today")); })()"""
+    assert in_the_page(page % json.dumps([{**potassium(7.5, mark="HH"), "critical_note": CRITICAL}])) == [False, True]
+    assert in_the_page(page % json.dumps([{**potassium(5.4, mark="H"), "critical_note": ""}])) == [False]
+
+
 @needs_node
 def test_the_flags_page_shows_it_in_red():
     """Red is for alerts, and this is one: it had the yellow of "Outside range"."""

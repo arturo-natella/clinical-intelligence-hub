@@ -39,7 +39,8 @@ if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
 
 from src.analysis.flag_questions import (
-    MARKED, OUTSIDE, OWN_GOAL, gaps_by_test, lab_flags, outside_words, own_goal, question_for_flag, question_for_gap,
+    CRITICAL, MARKED, OUTSIDE, OWN_GOAL, gaps_by_test, lab_flags, newest_critical, outside_words, own_goal,
+    question_for_flag, question_for_gap,
 )
 from src.models import is_negated_status
 from src.standardization.loinc import is_typical_range
@@ -2192,9 +2193,9 @@ def get_labs():
     if not _profile_data:
         return jsonify([])
     timeline = normalize_lab_procedures(_profile_data.get("clinical_timeline", {}))
-    outside = outside_words(timeline)
-    return jsonify([{**lab, "typical_range": is_typical_range(lab), "outside": outside.get(id(lab), "")}
-                    for lab in timeline.get("labs", [])])
+    outside, critical = outside_words(timeline), set(map(id, newest_critical(timeline)))
+    return jsonify([{**lab, "typical_range": is_typical_range(lab), "outside": outside.get(id(lab), ""),
+                     "critical_note": CRITICAL if id(lab) in critical else ""} for lab in timeline.get("labs", [])])
 
 
 @app.route("/api/one-axis")

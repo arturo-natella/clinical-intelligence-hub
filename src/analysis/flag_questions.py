@@ -71,6 +71,11 @@ def _newest_by_test(timeline) -> list:
     return [found for found in map(newest_results, groups.values()) if found]
 
 
+def newest_critical(timeline) -> list:
+    """The newest result of each test that the records mark critical there."""
+    return [results[0] for results in _newest_by_test(timeline) if marked_critical(results[0])]
+
+
 def _one_test(lab, other) -> bool:
     return matches_test(lab, lab_name(other)) or matches_test(other, lab_name(lab))
 

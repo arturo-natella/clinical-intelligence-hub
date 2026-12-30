@@ -1727,6 +1727,7 @@ var App = {
             reference_high: true,
             typical_range: true,
             outside: true,
+            critical_note: true,
             ordering_provider: true,
             provider: true,
             lab_facility: true,
@@ -1760,6 +1761,7 @@ var App = {
             reference_high: lab.reference_high,
             typical_range: lab.typical_range,
             outside: lab.outside || "",
+            critical_note: lab.critical_note || "",
             provider: lab.ordering_provider || lab.provider || "",
             facility: lab.lab_facility || lab.facility || "",
             loinc_code: lab.loinc_code || "",
@@ -1936,6 +1938,14 @@ var App = {
         });
 
         tbody.appendChild(mainRow);
+        if (lab.critical_note) {
+            var noteRow = document.createElement("tr"), noteCell = document.createElement("td");
+            noteCell.colSpan = 6;
+            noteCell.className = "visit-prep-warning";
+            noteCell.textContent = "\u26a0 " + lab.critical_note;
+            noteRow.appendChild(noteCell);
+            tbody.appendChild(noteRow);
+        }
         tbody.appendChild(detailRow);
     },
 
