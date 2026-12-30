@@ -233,6 +233,8 @@ def lab_changes(labs: list, since: str, today: Optional[date] = None) -> dict:
         also = [value for value in dict.fromkeys(value for _, value in others)
                 if value != _value(now)["value"]]
         before = series[1] if len(series) > 1 else None
+        # First only with no earlier result in any unit, and none that has no day.
+        first = all((day := _lab_day(lab)) and day >= newest for lab in newest_results(group))
         test = {"name": lab_name(now), "unit": str(now.get("unit") or ""), "range": range_text(now)}
 
         newest_three = series[:3][::-1]
@@ -260,7 +262,7 @@ def lab_changes(labs: list, since: str, today: Optional[date] = None) -> dict:
             continue
         found[moved].append({**test, "before": None if before is None else _value(before),
                              "now": _value(now), "also_that_day": also, "run": _run(series),
-                             "first_on_file": before is None, "compared": compared,
+                             "first_on_file": first, "compared": compared,
                              "outside": _outside(now), "source": _source(now)})
 
     for lines in found.values():
@@ -440,6 +442,9 @@ def _result_line(lab: dict, mark: str) -> dict:
                 "That result has no number or no range on file, so the two are not compared.")
     elif lab["first_on_file"]:
         text = f"{name}: {now}, range {limits}, first result on file."
+    elif before is None:
+        text = (f"{name}: {now}, range {limits}. An earlier result is on file in another unit or with no day, "
+                "so the two are not compared.")
     else:
         text = f"{name}: {before['value']} → {now}, range {limits}."
     if lab["compared"] and (run := lab["run"]):

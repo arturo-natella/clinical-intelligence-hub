@@ -89,7 +89,7 @@ def test_a_result_without_a_number_or_a_range_is_listed_as_written():
 def test_results_in_different_units_are_never_compared():
     labs = [_lab("Glucose", 5.5, "2025-01-01", 3.9, 5.6, unit="mmol/L"), _lab("Glucose", 156, "2025-07-01", 70, 100)]
     line = slv.lab_changes(labs, "2025-06-01")["moved_away"][0]
-    assert line["before"] is None and line["first_on_file"] is True
+    assert line["before"] is None and line["first_on_file"] is False
 
 def test_each_result_is_measured_against_its_own_range():
     labs = [_lab("TSH", 4.2, "2025-01-01", 0.4, 4.0, unit="mIU/L"), _lab("TSH", 4.2, "2025-07-01", 0.4, 4.5, unit="mIU/L")]
@@ -105,7 +105,7 @@ def test_a_result_without_a_plain_date_is_never_now_or_before():
     labs = [_lab("Iron", 10, "March 3, 2025", 50, 150), _lab("Iron", 20, None, 50, 150),
             _lab("Iron", 30, "2025-07-01", 50, 150)]
     line = slv.lab_changes(labs, "2025-06-01")["moved_away"][0]
-    assert line["now"]["value"] == "30" and line["first_on_file"] is True
+    assert line["now"]["value"] == "30" and line["before"] is None and line["first_on_file"] is False
 
 @pytest.mark.parametrize("flag", ["", "H"])
 def test_a_before_that_cannot_be_measured_is_not_compared(flag):
@@ -779,3 +779,40 @@ def test_a_sheet_that_fails_leaves_the_rest_of_visit_prep_and_is_logged(monkeypa
         "Front sheet failed; Visit Prep is returned without it (error_type=RuntimeError)"]
     assert not any(r.exc_info for r in logged)
     assert "Jane Sample" not in caplog.text
+
+
+_AWAY = "Results that moved away from their range"
+
+
+@pytest.mark.parametrize("earlier", [
+    _lab("Glucose", 5.0, "2024-01-01", 3.9, 5.6, unit="mmol/L"),
+    _lab("Glucose", 90, None, 70, 99),
+    _lab("Glucose", 90, "March 3, 2024", 70, 99),
+])
+@pytest.mark.parametrize("order", [1, -1])
+def test_an_earlier_result_that_is_not_compared_stops_first_on_file(earlier, order):
+    labs = [earlier, _lab("Glucose", 180, "2025-10-01", 70, 99)][::order]
+    assert _lines(_built(labs=labs), _AWAY) == [
+        "Glucose: 180, range 70 to 99 mg/dL. An earlier result is on file in another unit or with no day, "
+        "so the two are not compared."]
+
+
+def test_the_other_values_of_the_day_follow_a_result_that_is_not_compared():
+    labs = [_lab("Glucose", 90, None, 70, 99),
+            _lab("Glucose", 180, "2025-10-01", 70, 99), _lab("Glucose", 120, "2025-10-01", 70, 99)]
+    assert _lines(_built(labs=labs), _AWAY)[0].endswith("so the two are not compared. Also that day: 120.")
+
+
+def test_a_later_or_resultless_entry_leaves_a_result_the_first_on_file():
+    only = _lab("Glucose", 180, "2025-10-01", 70, 99)
+    for other in ([], [_lab("Glucose", 90, "2026-01-01", 70, 99)], [{"name": "Glucose"}]):
+        assert _lines(_built(labs=[only, *other]), _AWAY) == [
+            "Glucose: 180, range 70 to 99 mg/dL, first result on file."]
+
+
+def test_the_sample_patients_first_results_still_read_as_first():
+    lines = _lines(_sheet("2025-09-01"), _AWAY)
+    for line in ("BUN: 22, range 7 to 20 mg/dL, first result on file.",
+                 "CRP (hs): 3.8, range 0 to 3 mg/L, first result on file.",
+                 "Total Cholesterol: 214, range 0 to 200 mg/dL, first result on file."):
+        assert line in lines
