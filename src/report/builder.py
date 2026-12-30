@@ -1111,8 +1111,7 @@ class ReportBuilder:
         self._doc.add_heading("8b. Deep Clinical Insight Maps", level=1)
         self._doc.add_paragraph(
             "These locally generated views connect information across your records. "
-            "They are discussion aids, not diagnoses or treatment instructions. "
-            "Forecasts are mathematical projections and may not reflect future results."
+            "They are discussion aids, not diagnoses or treatment instructions."
         )
 
         snapshots = (
@@ -1291,7 +1290,6 @@ class ReportBuilder:
     def _add_deep_insight_sources(self, snapshot):
         """Add compact record-level provenance for an insight snapshot."""
         if not snapshot.provenance:
-            self._doc.add_paragraph("Sources: No record-level provenance available.")
             return
 
         citations = [
