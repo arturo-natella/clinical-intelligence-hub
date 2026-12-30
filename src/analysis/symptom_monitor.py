@@ -61,8 +61,8 @@ class SymptomPatternMonitor:
             linked = sum(entry[3] in med["known_as"] for entry in entries)
             noted = [_full(day) for day, _, note, _ in entries if _names(note, med)]
             if linked:
-                of = "this entry" if len(entries) == 1 else f"all {len(entries)} entries" if linked == len(entries) else (
-                    f"{linked} of the {len(entries)} entries")
+                of = f"{linked} of the {len(entries)} entries" if linked < len(entries) else (
+                    {1: "this entry", 2: "both entries"}.get(linked, f"all {linked} entries"))
                 lines.append(f"You linked {of} to {med['name']}.")
             elif noted:
                 lines.append(f"Your {'note' if len(noted) == 1 else 'notes'} of {_listing(noted)} "

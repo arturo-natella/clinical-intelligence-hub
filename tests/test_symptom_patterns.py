@@ -44,6 +44,8 @@ def test_some_entries_linked_are_counted_as_some():
     nausea = symptom("Nausea", ("2026-05-03", "mid"), ("2026-05-09", "low"), ("2026-06-01", "low"), medicine="Metformin")
     nausea["episodes"][2]["linked_medication_id"] = None
     assert card(nausea)["lines"][-1] == "You linked 2 of the 3 entries to Metformin."
+    nausea["episodes"].pop()
+    assert card(nausea)["lines"][-1] == "You linked both entries to Metformin."
 
 
 def test_two_entries_are_two_entries_and_no_trend():
