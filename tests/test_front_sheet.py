@@ -65,17 +65,18 @@ def _names(lines):
 
 def test_the_sample_patients_results_sort_into_the_three_lists():
     found = slv.lab_changes(_timeline()["labs"], "2025-09-01")
-    assert {"HbA1c", "Fasting Glucose", "eGFR", "BUN", "CRP (hs)", "Total Cholesterol"} == set(_names(found["moved_away"]))
-    assert {"LDL Cholesterol", "Triglycerides", "HDL Cholesterol", "Vitamin D", "Blood Pressure (Systolic)"} == set(_names(found["moved_toward"]))
+    assert {"eGFR", "CRP (hs)", "Total Cholesterol"} == set(_names(found["moved_away"]))
+    assert {"LDL Cholesterol", "Triglycerides", "HDL Cholesterol", "Blood Pressure (Systolic)"} == set(_names(found["moved_toward"]))
+    # The range stored with these is the app's own, so nothing says the record printed it.
+    assert {"HbA1c", "Fasting Glucose", "BUN", "TSH", "ALT", "AST", "Platelets", "Vitamin D"} == set(_names(found["not_sorted"]))
     assert _names(found["inside_moving"]) == ["Creatinine"]
     assert [v["value"] for v in found["inside_moving"][0]["values"]] == ["0.9", "1", "1.1"]
 
 def test_a_run_is_told_in_measured_values():
     lines = {l["name"]: l for l in slv.lab_changes(_timeline()["labs"], "2025-09-01")["moved_away"]}
     assert lines["eGFR"]["run"] == {"direction": "lower", "values": ["92", "88", "82", "78"]}
-    assert lines["HbA1c"]["run"] is None
-    assert lines["HbA1c"]["before"]["value"] == "7.8" and lines["HbA1c"]["now"]["value"] == "8.2"
-    assert lines["BUN"]["first_on_file"] is True
+    assert lines["eGFR"]["before"]["value"] == "82" and lines["eGFR"]["now"]["value"] == "78"
+    assert lines["CRP (hs)"]["run"] is None and lines["CRP (hs)"]["first_on_file"] is True
 
 def test_a_test_with_no_result_since_the_day_is_left_out():
     labs = [_lab("Iron", 30, "2025-01-01", 50, 150), _lab("Iron", 20, "2025-02-01", 50, 150)]
@@ -87,16 +88,16 @@ def test_outside_and_unchanged_stays_on_the_sheet():
 
 def test_a_result_without_a_number_or_a_range_is_listed_as_written():
     labs = [_lab("Culture", "Positive", "2025-07-01", flag="A"), _lab("Zinc", 80, "2025-07-01")]
-    listed = slv.lab_changes(labs, "2025-06-01")["no_range"]
+    listed = slv.lab_changes(labs, "2025-06-01")["not_sorted"]
     assert _names(listed) == ["Culture", "Zinc"] and listed[0]["flagged"] is True
 
 def test_results_in_different_units_are_never_compared():
-    labs = [_lab("Glucose", 5.5, "2025-01-01", 3.9, 5.6, unit="mmol/L"), _lab("Glucose", 156, "2025-07-01", 70, 100)]
+    labs = [_lab("Glucose", 5.5, "2025-01-01", 3.9, 5.6, unit="mmol/L"), _lab("Glucose", 156, "2025-07-01", 70, 99)]
     line = slv.lab_changes(labs, "2025-06-01")["moved_away"][0]
     assert line["before"] is None and line["first_on_file"] is False
 
 def test_each_result_is_measured_against_its_own_range():
-    labs = [_lab("TSH", 4.2, "2025-01-01", 0.4, 4.0, unit="mIU/L"), _lab("TSH", 4.2, "2025-07-01", 0.4, 4.5, unit="mIU/L")]
+    labs = [_lab("TSH", 4.2, "2025-01-01", 0.5, 4.0, unit="mIU/L"), _lab("TSH", 4.2, "2025-07-01", 0.4, 4.5, unit="mIU/L")]
     assert _names(slv.lab_changes(labs, "2025-06-01")["moved_toward"]) == ["TSH"]
 
 def test_a_line_carries_the_range_and_page_of_the_newest_result():
@@ -113,13 +114,13 @@ def test_a_result_without_a_plain_date_is_never_now_or_before():
 
 @pytest.mark.parametrize("flag", ["", "H"])
 def test_a_before_that_cannot_be_measured_is_not_compared(flag):
-    labs = [_lab("Glucose", 200, "2025-01-01", flag=flag), _lab("Glucose", 150, "2025-07-01", 70, 100)]
+    labs = [_lab("Glucose", 200, "2025-01-01", flag=flag), _lab("Glucose", 150, "2025-07-01", 70, 99)]
     line = slv.lab_changes(labs, "2025-06-01")["moved_away"][0]
     assert line["compared"] is False and line["first_on_file"] is False
     assert line["before"]["value"] == "200"
 
 def test_a_flagged_before_still_counts_as_outside_for_a_result_now_inside():
-    labs = [_lab("Glucose", "Positive", "2025-01-01", flag="A"), _lab("Glucose", 80, "2025-07-01", 70, 100)]
+    labs = [_lab("Glucose", "Positive", "2025-01-01", flag="A"), _lab("Glucose", 80, "2025-07-01", 70, 99)]
     assert slv.lab_changes(labs, "2025-06-01")["moved_toward"][0]["compared"] is True
 
 def test_the_sample_patients_lines_are_all_compared():
@@ -176,7 +177,7 @@ def test_nothing_steps_between_two_results_of_one_day(low, high, values):
 def test_the_copy_that_can_be_measured_is_kept():
     ranged, bare = _lab("Iron", 150, "2025-07-01", 70, 100), _lab("Iron", 150, "2025-07-01")
     for found in _both_orders([], [ranged, bare]):
-        assert _names(found["moved_away"]) == ["Iron"] and not found["no_range"]
+        assert _names(found["moved_away"]) == ["Iron"] and not found["not_sorted"]
 
 def test_among_measurable_copies_the_one_with_a_source_is_kept():
     plain, sourced = (_lab("Iron", 150, "2025-07-01", 70, 100) for _ in range(2))
@@ -187,8 +188,9 @@ def test_among_measurable_copies_the_one_with_a_source_is_kept():
 def test_a_flag_is_not_dropped_with_the_copy_that_loses():
     ranged, flagged = _lab("Iron", 85, "2025-07-01", 70, 100), _lab("Iron", 85, "2025-07-01", flag="H")
     for found in _both_orders([], [ranged, flagged]):
-        assert _names(found["moved_away"]) == ["Iron"]
-        assert found["moved_away"][0]["range"] == "70 to 100 mg/dL"
+        assert not found["moved_away"] and _names(found["not_sorted"]) == ["Iron"]
+        assert found["not_sorted"][0]["why"] == "flagged_inside"
+        assert found["not_sorted"][0]["range"] == "70 to 100 mg/dL"
     assert ranged["flag"] == ""
 
 def test_a_result_that_can_be_measured_stands_for_its_day():
@@ -196,11 +198,11 @@ def test_a_result_that_can_be_measured_stands_for_its_day():
     for found in _both_orders([_lab("Iron", 60, "2025-01-01", 70, 100)], pair):
         line = found["moved_toward"][0]
         assert line["now"]["value"] == "80" and line["also_that_day"] == ["95"]
-        assert not found["no_range"]
+        assert not found["not_sorted"]
 
 def test_two_results_without_numbers_give_one_line_in_either_order():
     first, second = _both_orders([], [_lab("Culture", v, "2025-07-01") for v in ("Positive", "Negative")])
-    assert first == second and _names(first["no_range"]) == ["Culture"]
+    assert first == second and _names(first["not_sorted"]) == ["Culture"]
 
 def test_the_sample_patient_has_no_medicine_change_since_september():
     found = slv.medicine_changes(_timeline()["medications"], "2025-09-01")
@@ -553,7 +555,7 @@ def test_the_sheet_names_its_day_and_where_it_came_from():
 def test_the_sections_come_in_the_approved_order():
     assert [s["heading"] for s in _sheet("2025-09-01")["sections"]] == [
         "Results that moved away from their range", "Inside the range, moving the same way three times",
-        "Results that moved toward their range", "Medicines", "What you wrote down",
+        "Results that moved toward their range", "Listed without comparison", "Medicines", "What you wrote down",
         "Looked for and not found in the records uploaded", "Three things to ask"]
 
 
@@ -637,8 +639,8 @@ def test_a_line_moving_toward_is_marked_by_where_it_is_now():
 
 def test_a_result_with_no_range_says_whether_it_was_flagged():
     text = _built(labs=[_lab("Iron", 40, "2025-10-01", flag="low"), _lab("Zinc", 7, "2025-10-01")])
-    assert [(l["text"], l["mark"]) for l in _section(text, "No range printed")["lines"]] == [
-        ("Iron: 40 mg/dL (Oct 2025). Flagged in the record.", "out"), ("Zinc: 7 mg/dL (Oct 2025).", None)]
+    assert [(l["text"], l["mark"]) for l in _section(text, _LISTED)["lines"]] == [
+        ("Iron: 40 mg/dL (Oct 2025). Flagged in the record.", None), ("Zinc: 7 mg/dL (Oct 2025).", None)]
 
 
 def test_a_source_names_the_page_only_when_the_record_does():
@@ -741,7 +743,7 @@ def test_a_check_never_on_file_is_not_marked_undated():
     ("<10", "ng/mL", "Iron: <10 ng/mL (Oct 2025)."),
 ])
 def test_a_result_with_no_range_shows_its_unit_once(value, unit, told):
-    assert _lines(_built(labs=[_lab("Iron", value, "2025-10-01", unit=unit)]), "No range printed") == [told]
+    assert _lines(_built(labs=[_lab("Iron", value, "2025-10-01", unit=unit)]), _LISTED) == [told]
 
 
 @pytest.mark.parametrize("order", [1, -1])
@@ -786,6 +788,10 @@ def test_a_sheet_that_fails_leaves_the_rest_of_visit_prep_and_is_logged(monkeypa
 
 
 _AWAY = "Results that moved away from their range"
+_TOWARD = "Results that moved toward their range"
+_LISTED = "Listed without comparison"
+_ANOTHER = ("Another result by this name is on file in another unit, under another code or with no day, "
+            "so the two are not compared.")
 
 
 @pytest.mark.parametrize("earlier", [
@@ -797,8 +803,7 @@ _AWAY = "Results that moved away from their range"
 def test_an_earlier_result_that_is_not_compared_stops_first_on_file(earlier, order):
     labs = [earlier, _lab("Glucose", 180, "2025-10-01", 70, 99)][::order]
     assert _lines(_built(labs=labs), _AWAY) == [
-        "Glucose: 180, range 70 to 99 mg/dL. Another result is on file in another unit or with no day, "
-        "so the two are not compared."]
+        "Glucose: 180, range 70 to 99 mg/dL. " + _ANOTHER]
 
 
 def test_the_other_values_of_the_day_follow_a_result_that_is_not_compared():
@@ -816,10 +821,191 @@ def test_a_later_or_resultless_entry_leaves_a_result_the_first_on_file():
 
 def test_the_sample_patients_first_results_still_read_as_first():
     lines = _lines(_sheet("2025-09-01"), _AWAY)
-    for line in ("BUN: 22, range 7 to 20 mg/dL, first result on file.",
-                 "CRP (hs): 3.8, range 0 to 3 mg/L, first result on file.",
+    for line in ("CRP (hs): 3.8, range 0 to 3 mg/L, first result on file.",
                  "Total Cholesterol: 214, range 0 to 200 mg/dL, first result on file."):
         assert line in lines
+
+
+# What the record printed, and what the sheet will not compare
+
+def _headings(text):
+    return [section["heading"] for section in text["sections"]]
+
+
+def _apps(name, value, low, high, unit):
+    return (f"{name}: {value} {unit}. The range stored with it, {low} to {high} {unit}, is the same as the app's own, "
+            "so the app cannot tell if the record printed it. Not compared.")
+
+
+def test_a_range_the_app_filled_in_on_opening_is_not_told_as_the_records(monkeypatch, tmp_path):
+    monkeypatch.setattr(ui, "DATA_DIR", tmp_path)
+    profile = ui._prepare_loaded_profile({"clinical_timeline": {"labs": [
+        _lab("Glucose", 105, "2025-10-01"),
+        _lab("Potassium", 5.4, "2025-10-01", 3.5, 5.1, unit="mEq/L"),
+        _lab("Zonulin", 60, "2025-10-01", 0, 50, unit="ng/mL")]}})
+    assert profile["clinical_timeline"]["labs"][0]["reference_high"] == 100, "the load step fills the range in"
+    text = _built(labs=profile["clinical_timeline"]["labs"])
+    assert _lines(text, _LISTED) == [_apps("Glucose", 105, 70, 100, "mg/dL")]
+    assert _section(text, _LISTED)["lines"][0]["mark"] is None
+    assert _lines(text, _AWAY) == ["Potassium: 5.4, range 3.5 to 5.1 mEq/L, first result on file.",
+                                   "Zonulin: 60, range 0 to 50 ng/mL, first result on file."]
+
+
+@pytest.mark.parametrize("low, high", [(70, 100), (70.0, 100.0), ("70", "100")])
+def test_the_apps_range_is_recognized_however_it_is_stored(low, high):
+    lab = _lab("Glucose", 105, "2025-10-01", low, high)
+    assert _lines(_built(labs=[lab]), _LISTED) == [_apps("Glucose", 105, 70, 100, "mg/dL")]
+    # By its code when it has one, whatever its name.
+    coded = {**lab, "name": "GLU", "loinc_code": "2345-7"}
+    assert _lines(_built(labs=[coded]), _LISTED) == [_apps("GLU", 105, 70, 100, "mg/dL")]
+
+
+@pytest.mark.parametrize("unit, code", [("", None), ("mmol/L", None), ("mg/dL", "99999-9")])
+def test_a_range_the_app_would_not_have_filled_in_is_the_records(unit, code):
+    lab = {**_lab("Glucose", 105, "2025-10-01", 70, 100, unit=unit), "loinc_code": code}
+    assert _AWAY in _headings(_built(labs=[lab]))
+
+
+@pytest.mark.parametrize("flag", ["", "H"])
+def test_an_earlier_result_with_the_apps_range_is_not_compared(flag):
+    before = _lab("Glucose", 130, "2025-06-01", 70, 100, flag=flag)
+    assert _lines(_built(labs=[before, _lab("Glucose", 120, "2025-10-01", 70, 99)]), _AWAY) == [
+        "Glucose: 120, range 70 to 99 mg/dL. Before it: 130 (Jun 2025). The range stored with that result is "
+        "the same as the app's own, so the two are not compared."]
+    assert _headings(_built(labs=[before, _lab("Glucose", 90, "2025-10-01", 70, 99)])) == ["Medicines"]
+
+
+@pytest.mark.parametrize("values, section", [((130, 120, 110), _TOWARD), ((80, 85, 90), "Inside")])
+def test_a_result_with_the_apps_range_never_counts_in_a_run(values, section):
+    days = ("2025-01-01", "2025-06-01", "2025-10-01")
+    labs = [_lab("Glucose", v, d, 70, 100 if d == days[0] else 99) for v, d in zip(values, days)]
+    text = _all_text(_built(labs=labs))
+    assert "in a row" not in text and "three times" not in text
+    assert ("Glucose: 120 → 110" in text) is (section == _TOWARD)
+
+
+def test_the_apps_table_is_built_once_a_sheet(monkeypatch):
+    built, table = [], slv.LOINCDatabase
+    monkeypatch.setattr(slv, "LOINCDatabase", lambda *args, **named: built.append((args, named)) or table())
+    slv.lab_changes(_timeline()["labs"], "2025-09-01")
+    assert built == [((), {})]
+
+
+def test_of_two_copies_the_one_with_a_stored_range_is_told_in_either_order():
+    bare, filled = _lab("Glucose", 105, "2025-10-01"), _lab("Glucose", 105, "2025-10-01", 70, 100)
+    for stored in ([bare, filled], [filled, bare]):
+        assert _lines(_built(labs=stored), _LISTED) == [_apps("Glucose", 105, 70, 100, "mg/dL")]
+
+
+def test_the_other_values_of_the_day_follow_a_result_listed_without_comparison():
+    labs = [_lab("Glucose", v, "2025-10-01", 70, 100) for v in (105, 90)]
+    assert _lines(_built(labs=labs), _LISTED) == [_apps("Glucose", 105, 70, 100, "mg/dL") + " Also that day: 90."]
+
+
+def _worded(name, text, low=None, high=None, value=None, **fields):
+    return {**_lab(name, value, "2025-10-01", low, high, **fields), "value_text": text}
+
+
+def test_a_result_that_is_not_a_plain_number_keeps_the_range_its_record_prints():
+    text = _built(labs=[_worded("CRP", "<0.3", 0, 3, 0.3, unit="mg/L"), _worded("Glucose", ">200", 70, 99, flag="H")])
+    assert [(l["text"], l["mark"]) for l in _section(text, _LISTED)["lines"]] == [
+        ("CRP: <0.3, range 0 to 3 mg/L. The result is not a plain number, so it is not compared.", None),
+        ("Glucose: >200, range 70 to 99 mg/dL. The result is not a plain number, so it is not compared.", None)]
+
+
+def test_a_result_made_only_of_words_gets_no_unit():
+    assert _lines(_built(labs=[_worded("HIV", "Negative")]), _LISTED) == ["HIV: Negative (Oct 2025)."]
+    before = {**_worded("Iron", "Positive", flag="A"), "test_date": "2025-06-01"}
+    assert "Before it: Positive (Jun 2025)." in _lines(
+        _built(labs=[before, _lab("Iron", 40, "2025-10-01", 50, 150)]), _AWAY)[0]
+
+
+@pytest.mark.parametrize("low, high", [("<1", "2"), (1, ">2"), ("", ""), (float("nan"), 2)])
+def test_a_stored_bound_that_is_not_a_number_counts_as_no_range(low, high):
+    assert _lines(_built(labs=[_lab("Iron", 5, "2025-10-01", low, high)]), _LISTED) == ["Iron: 5 mg/dL (Oct 2025)."]
+
+
+@pytest.mark.parametrize("before, now, told", [
+    (40, 160, "Was below its range, now above it."), (40, 170, "Was below its range, now above it."),
+    (40, 151, "Was below its range, now above it."), (160, 40, "Was above its range, now below it.")])
+def test_a_result_that_crossed_its_range_is_told_as_that(before, now, told):
+    labs = [_lab("Iron", (before + now) / 2, "2025-01-01", 0, 10), _lab("Iron", before, "2025-06-01", 50, 150),
+            _lab("Iron", now, "2025-10-01", 50, 150)]
+    text = _built(labs=labs)
+    assert _headings(text) == [_AWAY, "Medicines"]
+    assert [(l["text"], l["mark"]) for l in _section(text, _AWAY)["lines"]] == [
+        (f"Iron: {before} → {now}, range 50 to 150 mg/dL. {told}", "out")]
+
+
+def test_a_crossed_range_has_no_run_sentence():
+    labs = [_lab("Iron", v, d, 50, 150) for v, d in ((30, "2025-01-01"), (40, "2025-06-01"), (160, "2025-10-01"))]
+    assert _lines(_built(labs=labs), _AWAY) == [
+        "Iron: 40 → 160, range 50 to 150 mg/dL. Was below its range, now above it."]
+
+
+def test_float_noise_does_not_decide_a_section():
+    labs = [_lab("Iron", 5.3, "2025-06-01", 0, 5.0), _lab("Iron", 100.3, "2025-10-01", 0, 100)]
+    for stored in (labs, [{**labs[1], "test_date": "2025-06-01"}, {**labs[0], "test_date": "2025-10-01"}]):
+        assert _headings(_built(labs=stored)) == ["Outside its range, unchanged", "Medicines"]
+
+
+@pytest.mark.parametrize("before, flag", [(72, "A"), (90, ""), (130, "H")])
+def test_a_flagged_result_inside_its_range_is_not_told_as_outside(before, flag):
+    text = _built(labs=[_lab("Iron", before, "2025-06-01", 70, 100, flag=flag),
+                        _lab("Iron", 85, "2025-10-01", 70, 100, flag="A")])
+    assert _headings(text) == [_LISTED, "Medicines"]
+    assert _section(text, _LISTED)["lines"] == [{
+        "text": "Iron: 85, range 70 to 100 mg/dL. Flagged in the record, inside the printed range.",
+        "mark": None, "source": None}]
+
+
+def test_a_flagged_earlier_result_inside_its_range_was_not_outside():
+    before = _lab("Iron", 72, "2025-06-01", 70, 100, flag="A")
+    assert _headings(_built(labs=[before, _lab("Iron", 90, "2025-10-01", 70, 100)])) == ["Medicines"]
+    assert _lines(_built(labs=[before, _lab("Iron", 101, "2025-10-01", 70, 100)]), _AWAY) == [
+        "Iron: 72 → 101, range 70 to 100 mg/dL."]
+
+
+def test_a_flagged_result_breaks_the_inside_section():
+    labs = [_lab("Iron", v, d, 70, 100, flag=f) for v, d, f in
+            ((80, "2025-01-01", ""), (85, "2025-06-01", "A"), (90, "2025-10-01", ""))]
+    assert _headings(_built(labs=labs)) == ["Medicines"]
+
+
+def test_a_flagged_result_stands_for_its_day_over_an_equal_one():
+    pair = [_lab("Iron", 85, "2025-10-01", 70, 100, flag="A"), _lab("Iron", 90, "2025-10-01", 70, 100)]
+    for stored in (pair, pair[::-1]):
+        assert _lines(_built(labs=stored), _LISTED) == [
+            "Iron: 85, range 70 to 100 mg/dL. Flagged in the record, inside the printed range. Also that day: 90."]
+
+
+@pytest.mark.parametrize("name, code, day", [
+    ("Hemoglobin A1c", "17856-6", "2025-01-01"), ("hemoglobin a1c", "17856-6", None), ("HbA1c", None, "2025-01-01")])
+def test_a_result_by_the_same_name_under_another_code_stops_first_on_file(name, code, day):
+    other = {**_lab(name, 7, day, 4, 5.7, unit="%"), "loinc_code": code}
+    now = {**_lab("Hemoglobin A1c", 8, "2025-10-01", 4, 5.7, unit="%"), "loinc_code": "4548-4"}
+    for stored in ([other, now], [now, other]):
+        assert _lines(_built(labs=stored), _AWAY)[-1] == "Hemoglobin A1c: 8, range 4 to 5.7 %. " + _ANOTHER
+
+
+def test_another_test_or_a_later_result_does_not_stop_first_on_file():
+    now = {**_lab("Hemoglobin A1c", 8, "2025-10-01", 4, 5.7, unit="%"), "loinc_code": "4548-4"}
+    for other in (_lab("Hemoglobin", 14, "2025-01-01", 13, 17, unit="g/dL"),
+                  {**now, "loinc_code": "17856-6", "test_date": "2026-01-01"},
+                  {"name": "Hemoglobin A1c", "loinc_code": "17856-6"}):
+        assert _lines(_built(labs=[now, other]), _AWAY) == ["Hemoglobin A1c: 8, range 4 to 5.7 %, first result on file."]
+
+
+@pytest.mark.parametrize("between", [
+    _lab("Iron", 9, "2025-07-01", 3, 5, unit="mmol/L"), _lab("Iron", "Positive", "2025-07-01"),
+    _lab("Iron", 115, "2025-07-01")])
+def test_a_day_that_cannot_be_measured_in_the_same_unit_ends_a_run(between):
+    labs = [_lab("Iron", 130, "2025-01-01", 50, 100), _lab("Iron", 120, "2025-04-01", 50, 100), between,
+            _lab("Iron", 110, "2025-10-01", 50, 100)]
+    assert "in a row" not in _all_text(_built(labs=labs))
+    # Three days in a row after it are a run of their own.
+    later = [_lab("Iron", v, d, 50, 100) for v, d in ((108, "2025-10-02"), (106, "2025-10-03"))]
+    assert "Three results in a row, each lower: 110, 108, 106." in _all_text(_built(labs=labs + later))
 
 
 # The Word file and the routes
@@ -846,7 +1032,7 @@ def test_the_word_file_opens_with_the_sheet(tmp_path):
     generator, sections = _sample_prep("2025-09-01")
     lines = _word_lines(generator.generate_docx(sections, tmp_path / "prep.docx"))
     assert lines.index("Since September 1, 2025") < lines.index("Results that moved away from their range") < lines.index("Active Conditions")
-    assert any(line.startswith("● HbA1c: 7.8 → 8.2") for line in lines)
+    assert any(line.startswith("● eGFR: 82 → 78") for line in lines)
     assert any(line.startswith("○ Creatinine: 0.9") for line in lines)
 
 def test_the_sheet_prints_marks_sources_and_notes_and_ends_with_a_page_break(tmp_path):

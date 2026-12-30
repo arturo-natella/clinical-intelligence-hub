@@ -5,15 +5,19 @@ The front sheet of Visit Prep, from the records and nothing else. It starts from
 day the app suggests, so the person is asked nothing.
 """
 
+import math
+import re
 from datetime import date, timedelta
+from functools import lru_cache
 from typing import Optional, TypedDict
 
 from src.analysis.checks_with_sources import not_found
 from src.analysis.flag_questions import day_text, lab_name, range_text
 from src.report.lab_charts import CONVERSATION_STARTER
+from src.standardization.loinc import LOINCDatabase, units_confirm
 from src.standardization.record_categories import (
-    is_flagged, lab_flag, lab_result_text, lab_test_key, newest_results, number_text, plain_number,
-    unit_key,
+    is_flagged, lab_flag, lab_result_text, lab_test_key, matches_test, newest_results, number_text,
+    plain_number, unit_key,
 )
 
 _VISIT_NOTES = {"visit_summary", "provider_note"}
@@ -102,21 +106,39 @@ def newest_record_day(timeline: dict, today: Optional[date] = None) -> Optional[
     return max((day for day in days if day and day <= latest), default=None)
 
 
-def _distance(lab) -> float:
-    """How far the result is past its own printed range: 0 inside it, or when it cannot be measured."""
-    value = plain_number(lab)
-    if value is None:
-        return 0
-    low, high = lab.get("reference_low"), lab.get("reference_high")
-    if low is not None and value < float(low):
-        return float(low) - value
-    if high is not None and value > float(high):
-        return value - float(high)
-    return 0
+def _bounds(lab) -> tuple:
+    """The range stored with a result, as numbers. One with a bound that is no number is no range."""
+    try:
+        low, high = (None if bound in (None, "") else float(bound)
+                     for bound in (lab.get("reference_low"), lab.get("reference_high")))
+    except (TypeError, ValueError):
+        return None, None
+    if not all(bound is None or math.isfinite(bound) for bound in (low, high)):
+        return None, None
+    return low, high
 
 
-def _outside(lab) -> bool:
-    return _distance(lab) > 0 or is_flagged(lab_flag(lab))
+def _with_printed_ranges(labs: list) -> list:
+    """Copies of the results that keep a range only when it can only be the record's.
+
+    The app fills in a range of its own where a record gave none, and the stored
+    result does not say so. A range equal to the one the app would have filled in
+    is moved to "app_range", so nothing is measured against it.
+    """
+    table = LOINCDatabase()
+    by_name = lru_cache(maxsize=None)(table.lookup)
+    read = []
+    for lab in labs:
+        low, high = _bounds(lab)
+        lab = {**lab, "reference_low": low, "reference_high": high}
+        if (low, high) != (None, None):
+            code = lab.get("loinc_code")
+            known = table.lookup_by_code(code) if code else by_name(lab_name(lab))
+            if (known and units_confirm(lab.get("unit"), known["unit"])
+                    and (low, high) == (known["reference_low"], known["reference_high"])):
+                lab.update(app_range=range_text(lab), reference_low=None, reference_high=None)
+        read.append(lab)
+    return read
 
 
 def _measurable(lab) -> bool:
@@ -125,9 +147,37 @@ def _measurable(lab) -> bool:
         lab.get("reference_low") is not None or lab.get("reference_high") is not None)
 
 
+def _side(lab) -> int:
+    """Where the result stands: -1 below its own printed range, 1 above it, 0 inside it or not measurable."""
+    if not _measurable(lab):
+        return 0
+    value, low, high = plain_number(lab), lab.get("reference_low"), lab.get("reference_high")
+    if low is not None and value < low:
+        return -1
+    return 1 if high is not None and value > high else 0
+
+
+def _distance(lab) -> float:
+    """How far past its range the result is, rounded so that float noise never decides."""
+    side = _side(lab)
+    if not side:
+        return 0
+    return round(abs(plain_number(lab) - lab["reference_low" if side < 0 else "reference_high"]), 9)
+
+
+def _outside(lab) -> bool:
+    """Outside by its number. The record's flag decides only where the number cannot be measured."""
+    return _side(lab) != 0 if _measurable(lab) else is_flagged(lab_flag(lab))
+
+
 def _value(lab) -> dict:
     number = plain_number(lab)
-    text = lab_result_text(lab) if number is None else number_text(number)
+    if number is None:
+        # A result made of words has no unit: "Negative", never "Negative mg/dL".
+        bare = lab_result_text(lab, include_unit=False)
+        text = lab_result_text(lab) if re.match(r"\W*\d", bare) else bare
+    else:
+        text = number_text(number)
     return {"value": text, "day": _lab_day(lab)}
 
 
@@ -162,20 +212,21 @@ def _run(series) -> Optional[dict]:
 
 def _standing(lab) -> tuple:
     """How strongly a result speaks for its day: outside, then measurable, then further out,
-    then higher. The result text settles the rest, so stored order does not."""
+    then flagged, then higher. The result text settles the rest, so stored order does not."""
     number = plain_number(lab)
-    return (_outside(lab), _measurable(lab), _distance(lab),
+    return (_outside(lab), _measurable(lab), _distance(lab), is_flagged(lab_flag(lab)),
             float("-inf") if number is None else number, lab_result_text(lab, include_unit=False))
 
 
 def _once(results) -> list:
     """The results with one stored twice (same day, unit and result) counted once.
 
-    The copy kept is one that can be measured, then one that names its source.
+    The copy kept is one that can be measured, then one with a stored range, then
+    one that names its source.
     It is flagged if any copy is; the stored records are left as they are.
     """
     def worth(lab):
-        return _measurable(lab), _source(lab) is not None, _standing(lab)
+        return _measurable(lab), _why_not_sorted(lab) != "no_range", _source(lab) is not None, _standing(lab)
 
     copies = {}
     for lab in results:
@@ -192,24 +243,44 @@ def _once(results) -> list:
     return once
 
 
+def _why_not_sorted(lab) -> Optional[str]:
+    """Why a result is listed without comparison, or None when it is sorted by its range."""
+    if lab.get("app_range"):
+        return "app_range"
+    if lab["reference_low"] is None and lab["reference_high"] is None:
+        return "no_range"
+    if plain_number(lab) is None:
+        return "not_a_number"
+    return "flagged_inside" if is_flagged(lab_flag(lab)) and not _outside(lab) else None
+
+
+def _is_first(now, group: list, labs: list) -> bool:
+    """Whether no earlier result of the test is on file, in any unit or under any code, and none without a day."""
+    name, newest = lab_name(now), _lab_day(now)
+    same_name = [lab for lab in labs if lab_test_key({"name": lab_name(lab)}) == lab_test_key({"name": name})
+                 or matches_test(lab, name)]
+    return all((day := _lab_day(lab)) and day >= newest for lab in newest_results(group + same_name))
+
+
 def lab_changes(labs: list, since: str, today: Optional[date] = None) -> dict:
     """The tests with a result on or after `since`, sorted by how they moved against their own range.
 
     Each result is measured against the range printed with it, and only results
-    in one unit are compared. A result with no plain date cannot be placed, so
-    it is left out, as is one dated after today. Results are compared day to
-    day, never within a day, since nothing says which came first: each day is
-    stood for by one result, an outside one first (see _standing). Where the
-    result before cannot be measured, a result now outside its range is listed
-    with compared False.
+    in one unit are compared. A range that may be the app's own is not one the
+    record printed (see _with_printed_ranges). A result with no plain date cannot
+    be placed, so it is left out, as is one dated after today. Results are
+    compared day to day, never within a day, since nothing says which came first:
+    each day is stood for by one result, an outside one first (see _standing).
+    Where the result before cannot be measured, a result now outside its range is
+    listed with compared False. What cannot be sorted at all is in "not_sorted".
     """
     latest = (today or date.today()).isoformat()
     found = {"moved_away": [], "moved_toward": [], "unchanged_outside": [],
-             "inside_moving": [], "no_range": []}
+             "inside_moving": [], "not_sorted": []}
+    labs = _with_printed_ranges([lab for lab in labs or [] if lab_name(lab)])
     tests = {}
-    for lab in labs or []:
-        if lab_name(lab):
-            tests.setdefault(lab_test_key(lab), []).append(lab)
+    for lab in labs:
+        tests.setdefault(lab_test_key(lab), []).append(lab)
 
     for group in tests.values():
         dated = _once(lab for lab in newest_results(group)
@@ -218,52 +289,60 @@ def lab_changes(labs: list, since: str, today: Optional[date] = None) -> dict:
             continue
         newest = _lab_day(dated[0])
         now = max((lab for lab in dated if _lab_day(lab) == newest), key=_standing)
-        if not _measurable(now):
-            found["no_range"].append({"name": lab_name(now), "now": _value(now),
-                                      "unit": now.get("unit") or None,
-                                      "flagged": is_flagged(lab_flag(now)), "source": _source(now)})
-            continue
-
         by_day = {}
         for lab in dated:
             if unit_key(lab) == unit_key(now):
                 by_day.setdefault(_lab_day(lab), []).append(lab)
-        series = [max(results, key=_standing) for results in by_day.values()]
         others = sorted(((_standing(lab), _value(lab)["value"]) for lab in by_day[newest]), reverse=True)
         also = [value for value in dict.fromkeys(value for _, value in others)
                 if value != _value(now)["value"]]
-        before = series[1] if len(series) > 1 else None
-        # First only with no earlier result in any unit, and none that has no day.
-        first = all((day := _lab_day(lab)) and day >= newest for lab in newest_results(group))
-        test = {"name": lab_name(now), "unit": str(now.get("unit") or ""), "range": range_text(now)}
+        test = {"name": lab_name(now), "unit": str(now.get("unit") or ""),
+                "range": now.get("app_range") or range_text(now), "now": _value(now),
+                "also_that_day": also, "source": _source(now)}
 
-        newest_three = series[:3][::-1]
-        # A day measured only in another unit, among the newest three, breaks the sequence.
+        if why := _why_not_sorted(now):
+            if why == "not_a_number":  # its unit is printed with the range
+                test["now"] = {**test["now"], "value": lab_result_text(now, include_unit=False)}
+            found["not_sorted"].append({**test, "why": why, "flagged": is_flagged(lab_flag(now))})
+            continue
+
+        series = [max(results, key=_standing) for results in by_day.values()]
+        before = series[1] if len(series) > 1 else None
+        # The newest days in a row that can be measured in this unit; any other day on file ends them.
+        in_a_row = []
+        for lab, day in zip(series, dict.fromkeys(map(_lab_day, dated))):
+            if _lab_day(lab) != day or not _measurable(lab):
+                break
+            in_a_row.append(lab)
+
+        newest_three = in_a_row[:3][::-1]
         if (len(newest_three) == 3
-                and list(by_day)[:3] == list(dict.fromkeys(map(_lab_day, dated)))[:3]
-                and all(_measurable(lab) and not _outside(lab) for lab in newest_three)
+                and not any(_outside(lab) or is_flagged(lab_flag(lab)) for lab in newest_three)
                 and (direction := _direction(newest_three))):
             found["inside_moving"].append({**test, "values": [_value(lab) for lab in newest_three],
-                                           "direction": direction, "source": _source(now)})
+                                           "direction": direction})
 
-        compared = True
+        compared, crossed = True, None
         if _outside(now):
             if before is not None and not _measurable(before):
                 moved, compared = "moved_away", False
+            elif before is not None and _side(before) == -_side(now):
+                moved, crossed = "moved_away", "up" if _side(now) > 0 else "down"
             elif before is None or not _outside(before) or _distance(now) > _distance(before):
                 moved = "moved_away"
             elif _distance(now) < _distance(before):
                 moved = "moved_toward"
             else:
                 moved = "unchanged_outside"
-        elif before is not None and _outside(before):
+        elif before is not None and _outside(before) and not before.get("app_range"):
             moved = "moved_toward"
         else:
             continue
         found[moved].append({**test, "before": None if before is None else _value(before),
-                             "now": _value(now), "also_that_day": also, "run": _run(series),
-                             "first_on_file": first, "compared": compared,
-                             "outside": _outside(now), "source": _source(now)})
+                             "before_app_range": bool(before and before.get("app_range")),
+                             "run": _run(in_a_row), "crossed": crossed,
+                             "first_on_file": before is None and _is_first(now, group, labs),
+                             "compared": compared, "outside": _outside(now)})
 
     for lines in found.values():
         lines.sort(key=lambda line: line["name"].casefold())
@@ -434,26 +513,33 @@ def _where(source: Optional[dict]) -> Optional[str]:
     return source["file"] if page is None else f"{source['file']}, p. {page}"
 
 
+def _also(lab: dict) -> str:
+    return f" Also that day: {', '.join(lab['also_that_day'])}." if lab["also_that_day"] else ""
+
+
 def _result_line(lab: dict, mark: str) -> dict:
     """A result against its range: before and now, then its run and the day's other values."""
     name, now, before, limits = lab["name"], lab["now"]["value"], lab["before"], lab["range"]
     if not lab["compared"]:
+        why = ("The range stored with that result is the same as the app's own" if lab["before_app_range"]
+               else "That result has no number or no range on file")
         text = (f"{name}: {now}, range {limits}. Before it: {before['value']} ({_short_day(before['day'])}). "
-                "That result has no number or no range on file, so the two are not compared.")
+                f"{why}, so the two are not compared.")
     elif lab["first_on_file"]:
         text = f"{name}: {now}, range {limits}, first result on file."
     elif before is None:
-        text = (f"{name}: {now}, range {limits}. Another result is on file in another unit or with no day, "
-                "so the two are not compared.")
+        text = (f"{name}: {now}, range {limits}. Another result by this name is on file in another unit, "
+                "under another code or with no day, so the two are not compared.")
     else:
         text = f"{name}: {before['value']} → {now}, range {limits}."
-    if lab["compared"] and (run := lab["run"]):
+    if lab["crossed"]:
+        was, is_now = ("below", "above") if lab["crossed"] == "up" else ("above", "below")
+        text += f" Was {was} its range, now {is_now} it."
+    elif lab["compared"] and (run := lab["run"]):
         count = len(run["values"])
         text += (f" {_COUNT_WORDS.get(count, count)} results in a row, each {run['direction']}: "
                  f"{', '.join(run['values'])}.")
-    if lab["also_that_day"]:
-        text += f" Also that day: {', '.join(lab['also_that_day'])}."
-    return _line(text, mark, _where(lab["source"]))
+    return _line(text + _also(lab), mark, _where(lab["source"]))
 
 
 def _inside_line(lab: dict) -> dict:
@@ -461,15 +547,24 @@ def _inside_line(lab: dict) -> dict:
     return _line(f"{lab['name']}: {values}, range {lab['range']}.", "in", _where(lab["source"]))
 
 
-def _no_range_line(lab: dict) -> dict:
-    value = lab["now"]["value"]
+def _not_sorted_line(lab: dict) -> dict:
+    """A result the sheet does not sort, and why. It carries no mark: nothing was measured."""
+    name, value, limits = lab["name"], lab["now"]["value"], lab["range"]
     # Only a bare number lacks its unit: any other result text already carries it.
-    if lab["unit"] and plain_number({"value": value}) is not None:
-        value = f"{value} {lab['unit']}"
-    text = f"{lab['name']}: {value} ({_short_day(lab['now']['day'])})."
-    if lab["flagged"]:
-        text += " Flagged in the record."
-    return _line(text, "out" if lab["flagged"] else None, _where(lab["source"]))
+    with_unit = f"{value} {lab['unit']}" if lab["unit"] and plain_number({"value": value}) is not None else value
+    if lab["why"] == "no_range":
+        text = f"{name}: {with_unit} ({_short_day(lab['now']['day'])})."
+        if lab["flagged"]:
+            text += " Flagged in the record."
+        return _line(text, source=_where(lab["source"]))
+    if lab["why"] == "app_range":
+        text = (f"{name}: {with_unit}. The range stored with it, {limits}, is the same as the app's own, "
+                "so the app cannot tell if the record printed it. Not compared.")
+    elif lab["why"] == "not_a_number":
+        text = f"{name}: {value}, range {limits}. The result is not a plain number, so it is not compared."
+    else:
+        text = f"{name}: {value}, range {limits}. Flagged in the record, inside the printed range."
+    return _line(text + _also(lab), source=_where(lab["source"]))
 
 
 def _change_line(change: dict) -> dict:
@@ -551,7 +646,7 @@ def as_text(sheet: dict, questions: list[str]) -> dict:
          "No result is flagged on its own. All three moved the same way, so it is listed."),
         ("Results that moved toward their range",
          [_result_line(lab, "out" if lab["outside"] else "in") for lab in labs["moved_toward"]], None),
-        ("No range printed", [_no_range_line(lab) for lab in labs["no_range"]], None),
+        ("Listed without comparison", [_not_sorted_line(lab) for lab in labs["not_sorted"]], None),
         ("Medicines", _medicine_lines(sheet["medicines"], start["day"]),
          "A change of dose is listed only when the records give the day it changed."),
         ("What you wrote down", [_symptom_line(s) for s in symptoms["symptoms"]], log_note),
