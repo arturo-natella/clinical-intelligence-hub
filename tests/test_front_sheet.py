@@ -68,7 +68,7 @@ def test_the_sample_patients_results_sort_into_the_three_lists():
     assert {"eGFR", "CRP (hs)", "Total Cholesterol"} == set(_names(found["moved_away"]))
     assert {"LDL Cholesterol", "Triglycerides", "HDL Cholesterol", "Blood Pressure (Systolic)"} == set(_names(found["moved_toward"]))
     # The range stored with these is the app's own, so nothing says the record printed it.
-    assert {"HbA1c", "Fasting Glucose", "BUN", "TSH", "ALT", "AST", "Platelets", "Vitamin D"} == set(_names(found["not_sorted"]))
+    assert {"HbA1c", "Fasting Glucose", "BUN", "TSH", "ALT", "AST", "Platelets", "Vitamin D"} == set(_names(found["app_range"]))
     assert _names(found["inside_moving"]) == ["Creatinine"]
     assert [v["value"] for v in found["inside_moving"][0]["values"]] == ["0.9", "1", "1.1"]
 
@@ -248,7 +248,7 @@ def test_active_medicines_and_their_prescribers_are_counted():
     assert found["active"] == 4 and found["prescribers"] == 2
     assert slv.medicine_changes([], "2025-09-01") == {
         "changes": [], "active": 0, "prescribers": 0, "with_prescriber": 0, "newest_on_file": None,
-        "undated": 0, "any_day_since": False}
+        "undated": 0, "stopped_undated": 0, "any_day_since": False}
 
 def test_symptoms_are_counted_from_the_day_with_their_first_and_last_strength():
     found = slv.symptom_changes(_timeline()["symptoms"], "2025-09-01")
@@ -555,7 +555,7 @@ def test_the_sheet_names_its_day_and_where_it_came_from():
 def test_the_sections_come_in_the_approved_order():
     assert [s["heading"] for s in _sheet("2025-09-01")["sections"]] == [
         "Results that moved away from their range", "Inside the range, moving the same way three times",
-        "Results that moved toward their range", "Listed without comparison", "Medicines", "What you wrote down",
+        "Results that moved toward their range", _OWN, "Medicines", "What you wrote down",
         "Looked for and not found in the records uploaded", "Three things to ask"]
 
 
@@ -673,6 +673,7 @@ def test_medicines_with_no_dates_are_still_medicines_on_file():
     assert _lines(text, "Medicines") == [
         "No medicine has a start or stop day on or after September 1, 2025.",
         "1 medicine has no start or stop day on file.",
+        "1 stopped medicine has no stop day on file.",
         "0 active medicines."]
 
 
@@ -833,9 +834,7 @@ def _headings(text):
     return [section["heading"] for section in text["sections"]]
 
 
-def _apps(name, value, low, high, unit):
-    return (f"{name}: {value} {unit}. The range stored with it, {low} to {high} {unit}, is the same as the app's own, "
-            "so the app cannot tell if the record printed it. Not compared.")
+_OWN = "Not compared: the range on file may be the app's own"
 
 
 def test_a_range_the_app_filled_in_on_opening_is_not_told_as_the_records(monkeypatch, tmp_path):
@@ -846,8 +845,11 @@ def test_a_range_the_app_filled_in_on_opening_is_not_told_as_the_records(monkeyp
         _lab("Zonulin", 60, "2025-10-01", 0, 50, unit="ng/mL")]}})
     assert profile["clinical_timeline"]["labs"][0]["reference_high"] == 100, "the load step fills the range in"
     text = _built(labs=profile["clinical_timeline"]["labs"])
-    assert _lines(text, _LISTED) == [_apps("Glucose", 105, 70, 100, "mg/dL")]
-    assert _section(text, _LISTED)["lines"][0]["mark"] is None
+    assert _section(text, _OWN) == {
+        "heading": _OWN, "lines": [{"text": "Glucose: 105 mg/dL.", "mark": None, "source": None}],
+        "note": "The range stored with each of these is the same as the app's own table, "
+                "so the app cannot tell if the record printed it."}
+    assert _LISTED not in _headings(text)
     assert _lines(text, _AWAY) == ["Potassium: 5.4, range 3.5 to 5.1 mEq/L, first result on file.",
                                    "Zonulin: 60, range 0 to 50 ng/mL, first result on file."]
 
@@ -855,10 +857,10 @@ def test_a_range_the_app_filled_in_on_opening_is_not_told_as_the_records(monkeyp
 @pytest.mark.parametrize("low, high", [(70, 100), (70.0, 100.0), ("70", "100")])
 def test_the_apps_range_is_recognized_however_it_is_stored(low, high):
     lab = _lab("Glucose", 105, "2025-10-01", low, high)
-    assert _lines(_built(labs=[lab]), _LISTED) == [_apps("Glucose", 105, 70, 100, "mg/dL")]
+    assert _lines(_built(labs=[lab]), _OWN) == ["Glucose: 105 mg/dL."]
     # By its code when it has one, whatever its name.
     coded = {**lab, "name": "GLU", "loinc_code": "2345-7"}
-    assert _lines(_built(labs=[coded]), _LISTED) == [_apps("GLU", 105, 70, 100, "mg/dL")]
+    assert _lines(_built(labs=[coded]), _OWN) == ["GLU: 105 mg/dL."]
 
 
 @pytest.mark.parametrize("unit, code", [("", None), ("mmol/L", None), ("mg/dL", "99999-9")])
@@ -895,12 +897,12 @@ def test_the_apps_table_is_built_once_a_sheet(monkeypatch):
 def test_of_two_copies_the_one_with_a_stored_range_is_told_in_either_order():
     bare, filled = _lab("Glucose", 105, "2025-10-01"), _lab("Glucose", 105, "2025-10-01", 70, 100)
     for stored in ([bare, filled], [filled, bare]):
-        assert _lines(_built(labs=stored), _LISTED) == [_apps("Glucose", 105, 70, 100, "mg/dL")]
+        assert _lines(_built(labs=stored), _OWN) == ["Glucose: 105 mg/dL."]
 
 
-def test_the_other_values_of_the_day_follow_a_result_listed_without_comparison():
+def test_the_other_values_of_the_day_follow_a_result_with_the_apps_range():
     labs = [_lab("Glucose", v, "2025-10-01", 70, 100) for v in (105, 90)]
-    assert _lines(_built(labs=labs), _LISTED) == [_apps("Glucose", 105, 70, 100, "mg/dL") + " Also that day: 90."]
+    assert _lines(_built(labs=labs), _OWN) == ["Glucose: 105 mg/dL. Also that day: 90."]
 
 
 def _worded(name, text, low=None, high=None, value=None, **fields):
@@ -911,7 +913,8 @@ def test_a_result_that_is_not_a_plain_number_keeps_the_range_its_record_prints()
     text = _built(labs=[_worded("CRP", "<0.3", 0, 3, 0.3, unit="mg/L"), _worded("Glucose", ">200", 70, 99, flag="H")])
     assert [(l["text"], l["mark"]) for l in _section(text, _LISTED)["lines"]] == [
         ("CRP: <0.3, range 0 to 3 mg/L. The result is not a plain number, so it is not compared.", None),
-        ("Glucose: >200, range 70 to 99 mg/dL. The result is not a plain number, so it is not compared.", None)]
+        ("Glucose: >200, range 70 to 99 mg/dL. The result is not a plain number, so it is not compared. "
+         "Flagged in the record.", None)]
 
 
 def test_a_result_made_only_of_words_gets_no_unit():
@@ -1148,11 +1151,24 @@ def test_the_newest_of_several_near_matches_is_told():
         assert '"Ophthalmology exam"' in _told(_EYE, procedures=stored, notes=[_note("Dilated eye exam", "2025-06-07")])
 
 
-def test_an_older_exact_match_is_told_over_a_near_one():
-    procedures = [{"name": "Dilated eye exam", "procedure_date": "2020-03-04"},
-                  {"name": "Eye exam", "procedure_date": "2025-06-07"}]
-    assert _told(_EYE, procedures=procedures) == (
-        "A dilated eye exam newer than the one on March 4, 2020. The records list Diabetic retinopathy.")
+@pytest.mark.parametrize("near, told", [
+    ({"procedures": [{"name": "Eye exam", "procedure_date": "2025-06-07"}]}, ' Since then on file: "Eye exam", June 7, 2025.'),
+    ({"notes": [_note("Dilated eye exam done", "2025-06-08")]}, " A note dated June 8, 2025 mentions it."),
+    ({"procedures": [{"name": "Eye exam", "procedure_date": "2020-03-04"}]}, ""),
+    ({"procedures": [{"name": "Eye exam", "procedure_date": "2019-06-07"}, {"name": "Eye exam"}]}, ""),
+    ({"procedures": [{"name": "Eye exam", "procedure_date": "2026-06-07"}]}, "")])
+def test_a_near_match_newer_than_an_old_exact_one_is_added_to_its_line(near, told):
+    exact = {"name": "Dilated eye exam", "procedure_date": "2020-03-04"}
+    near = {**near, "procedures": [exact, *near.get("procedures", [])]}
+    assert _told(_EYE, **near) == (
+        f"A dilated eye exam newer than the one on March 4, 2020.{told} The records list Diabetic retinopathy.")
+
+
+def test_a_newer_test_with_no_result_is_added_as_that():
+    labs = [{"name": "UACR", "value": 12, "test_date": "2020-03-04"}, {"name": "UACR", "test_date": "2025-06-07"}]
+    assert _told(_URINE, labs=labs) == (
+        "A urine albumin result newer than the one on March 4, 2020. "
+        'Since then on file with no result: "UACR", June 7, 2025. The records list Type 2 diabetes.')
 
 
 def test_a_near_imaging_study_with_a_long_description_is_quoted_short():
@@ -1180,7 +1196,8 @@ def test_undated_medicines_are_counted_beside_what_is_dated():
     undated = [_med("Aspirin", status="active"), _med("Zinc", status="discontinued"), _med("Ibuprofen", status="prn")]
     assert _lines(_built(medications=undated), "Medicines") == [
         "No medicine has a start or stop day on or after September 1, 2025.",
-        "3 medicines have no start or stop day on file.", "1 active medicine."]
+        "3 medicines have no start or stop day on file.",
+        "1 stopped medicine has no stop day on file.", "1 active medicine."]
     dated = _med("Iron", start_date="2025-10-02", status="active")
     assert _lines(_built(medications=[dated, *undated]), "Medicines")[:2] == [
         "Iron: started October 2, 2025", "3 medicines have no start or stop day on file."]
@@ -1278,6 +1295,54 @@ def test_entries_with_no_day_are_counted_and_nothing_is_called_new_over_them():
     more = _built(symptoms=[cough, rash, _symptom("Ache", (None, "low"), ("soon", "low"))])
     assert _section(more, "What you wrote down")["note"] == (
         "The dated entries begin October 1, 2025. 3 entries have no day.")
+
+
+# The app's own ranges, told short, and stopped medicines with no stop day
+
+@pytest.mark.parametrize("earlier, told", [
+    ([_lab("Glucose", 90, "2025-06-01", 70, 100)], "90 → 105 mg/dL"),
+    ([_lab("Glucose", 90, "2025-06-01")], "90 → 105 mg/dL"),
+    ([_lab("Glucose", 90, "2025-06-01", 70, 99), _lab("Glucose", 80, "2025-01-01", 70, 100)], "90 → 105 mg/dL"),
+    ([_lab("Glucose", "Positive", "2025-06-01")], "105 mg/dL"),
+    ([_lab("Glucose", 5, "2025-06-01", unit="mmol/L")], "105 mg/dL"), ([_lab("Glucose", 90, None)], "105 mg/dL")])
+@pytest.mark.parametrize("flag, said", [("", ""), ("H", ", flagged in the record")])
+def test_a_result_with_the_apps_range_states_its_values_and_its_flag(earlier, told, flag, said):
+    now = {**_lab("Glucose", 105, "2025-10-01", 70, 100, flag=flag), "provenance": {"source_file": "a.pdf", "source_page": 3}}
+    for stored in ([*earlier, now], [now, *earlier]):
+        assert _section(_built(labs=stored), _OWN)["lines"] == [
+            {"text": f"Glucose: {told}{said}.", "mark": None, "source": "a.pdf, p. 3"}]
+
+
+def test_a_result_with_the_apps_range_that_is_no_plain_number_has_no_arrow():
+    labs = [_lab("Glucose", 90, "2025-06-01", 70, 100), _worded("Glucose", ">200", 70, 100, flag="H")]
+    assert _lines(_built(labs=labs), _OWN) == ["Glucose: >200 mg/dL, flagged in the record."]
+
+
+def test_the_apps_own_ranges_stand_after_what_moved_toward_and_before_the_rest():
+    labs = [_lab("Iron", 200, "2025-06-01", 50, 150), _lab("Iron", 160, "2025-10-01", 50, 150),
+            _lab("Glucose", 105, "2025-10-01", 70, 100), _lab("Zinc", 7, "2025-10-01")]
+    assert _headings(_built(labs=labs)) == [_TOWARD, _OWN, _LISTED, "Medicines"]
+
+
+def test_a_stopped_medicine_with_no_stop_day_is_said_to_have_none():
+    stopped = _med("Iron", start_date="2020-02-03", status="discontinued")
+    assert _lines(_built(medications=[stopped]), "Medicines")[:2] == [
+        "No medicine has a start or stop day on or after September 1, 2025.",
+        "1 stopped medicine has no stop day on file."]
+    two = [stopped, _med("Zinc", start_date="2025-10-02", status="Discontinued")]
+    assert _lines(_built(medications=two), "Medicines")[:2] == [
+        "Zinc: started October 2, 2025", "2 stopped medicines have no stop day on file."]
+
+
+@pytest.mark.parametrize("meds", [
+    [_med("Iron", start_date="2020-02-03", status=status)] for status in ("active", "prn", "unknown", None)] + [
+    [_med("Iron", start_date="2020-02-03", end_date="2021-02-03", status="discontinued")],
+    [_med("Iron", start_date="2020-02-03", end_date="2021-02-03", status="discontinued"),
+     _med("iron", start_date="2020-02-03", status="discontinued")]])
+def test_a_medicine_not_stopped_or_with_its_stop_day_leaves_the_sentence(meds):
+    lines = _lines(_built(medications=meds), "Medicines")
+    assert lines[0] == "No medicine started or stopped since September 1, 2025 in the records uploaded."
+    assert "stopped medicine" not in " ".join(lines[1:])
 
 
 # The Word file and the routes

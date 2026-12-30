@@ -277,11 +277,12 @@ def lab_changes(labs: list, since: str, today: Optional[date] = None) -> dict:
     compared day to day, never within a day, since nothing says which came first:
     each day is stood for by one result, an outside one first (see _standing).
     Where the result before cannot be measured, a result now outside its range is
-    listed with compared False. What cannot be sorted at all is in "not_sorted".
+    listed with compared False. What has a range that may be the app's own is in
+    "app_range", and what else cannot be sorted is in "not_sorted".
     """
     latest = (today or date.today()).isoformat()
     found = {"moved_away": [], "moved_toward": [], "unchanged_outside": [],
-             "inside_moving": [], "not_sorted": []}
+             "inside_moving": [], "app_range": [], "not_sorted": []}
     labs = _with_printed_ranges([lab for lab in labs or [] if lab_name(lab)])
     tests = {}
     for lab in labs:
@@ -305,13 +306,21 @@ def lab_changes(labs: list, since: str, today: Optional[date] = None) -> dict:
                 "range": now.get("app_range") or range_text(now), "now": _value(now),
                 "also_that_day": also, "source": _source(now)}
 
-        if why := _why_not_sorted(now):
+        series = [max(results, key=_standing) for results in by_day.values()]
+        why = _why_not_sorted(now)
+        if why == "app_range":
+            # Two measured values side by side, judged by no range; words are not measured.
+            before = next((lab for lab in series[1:] if plain_number(lab) is not None), None)
+            found["app_range"].append({
+                **test, "flagged": is_flagged(lab_flag(now)),
+                "before": _value(before) if before and plain_number(now) is not None else None})
+            continue
+        if why:
             if why == "not_a_number":  # its unit is printed with the range
                 test["now"] = {**test["now"], "value": lab_result_text(now, include_unit=False)}
             found["not_sorted"].append({**test, "why": why, "flagged": is_flagged(lab_flag(now))})
             continue
 
-        series = [max(results, key=_standing) for results in by_day.values()]
         before = series[1] if len(series) > 1 else None
         # The newest days in a row that can be measured in this unit; any other day on file ends them.
         in_a_row = []
@@ -449,6 +458,10 @@ def _dose_changes(changes) -> list:
     return told
 
 
+# A status that says a medicine ended.
+_STOPPED = {"discontinued", "stopped", "completed", "ended", "inactive"}
+
+
 def _days_of(med) -> tuple:
     return _iso_day(med.get("start_date")), _iso_day(med.get("end_date"))
 
@@ -463,7 +476,8 @@ def medicine_changes(medications: list, since: str, today: Optional[date] = None
 
     Also how many are active, how many of those name a prescriber, how many
     prescribers they name, the newest change on file however old, how many
-    medicines have no day at all, and whether any has a day on or after `since`.
+    medicines have no day at all, how many stopped ones have no stop day, and
+    whether any has a day on or after `since`.
     """
     latest = (today or date.today()).isoformat()
     named = [med for med in medications or [] if med.get("name")]
@@ -473,6 +487,7 @@ def medicine_changes(medications: list, since: str, today: Optional[date] = None
             dosed.setdefault((_plain(med["name"]), _days_of(med)), set()).add(_plain_dose(_dose_of(med)))
 
     recorded, active, undated, dated = [], [], set(), set()
+    stopped, with_stop_day = set(), set()
     for med in named:
         name, dose, days = _plain(med["name"]), _dose_of(med), _days_of(med)
         # With no dose, and the days of a course that has one, it is a copy of that course.
@@ -480,6 +495,10 @@ def medicine_changes(medications: list, since: str, today: Optional[date] = None
         medicine = (name, min(copied) if copied else _plain_dose(dose))
         (dated if any(days) else undated).add(medicine)
         status = (med.get("status") or "unknown").lower()
+        if days[1]:
+            with_stop_day.add(medicine)
+        elif status in _STOPPED:
+            stopped.add(medicine)
         if status == "active" or (status == "unknown" and not med.get("end_date")):
             active.append((medicine, _plain(med.get("prescriber"))))
         if copied:
@@ -506,6 +525,7 @@ def medicine_changes(medications: list, since: str, today: Optional[date] = None
             "with_prescriber": len({medicine for medicine, prescriber in active if prescriber}),
             "newest_on_file": newest,
             "undated": len(undated - dated),
+            "stopped_undated": len(stopped - with_stop_day),
             "any_day_since": any(day and _last_it_can_be(day) >= since for med in named for day in _days_of(med))}
 
 
@@ -628,21 +648,28 @@ def _inside_line(lab: dict) -> dict:
     return _line(f"{lab['name']}: {values}, range {lab['range']}.", "in", _where(lab["source"]))
 
 
+def _with_unit(lab: dict) -> str:
+    """The newest value with its unit. Only a bare number lacks it: any other result text already carries it."""
+    value = lab["now"]["value"]
+    return f"{value} {lab['unit']}" if lab["unit"] and plain_number({"value": value}) is not None else value
+
+
+def _app_range_line(lab: dict) -> dict:
+    """What was measured, before and now. It carries no mark and no range: nothing was compared."""
+    before = f"{lab['before']['value']} → " if lab["before"] else ""
+    flagged = ", flagged in the record" if lab["flagged"] else ""
+    return _line(f"{lab['name']}: {before}{_with_unit(lab)}{flagged}.{_also(lab)}", source=_where(lab["source"]))
+
+
 def _not_sorted_line(lab: dict) -> dict:
     """A result the sheet does not sort, and why. It carries no mark: nothing was measured."""
     name, value, limits = lab["name"], lab["now"]["value"], lab["range"]
-    # Only a bare number lacks its unit: any other result text already carries it.
-    with_unit = f"{value} {lab['unit']}" if lab["unit"] and plain_number({"value": value}) is not None else value
+    flagged = " Flagged in the record." if lab["flagged"] else ""
     if lab["why"] == "no_range":
-        text = f"{name}: {with_unit} ({_short_day(lab['now']['day'])})."
-        if lab["flagged"]:
-            text += " Flagged in the record."
+        text = f"{name}: {_with_unit(lab)} ({_short_day(lab['now']['day'])}).{flagged}"
         return _line(text, source=_where(lab["source"]))
-    if lab["why"] == "app_range":
-        text = (f"{name}: {with_unit}. The range stored with it, {limits}, is the same as the app's own, "
-                "so the app cannot tell if the record printed it. Not compared.")
-    elif lab["why"] == "not_a_number":
-        text = f"{name}: {value}, range {limits}. The result is not a plain number, so it is not compared."
+    if lab["why"] == "not_a_number":
+        text = f"{name}: {value}, range {limits}. The result is not a plain number, so it is not compared.{flagged}"
     else:
         text = f"{name}: {value}, range {limits}. Flagged in the record, inside the printed range."
     return _line(text + _also(lab), source=_where(lab["source"]))
@@ -670,13 +697,16 @@ def _medicine_lines(found: dict, day: str) -> list:
     if not found["on_file"]:
         return [_line("No medicine is on file.")]
     lines = [_change_line(change) for change in found["changes"]]
-    if not lines and not found["undated"]:
+    if not lines and not found["undated"] and not found["stopped_undated"]:
         lines.append(_line(f"No medicine started or stopped since {day_text(day)} in the records uploaded."))
     elif not lines and not found["any_day_since"]:
         lines.append(_line(f"No medicine has a start or stop day on or after {day_text(day)}."))
     if found["undated"]:
         have = "has" if found["undated"] == 1 else "have"
         lines.append(_line(f"{_counted(found['undated'], 'medicine')} {have} no start or stop day on file."))
+    if found["stopped_undated"]:
+        have = "has" if found["stopped_undated"] == 1 else "have"
+        lines.append(_line(f"{_counted(found['stopped_undated'], 'stopped medicine')} {have} no stop day on file."))
     text = _counted(found["active"], "active medicine")
     # With no prescriber named in the records, their number is not known: it is not "0".
     if found["prescribers"]:
@@ -702,6 +732,10 @@ def _not_found_line(missing: dict) -> dict:
     check = missing["check"]
     if missing["last"]:
         text = f"{check} newer than the one on {day_text(missing['last'])}."
+        if near := missing["near"]:
+            on = day_text(near["day"])
+            how = "Since then on file" if near["resulted"] else "Since then on file with no result"
+            text += f' {how}: "{near["name"]}", {on}.' if near["name"] else f" A note dated {on} mentions it."
     elif missing["undated"]:
         text = f"{check} with a day. One is on file with no day given."
     elif near := missing["near"]:
@@ -745,6 +779,10 @@ def as_text(sheet: dict, questions: list[str]) -> dict:
          "No result is flagged on its own. All three moved the same way, so it is listed."),
         ("Results that moved toward their range",
          [_result_line(lab, "out" if lab["outside"] else "in") for lab in labs["moved_toward"]], None),
+        ("Not compared: the range on file may be the app's own",
+         [_app_range_line(lab) for lab in labs["app_range"]],
+         "The range stored with each of these is the same as the app's own table, "
+         "so the app cannot tell if the record printed it."),
         ("Listed without comparison", [_not_sorted_line(lab) for lab in labs["not_sorted"]], None),
         ("Medicines", _medicine_lines(sheet["medicines"], start["day"]),
          "A change of dose is listed only when the records give the day it changed."),

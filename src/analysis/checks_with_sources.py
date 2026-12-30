@@ -248,8 +248,13 @@ def not_found(timeline: dict, today: date, entries: list = CHECKS) -> list:
             since = _months_before(today, entry["months"]).isoformat()
             shown = any(day >= since for day in dated)
         if not shown:
-            missing.append({"check": entry["check"], "last": max(dated, default=None),
+            last = max(dated, default=None)
+            # Beside the check itself on file, only something newer than it is worth saying.
+            near = _nearest(timeline, entry, today) if last or not days else None
+            if near and last and (near["day"] or "") <= last:
+                near = None
+            missing.append({"check": entry["check"], "last": last,
                             "undated": None in days,
-                            "near": None if days else _nearest(timeline, entry, today),
+                            "near": near,
                             "applies": applies, "source": dict(entry["source"])})
     return missing
