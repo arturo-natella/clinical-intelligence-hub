@@ -66,13 +66,23 @@ def test_a_day_can_be_read_in_words(data):
     assert said[0] > 20 and said[1] is True and said[2] == ["HbA1c 8.2 %, outside the range"]
 
 
+def test_a_label_without_room_never_makes_the_page_wider(data):
+    """It is hidden, but it still takes up its place: beyond the edge, the whole page could be moved sideways."""
+    nodes = _run(data, """
+        const nodes = [90, 92, 95, 97].map(at => ({offsetWidth: 60, dataset: {at}, style: {left: at + "%"}}));
+        OneAxis.pack(nodes, 100, 25, 0, 3);
+        return nodes.map(node => [node.style.visibility, parseFloat(node.style.left) + 60, node.style.left.endsWith("px")]);""")
+    assert [seen for seen, _, _ in nodes] == ["", "", "", "hidden"]
+    assert all(right <= 100 and placed for _, right, placed in nodes)
+
+
 def test_the_sample_shows_all_three_meeting(data):
     """What was missing before: only medicines could be seen, because no symptom was linked to one."""
     card = data["cards"][0]
     medicines, loose = one_axis.rows_of(data, card)
     assert card["name"] == "HbA1c" and len(card["points"]) == 5
     assert {row["name"]: [felt["name"] for felt in linked] for row, linked in medicines} == {
-        "Insulin Glargine": ["Shaky before meals"], "Metformin": ["Nausea", "Diarrhea"]}
+        "Insulin Glargine": ["Shaky before meals"], "Metformin": ["Nausea", "Diarrhea"], "Prednisone": []}
     assert len(loose) >= 5 and any(point["away"] and point["around"]["question"] for point in card["points"])
 
 

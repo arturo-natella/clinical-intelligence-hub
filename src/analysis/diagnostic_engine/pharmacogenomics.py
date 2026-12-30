@@ -35,7 +35,18 @@ logger = logging.getLogger("CIH-Pharmacogenomics")
 #   severity        — "critical", "high", "moderate"
 #   risk            — clinical risk description
 #   impact          — what the patient will experience
-#   action          — recommended clinical action
+#   action          — recommended clinical action, or
+#   action_by_drug  — the same for each medicine, by its generic name
+
+_BRAND_OF = {"zocor": "simvastatin", "lipitor": "atorvastatin", "crestor": "rosuvastatin", "pravachol": "pravastatin",
+             "mevacor": "lovastatin", "livalo": "pitavastatin", "lescol": "fluvastatin"}
+_STATINS = [*_BRAND_OF.values(), *_BRAND_OF]
+
+
+def _cpic(advice: str) -> str:
+    return (f"CPIC's guideline (2022) advises {advice} "
+            "It also says a statin shouldn't be stopped or avoided because of the gene alone.")
+
 
 PGX_INTERACTIONS = {
     # ── CYP2C19 (Antiplatelet / Antidepressants / Antifungals) ──
@@ -243,19 +254,38 @@ PGX_INTERACTIONS = {
         },
     },
 
-    # ── SLCO1B1 (Statin Myopathy) ───────────────────────────
+    # ── SLCO1B1 (Statins) ───────────────────────────────────
+    # CPIC 2022, Table 2: https://pmc.ncbi.nlm.nih.gov/articles/PMC9035072
     "SLCO1B1": {
+        "decreased_transporter": {
+            "drugs_affected": _STATINS,
+            "severity": "moderate",
+            "risk": "The liver takes statins up more slowly, so more can stay in the blood.",
+            "impact": "Muscle pain or weakness from a statin can be more likely.",
+            "action_by_drug": {
+                "atorvastatin": _cpic("a starting dose of 40 mg or less, and warns of muscle problems above all at 40 mg."),
+                "simvastatin": _cpic("another statin, or less than 20 mg a day if it has to be this one."),
+                "rosuvastatin": _cpic("the usual starting dose, and warns of muscle problems above 20 mg."),
+                "pravastatin": _cpic("the usual starting dose, and warns of muscle problems above 40 mg."),
+                "lovastatin": _cpic("another statin, or 20 mg a day or less if it has to be this one."),
+                "pitavastatin": _cpic("a starting dose of 2 mg or less, and warns of muscle problems above 1 mg."),
+                "fluvastatin": _cpic("the usual starting dose, and warns of muscle problems above 40 mg."),
+            },
+        },
         "poor_transporter": {
-            "drugs_affected": [
-                "simvastatin", "zocor",
-                "atorvastatin", "lipitor",
-                "rosuvastatin", "crestor",
-                "pravastatin", "pravachol",
-            ],
+            "drugs_affected": _STATINS,
             "severity": "high",
-            "risk": "Impaired hepatic uptake of statins increases plasma levels.",
-            "impact": "Significantly increased risk of statin-induced myopathy and rhabdomyolysis.",
-            "action": "Avoid simvastatin >20mg. Consider pravastatin or rosuvastatin (lower SLCO1B1 dependence). Monitor CK levels.",
+            "risk": "The liver takes statins up much more slowly, so more can stay in the blood.",
+            "impact": "Muscle pain or weakness from a statin is more likely.",
+            "action_by_drug": {
+                "atorvastatin": _cpic("a starting dose of 20 mg or less. If that isn't enough, it names another statin or a second medicine."),
+                "simvastatin": _cpic("another statin."),
+                "rosuvastatin": _cpic("a starting dose of 20 mg or less."),
+                "pravastatin": _cpic("a starting dose of 40 mg or less."),
+                "lovastatin": _cpic("another statin."),
+                "pitavastatin": _cpic("a starting dose of 1 mg or less."),
+                "fluvastatin": _cpic("a starting dose of 40 mg a day or less."),
+            },
         },
     },
 
@@ -458,9 +488,15 @@ PHENOTYPE_ALIASES = {
         "g6pd deficient", "class ii", "class iii",
     ],
     # SLCO1B1
+    # One copy of the variant lowers the function, two make it poor (CPIC 2022, Table 1; older reports
+    # say "intermediate" and "low").
+    "decreased_transporter": [
+        "decreased transporter", "decreased function", "intermediate function",
+        "521 t/c", "521 c/t", "rs4149056 t/c", "rs4149056 c/t", "*1/*5", "*1/*15",
+    ],
     "poor_transporter": [
-        "poor transporter", "decreased function",
-        "521 t/c", "521 c/c", "rs4149056 c/c", "rs4149056 t/c",
+        "poor transporter", "poor function", "low function",
+        "521 c/c", "rs4149056 c/c", "*5/*5", "*5/*15", "*15/*5", "*15/*15",
     ],
     # CYP3A5
     "non_expressor": [
@@ -524,6 +560,11 @@ def gene_result_types(result: dict) -> list[str]:
     return []
 
 
+def advice_for(profile: dict, drug_pattern: str) -> str:
+    """What an entry advises for this medicine, by its generic or brand name."""
+    return profile.get("action") or profile["action_by_drug"][_BRAND_OF.get(drug_pattern, drug_pattern)]
+
+
 class PharmacogenomicEngine:
     """
     Scans patient's genetic variants + active medications for
@@ -565,11 +606,13 @@ class PharmacogenomicEngine:
                 "high_count": 1,
                 "moderate_count": 1,
             },
+            "about": "",
         }
+        about: what to say when nothing on the list fits.
         """
-        timeline = profile_data.get("clinical_timeline", {})
-        genetics = timeline.get("genetics", [])
-        medications = timeline.get("medications", [])
+        timeline = profile_data.get("clinical_timeline") or {}
+        genetics = timeline.get("genetics") or []
+        medications = timeline.get("medications") or []
 
         # Build lookups
         gene_profiles = self._parse_genetic_profiles(genetics)
@@ -604,11 +647,14 @@ class PharmacogenomicEngine:
                 drug_display = matched_med.get("display_name", drug_pattern.capitalize())
                 gene_id = "gene_" + gene_upper
                 drug_id = "drug_" + drug_pattern.replace(" ", "_").replace("-", "_")
-                edge_key = (gene_id, drug_id)
+                # "Lipitor (atorvastatin)" is one medicine, though the list names it twice.
+                edge_key = (gene_id, matched_med["name_lower"])
 
                 if edge_key in seen_edges:
                     continue
                 seen_edges.add(edge_key)
+                action = advice_for(profile, drug_pattern)
+                question = f"Does my {gene_upper} result matter for {drug_display} and its dose?"
 
                 # Add collision
                 collisions.append({
@@ -618,7 +664,8 @@ class PharmacogenomicEngine:
                     "severity": profile["severity"],
                     "risk": profile["risk"],
                     "impact": profile["impact"],
-                    "action": profile["action"],
+                    "action": action,
+                    "question": question,
                 })
 
                 # Build graph nodes
@@ -635,7 +682,7 @@ class PharmacogenomicEngine:
                         "id": drug_id,
                         "label": drug_display,
                         "type": "drug",
-                        "is_active": True,
+                        "is_active": matched_med["is_active"],
                     }
 
                 matched_med_names.add(matched_med["name_lower"])
@@ -645,7 +692,8 @@ class PharmacogenomicEngine:
                     "target": drug_id,
                     "severity": profile["severity"],
                     "risk": profile["risk"],
-                    "action": profile["action"],
+                    "action": action,
+                    "question": question,
                 })
 
         # Also add gene nodes for genes tested but with no collisions
@@ -670,7 +718,7 @@ class PharmacogenomicEngine:
                     "id": drug_id,
                     "label": med["display_name"],
                     "type": "drug",
-                    "is_active": True,
+                    "is_active": med["is_active"],
                     "no_collisions": True,
                 }
 
@@ -694,6 +742,12 @@ class PharmacogenomicEngine:
                 "high_count": high,
                 "moderate_count": moderate,
             },
+            "about": "" if collisions
+                     else "Your records hold no genetic test results to compare your medicines with." if not genetics
+                     else "Your records hold no medicines taken now to compare your genetic test results with."
+                     if not active_meds
+                     else "This app's list holds nothing for your gene results together with your medicines. "
+                          "It covers only some genes and medicines, so ask your doctor or pharmacist too.",
         }
 
     # ── Internal Helpers ─────────────────────────────────
@@ -716,20 +770,17 @@ class PharmacogenomicEngine:
 
             types = gene_result_types(variant)
             if types:
-                # One copy of the SLCO1B1 variant lowers the function, two make it poor; the rule covers both.
-                display = variant.get("phenotype") or (
-                    "Decreased or poor function" if types[0] == "poor_transporter"
-                    else types[0].replace("_", " ").title())
+                display = variant.get("phenotype") or types[0].replace("_", " ").title().replace("Transporter", "function")
                 profiles.append((gene, types[0], display))
 
         return profiles
 
     def _parse_medications(self, medications: list) -> list:
-        """Parse active medications into a lookup-friendly list."""
+        """What is taken now, also when needed only or when the records don't say."""
         active = []
         for med in medications:
             status = (med.get("status") or "").lower()
-            if status not in ("active", "current", ""):
+            if status not in ("active", "current", "prn", "unknown", ""):
                 continue
 
             name = (med.get("name") or "").strip()
@@ -739,6 +790,7 @@ class PharmacogenomicEngine:
             active.append({
                 "name_lower": name.lower(),
                 "display_name": name,
+                "is_active": status in ("active", "current"),
             })
 
         return active

@@ -267,10 +267,10 @@ def test_a_direction_read_from_the_printed_range_says_so():
     ferritin = record(labs=[lab("Ferritin", 950, unit="ng/mL", reference_low=30, reference_high=400)])
 
     assert b12.find_lab(("vitamin b12",), "low") == (
-        "Vitamin B12 140 pg/mL (below the lab's range), October 1, 2026"
+        "Vitamin B12 140 pg/mL (below the typical range), October 1, 2026"
     )
     assert ferritin.find_lab(("ferritin",), "high") == (
-        "Ferritin 950 ng/mL (above the lab's range), October 1, 2026"
+        "Ferritin 950 ng/mL (above its range), October 1, 2026"
     )
 
 

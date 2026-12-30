@@ -364,7 +364,7 @@ class SymptomEpisode(BaseModel):
     episode_id: str = Field(default_factory=lambda: str(uuid.uuid4()))
     episode_date: Optional[date] = None
     time_of_day: Optional[str] = None      # morning/afternoon/evening/night
-    intensity: SymptomIntensity = SymptomIntensity.MID
+    intensity: Optional[SymptomIntensity] = None  # None when nobody said how strong it was
     description: Optional[str] = None      # "Throbbing pain behind left eye, lasted 2 hours"
     duration: Optional[str] = None
     triggers: Optional[str] = None         # "after skipping lunch"
@@ -439,6 +439,7 @@ class ClinicalFlag(BaseModel):
     evidence: list[str] = Field(default_factory=list)   # References to supporting data
     literature_citations: list[str] = Field(default_factory=list)  # PubMed DOIs
     question_for_doctor: Optional[str] = None
+    missing_test: Optional[str] = None      # For a monitoring gap: the test itself
     date_flagged: datetime = Field(default_factory=datetime.now)
     source_pass: Optional[str] = None       # Which pipeline pass generated this
     confidence: Optional[float] = Field(default=None, ge=0.0, le=1.0)

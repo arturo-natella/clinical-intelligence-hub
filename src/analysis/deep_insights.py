@@ -19,6 +19,7 @@ from src.standardization.record_categories import (
     flag_direction,
     flag_key,
     lab_has_result,
+    latest_results,
     says_abnormal,
 )
 
@@ -36,10 +37,17 @@ INSIGHT_FIELDS = {
 # Raised when an engine's rules change, so a result saved by the earlier rules
 # is computed again even though the record itself has not changed.
 INSIGHT_ENGINE_VERSIONS = {
-    "snowball": 2,
-    "biomarker_cascades": 2,
-    "pgx_collisions": 1,
-    "trajectories": 2,
+    # 6: three findings in entries of their own, read with "no" and "denies", and conditions
+    # noticed by every name records have for them (December 30, 2026).
+    "snowball": 6,
+    # 5: a chain starts from a result outside its range and looks forward only, and results
+    # without a range are named (December 30, 2026).
+    "biomarker_cascades": 5,
+    # 3: medicines taken when needed count too, and an empty map says why (December 30, 2026).
+    "pgx_collisions": 3,
+    # 5: no range of its own, no trend from a few results, the INR has its own rule, and the newest result is named (December 30, 2026).
+    # 6: a range that may be the app's own is called typical (December 30, 2026).
+    "trajectories": 7,
     # 4: one rule per condition instead of a count of matches (December 28, 2026).
     # 5: what an independent review of those rules found (December 29, 2026).
     "cross_specialty": 5,
@@ -76,7 +84,7 @@ def _relevant_inputs(profile_data: dict, insight_type: str) -> dict:
             "flags": analysis.get("flags", []),
         }
     if insight_type == "biomarker_cascades":
-        return {"labs": timeline.get("labs", [])}
+        return {"labs": timeline.get("labs", []), "medications": timeline.get("medications", [])}
     if insight_type == "pgx_collisions":
         return {
             "genetics": timeline.get("genetics", []),
@@ -86,7 +94,6 @@ def _relevant_inputs(profile_data: dict, insight_type: str) -> dict:
         return {
             "labs": timeline.get("labs", []),
             "medications": timeline.get("medications", []),
-            "genetics": timeline.get("genetics", []),
             "symptoms": timeline.get("symptoms", []),
         }
     if insight_type == "cross_specialty":
@@ -154,18 +161,18 @@ def _snowball_input(profile_data: dict) -> tuple[dict, dict]:
     """Adapt the canonical nested profile to SnowballEngine's input contract."""
     normalized = deepcopy(profile_data)
     timeline = _timeline(profile_data)
-    analysis = profile_data.get("analysis", {})
-    if not isinstance(analysis, dict):
-        analysis = {}
-
     normalized["diagnoses"] = timeline.get("diagnoses", [])
     normalized["medications"] = timeline.get("medications", [])
 
+    # A test listed without a result is not evidence either way, and an outcome
+    # listed with procedures would reach the engine as a bare name. Only the newest
+    # result of a test says how the person is now.
+    resulted = [lab for lab in timeline.get("labs", [])
+                if isinstance(lab, dict) and lab_has_result(lab, include_outcome=False)]
+    newest = {id(lab) for lab in latest_results(resulted)}
     normalized_labs = []
-    for lab in timeline.get("labs", []):
-        # A test listed without a result is not evidence either way, and an
-        # outcome listed with procedures would reach the engine as a bare name.
-        if not isinstance(lab, dict) or not lab_has_result(lab, include_outcome=False):
+    for lab in resulted:
+        if id(lab) not in newest:
             continue
         item = dict(lab)
         name = str(item.get("name") or item.get("test_name") or "").strip()
@@ -179,18 +186,6 @@ def _snowball_input(profile_data: dict) -> tuple[dict, dict]:
         item["text"] = " ".join(part for part in (name, direction) if part)
         normalized_labs.append(item)
     normalized["labs"] = normalized_labs
-
-    normalized_flags = []
-    for flag in analysis.get("flags", []):
-        if not isinstance(flag, dict):
-            continue
-        item = dict(flag)
-        item["text"] = " ".join(
-            str(item.get(key) or "").strip()
-            for key in ("title", "description")
-        ).strip()
-        normalized_flags.append(item)
-    normalized["flags"] = normalized_flags
 
     demographics = profile_data.get("demographics", {})
     if not isinstance(demographics, dict):
@@ -241,28 +236,7 @@ def _compute_cross_specialty(profile_data: dict) -> dict:
 def _compute_trajectories(profile_data: dict) -> dict:
     from src.analysis.trajectory import TrajectoryForecaster
 
-    result = TrajectoryForecaster().analyze(profile_data)
-
-    try:
-        from src.analysis.side_effect_scorer import SideEffectScorer
-
-        timeline = _timeline(profile_data)
-        scored_by_med = SideEffectScorer().score_all_linked_episodes(
-            timeline.get("symptoms", []),
-            timeline.get("medications", []),
-            timeline.get("genetics", []),
-        )
-        for trajectory in result.get("trajectories", []):
-            for medication in trajectory.get("relevant_medications", []):
-                med_name = medication.get("name", "")
-                medication["side_effects"] = scored_by_med.get(med_name, [])
-    except Exception as exc:
-        logger.warning(
-            "Deep insight side-effect enrichment failed (error_type=%s)",
-            type(exc).__name__,
-        )
-
-    return result
+    return TrajectoryForecaster().analyze(profile_data)
 
 
 _COMPUTERS: dict[str, Callable[[dict], dict]] = {

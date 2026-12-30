@@ -38,16 +38,23 @@ BASE_DIR = Path(__file__).resolve().parent.parent.parent
 if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
 
-from src.analysis.flag_questions import gaps_by_test, lab_flags, question_for_flag, question_for_gap
+from src.analysis.flag_questions import (
+    gaps_by_test, in_order, lab_flags, lab_notes, outside_words, own_goal, question_for_flag, question_for_gap,
+    with_critical_notes,
+)
 from src.models import is_negated_status
+from src.standardization.loinc import is_typical_range
 from src.standardization.record_categories import (
     is_flagged,
     lab_flag,
     lab_has_result,
     lab_result_text,
-    latest_results,
+    mark_text,
+    newest_results,
     normalize_lab_procedures,
     plain_number,
+    rank as result_rank,
+    result_day,
     unit_key,
 )
 
@@ -1084,6 +1091,7 @@ _SAMPLE_LINKED_SYMPTOMS = [
         ("2025-01-15", "low", "Slight stomach upset after meals"),
         ("2025-04-08", "high", "Much worse since the dose went up"),
         ("2025-05-05", "mid", "Getting a bit better"),
+        ("2025-06-10", "low", "Only after a big breakfast"),
         ("2025-07-15", "low", "Mostly gone")]),
     ("Diarrhea", "Metformin", [
         ("2025-04-14", "high", "Several times a day since the higher dose"),
@@ -1106,8 +1114,10 @@ _SAMPLE_ILLNESS = {
                      "status": "discontinued", "start_date": "2025-11-08", "end_date": "2025-11-15",
                      "prescriber": "Dr. Elena Vasquez", "reason": "Acute bronchitis"}],
 }
-# Two of the sample's gene texts say more than the gene test does.
+# Some of the sample's gene texts say more than the gene test does.
 _SAMPLE_GENE_TEXTS = {
+    "SLCO1B1": "One copy of the variant: decreased function. Statins can stay in the blood longer. The CPIC guideline allows up to 40 mg of atorvastatin to start with; the result is no reason to stop a statin.",
+    "SLC22A1": "One copy of the variant. This transporter helps bring metformin into the liver. Whether the variant changes how well metformin works isn't settled.",
     "ACE": "One copy of each form (I/D). ACE activity is usually in the middle range. Whether that changes the right dose of an ACE inhibitor isn't settled.",
     "MTHFR": "One copy of C677T. Folate is processed slightly more slowly. By itself this usually needs no treatment.",
 }
@@ -1158,7 +1168,7 @@ def _sample_to_open(today: date | None = None) -> dict:
                  "description": text, "linked_medication_id": medicine}
                 for i, (day, strength, text) in enumerate(episodes, 1)]})
     for gene in sample["clinical_timeline"]["genetics"]:
-        gene["implications"] = _SAMPLE_GENE_TEXTS.get(gene["gene"], gene["implications"])
+        gene["implications"] = gene["detail"] = _SAMPLE_GENE_TEXTS.get(gene["gene"], gene["implications"])
     # These quote trials and guidelines; the page and the report call them Reddit posts.
     sample["analysis"]["community_insights"] = [
         i for i in sample["analysis"]["community_insights"] if i.get("subreddit")]
@@ -1475,11 +1485,11 @@ def _build_demo_profile():
         },
         "analysis": {
             "flags": [
-                {"title": "HbA1c significantly above target", "severity": "critical", "category": "Lab Finding",
-                 "detail": "HbA1c 8.2% is well above the 7.0% ADA target (5.6% normal). Despite trending down from 9.4%, glucose control remains inadequate. Risk: accelerated microvascular damage.",
+                {"title": "HbA1c significantly above target", "severity": "high", "category": "Lab Finding",
+                 "detail": "HbA1c 8.2% is well above the 7.0% ADA target (5.6% normal). It came down from 9.4% in December 2024 to 7.8% in September 2025, and has gone up since.",
                  "evidence": [{"source": "Lab result", "date": "2025-12-01", "value": "HbA1c 8.2%"}]},
                 {"title": "Declining kidney function (eGFR trend)", "severity": "high", "category": "Trend Analysis",
-                 "detail": "eGFR dropped from 92 to 78 mL/min over 18 months (15% decline). Stage 2 CKD territory. Combination of diabetes and hypertension accelerates nephron loss.",
+                 "detail": "eGFR dropped from 92 to 78 mL/min over 18 months (15% decline). Diabetes and high blood pressure are in the records too, and both are reasons to check the kidneys regularly.",
                  "question_for_doctor": "My kidney filtration number has been declining for 18 months — should we adjust any of my medications or add kidney-protective treatment?",
                  "evidence": [{"source": "Lab trend", "date": "2025-12-01", "value": "eGFR 78 (was 92 in Jun 2024)"}]},
                 {"title": "LDL above diabetic target", "severity": "high", "category": "Lab Finding",
@@ -1487,22 +1497,22 @@ def _build_demo_profile():
                  "question_for_doctor": "My LDL cholesterol is still above target on my current statin — should we discuss a dose change or a different medication?",
                  "evidence": [{"source": "Lab result", "date": "2025-12-01", "value": "LDL 118 mg/dL"}]},
                 {"title": "Elevated triglycerides", "severity": "moderate", "category": "Lab Finding",
-                 "detail": "Triglycerides 195 mg/dL above 150 mg/dL reference range. Improving from 228 but still elevated. Part of metabolic syndrome picture.",
+                 "detail": "Triglycerides 195 mg/dL above 150 mg/dL reference range. Improving from 228 but still elevated.",
                  "evidence": [{"source": "Lab result", "date": "2025-12-01", "value": "TG 195 mg/dL"}]},
                 {"title": "Blood pressure above diabetic target", "severity": "moderate", "category": "Vital Sign",
                  "detail": "Systolic BP 138 mmHg exceeds the 130/80 mmHg target for diabetic patients. Improving trend (was 155 in March) but not at goal.",
                  "evidence": [{"source": "Vital signs", "date": "2025-12-01", "value": "SBP 138 mmHg"}]},
-                {"title": "Peripheral neuropathy progression", "severity": "moderate", "category": "Symptom Pattern",
-                 "detail": "Tingling in feet occurring monthly. New numbness in hands suggests proximal spread of diabetic neuropathy.",
+                {"title": "Tingling and numbness in the symptom log", "severity": "moderate", "category": "Symptom Pattern",
+                 "detail": "Tingling in the feet is logged about once a month. Numbness in the hands is new in the log.",
                  "evidence": [{"source": "Symptom log", "date": "2025-12-01", "value": "5 episodes in 4 months"}]},
                 {"title": "Elevated hs-CRP — inflammatory marker", "severity": "moderate", "category": "Lab Finding",
-                 "detail": "hs-CRP 3.8 mg/L (reference <3.0) indicates elevated systemic inflammation. Associated with increased cardiovascular event risk.",
+                 "detail": "hs-CRP 3.8 mg/L (reference <3.0). It was drawn about three weeks after an acute bronchitis, and an infection can raise it for a while. A second test at a healthy time would tell more.",
                  "evidence": [{"source": "Lab result", "date": "2025-12-01", "value": "hs-CRP 3.8 mg/L"}]},
                 {"title": "HDL borderline low", "severity": "low", "category": "Lab Finding",
-                 "detail": "HDL 42 mg/dL, just above 40 mg/dL minimum. Target >50 for cardiovascular protection. Improving from 36.",
+                 "detail": "HDL 42 mg/dL, just above the 40 mg/dL below which it counts as low for men. It was 36 in January 2025.",
                  "evidence": [{"source": "Lab result", "date": "2025-12-01", "value": "HDL 42 mg/dL"}]},
                 {"title": "Mild hepatic steatosis on imaging", "severity": "low", "category": "Imaging Finding",
-                 "detail": "Fatty liver identified on abdominal ultrasound. Common in metabolic syndrome. Monitor ALT/AST trends.",
+                 "detail": "Fatty liver was seen on the abdominal ultrasound in June 2025. ALT and AST are the blood tests usually watched with it.",
                  "evidence": [{"source": "Imaging", "date": "2025-06-15", "value": "Abdominal US: mild steatosis"}]},
                 {"title": "Urine ACR not tested", "severity": "moderate", "category": "Monitoring Gap",
                  "missing_test": "Urine Albumin-to-Creatinine Ratio",
@@ -1516,26 +1526,24 @@ def _build_demo_profile():
                  "detail": "Annual monofilament and vibration testing recommended given peripheral neuropathy diagnosis."},
             ],
             "drug_gene_interactions": [
-                {"drug": "Metformin", "gene": "SLC22A1", "impact": "moderate", "severity": "moderate",
-                 "detail": "SLC22A1 rs622342 A/C variant reduces organic cation transporter 1 activity. Metformin hepatic uptake may be 20-30% lower. Consider monitoring response and dose optimization."},
-                {"drug": "Atorvastatin", "gene": "SLCO1B1", "impact": "high", "severity": "high",
-                 "detail": "SLCO1B1 rs4149056 T/C increases systemic statin exposure. 1.7x higher myopathy risk. CPIC recommends considering lower dose or alternative statin (e.g., rosuvastatin, pravastatin)."},
+                {"drug": "Metformin", "gene": "SLC22A1", "impact": "low", "severity": "low",
+                 "detail": "One copy of the SLC22A1 variant (rs622342 A/C). This transporter helps bring metformin into the liver. Whether the variant changes how well metformin works isn't settled."},
+                {"drug": "Atorvastatin", "gene": "SLCO1B1", "impact": "moderate", "severity": "moderate",
+                 "detail": "One copy of the SLCO1B1 variant (rs4149056 T/C): decreased function. Atorvastatin can stay in the blood longer. The CPIC guideline allows up to 40 mg to start with, the dose in these records, and asks to look out for muscle symptoms at that dose. The gene is no reason to stop or avoid a statin."},
             ],
             "drug_interactions": [
-                {"drug_a": "Metformin", "drug_b": "Insulin Glargine", "severity": "low",
+                {"drug_a": "Metformin", "drug_b": "Insulin Glargine", "source": "Sample data", "severity": "low",
                  "detail": "Additive hypoglycemic effect. Combined use is standard for T2DM but increases hypoglycemia risk. Ensure patient monitors blood glucose."},
-                {"drug_a": "Lisinopril", "drug_b": "Aspirin", "severity": "low",
+                {"drug_a": "Lisinopril", "drug_b": "Aspirin", "source": "Sample data", "severity": "low",
                  "detail": "NSAIDs/aspirin may reduce antihypertensive effect of ACE inhibitors. Low-dose aspirin 81mg has minimal impact."},
-                {"drug_a": "Metoprolol", "drug_b": "Insulin Glargine", "severity": "moderate",
+                {"drug_a": "Metoprolol", "drug_b": "Insulin Glargine", "source": "Sample data", "severity": "moderate",
                  "detail": "Beta-blockers may mask hypoglycemia symptoms (tachycardia, tremor). Patient should rely on other cues like sweating, hunger."},
-                {"drug_a": "Gabapentin", "drug_b": "Metformin", "severity": "low",
-                 "detail": "Both renally cleared. With declining eGFR, monitor for gabapentin accumulation. Dose adjustment may be needed if eGFR drops below 60."},
             ],
             "cross_disciplinary": [
-                {"title": "Diabetes-Cardiovascular-Renal axis", "severity": "high",
+                {"title": "Diabetes, heart and kidneys", "severity": "high",
                  "connection_type": "cloud_analysis",
                  "specialties": ["Endocrinology", "Cardiology", "Nephrology"],
-                 "description": "Here\u2019s something we found. The good news is we spotted it early. What\u2019s happening: your diabetes, heart, and kidneys are all connected. When blood sugar stays high, it puts extra stress on your heart and kidneys. Your heart is already working harder (that\u2019s the LVH finding), and your kidney function has been slowly dropping. These three things feed into each other \u2014 but there are medications that can help all three at once.",
+                 "description": "Here\u2019s something we found. Three things in your records are often looked at together: blood sugar above target, a thickened heart muscle, and a kidney number that went from 92 to 78 over 18 months. That they\u2019re listed together doesn\u2019t mean that one led to another. It\u2019s a reason to ask your doctor whether one plan can look after all three.",
                  "patient_data_points": [
                      "HbA1c 8.2% \u2014 blood sugar above target",
                      "Kidney function (eGFR) dropped from 92 to 78 over 18 months",
@@ -1543,13 +1551,13 @@ def _build_demo_profile():
                      "Inflammation marker (hs-CRP) elevated at 3.8",
                      "Blood pressure needs two medications to control",
                  ],
-                 "question_for_doctor": "My records show my diabetes, kidneys, and heart are all being affected together. Are there treatment approaches that could help protect all three at the same time?",
+                 "question_for_doctor": "My records show blood sugar above target, a lower kidney number, and a thickened heart muscle. Is there a treatment approach that looks after all three together?",
                  "evidence_source": "ADA Standards of Care 2025, ACC/AHA Heart Failure Guidelines, KDIGO CKD Guidelines",
                  "diagnostic_source": "ADA Standards of Care in Diabetes (Diabetes Care 2025); ACC/AHA Guideline for Management of Heart Failure (Circulation 2022); KDIGO Clinical Practice Guideline for CKD (Kidney Int 2024)"},
-                {"title": "Metabolic syndrome cluster", "severity": "moderate",
+                {"title": "Metabolic syndrome", "severity": "moderate",
                  "connection_type": "cloud_analysis",
                  "specialties": ["Endocrinology", "Cardiology", "Hepatology"],
-                 "description": "Here\u2019s something we found. Your body is showing a cluster of related issues \u2014 weight, blood sugar, blood pressure, cholesterol, and liver changes. When these happen together, doctors call it metabolic syndrome. Each one alone is manageable, but together they multiply the risk. The good news: treating the root causes (like weight and insulin resistance) can improve several of these at once.",
+                 "description": "Here\u2019s something we found. Several things in your records often show up together: weight, blood sugar, blood pressure, and blood fats. Doctors call such a group metabolic syndrome. Fatty liver, which is in your records too, is often seen along with it. Whether that fits you is for your doctor to say. It\u2019s a reason to ask whether these can be looked at together instead of one by one.",
                  "patient_data_points": [
                      "BMI 32.2 \u2014 in the obese range",
                      "HbA1c 8.2% \u2014 blood sugar not well controlled",
@@ -1557,19 +1565,19 @@ def _build_demo_profile():
                      "Triglycerides high, good cholesterol (HDL) low",
                      "Fatty liver found on imaging",
                  ],
-                 "question_for_doctor": "Several of my numbers point to metabolic syndrome. Could a GLP-1 medication like semaglutide help tackle the weight, blood sugar, and heart risk together instead of adding more separate medications?",
+                 "question_for_doctor": "Several of my numbers are ones doctors look at for metabolic syndrome. Does that fit me? Would a medicine like semaglutide be an option for my weight and blood sugar together, or do the changes in my eyes speak against it?",
                  "evidence_source": "NCEP ATP III Metabolic Syndrome Criteria, ADA/EASD Consensus Report, AASLD NAFLD Practice Guidelines",
                  "diagnostic_source": "AHA/NHLBI Scientific Statement on Metabolic Syndrome (Circulation 2005;112:2735-2752); ADA/EASD Consensus Report on T2DM Management (Diabetes Care 2022); AASLD Practice Guidance on NAFLD (Hepatology 2023)"},
-                {"title": "Microvascular damage correlation", "severity": "moderate",
+                {"title": "Eye changes and tingling feet", "severity": "moderate",
                  "connection_type": "cloud_analysis",
                  "specialties": ["Neurology", "Ophthalmology", "Endocrinology"],
-                 "description": "Here\u2019s something we found, and it\u2019s good that we caught it. Two things showed up that are related: changes in your eyes (retinopathy) and numbness in your feet (neuropathy). Both are caused by high blood sugar damaging tiny blood vessels. When this kind of damage shows up in the eyes and nerves, it\u2019s a signal to watch the kidneys more closely too \u2014 since they have similar small blood vessels.",
+                 "description": "Here\u2019s something we found. Your records name early changes in the eyes (retinopathy) and numbness and tingling in the feet (neuropathy). Both are known to show up in people with diabetes, and diabetes guidelines ask for regular kidney checks as well. It\u2019s a reason to ask your doctor, not proof that one led to another.",
                  "patient_data_points": [
                      "Early diabetic eye changes (retinopathy) found",
                      "Numbness and tingling in the feet (neuropathy)",
-                     "Both point to small blood vessel damage from diabetes",
+                     "HbA1c 8.2% \u2014 blood sugar above target",
                  ],
-                 "question_for_doctor": "I have both eye changes and nerve symptoms from diabetes. Since these both involve small blood vessel damage, should we be checking my kidneys more often? I want to catch any changes early.",
+                 "question_for_doctor": "My records name eye changes and numbness in my feet, and I have diabetes. Should we be checking my kidneys more often? I want to catch any changes early.",
                  "evidence_source": "ADA Standards of Care 2025, AAO Diabetic Retinopathy PPP, ADA Diabetic Neuropathy Position Statement",
                  "diagnostic_source": "ADA Standards of Care: Retinopathy, Neuropathy, and Foot Care (Diabetes Care 2025); AAO Preferred Practice Pattern: Diabetic Retinopathy (Ophthalmology 2020); ADA Position Statement: Diabetic Neuropathy (Diabetes Care 2017;40:136-154)"},
             ],
@@ -1578,7 +1586,7 @@ def _build_demo_profile():
                  "detail": "Recent RCTs show SGLT2 inhibitors reduce CKD progression by 30-40% and heart failure hospitalizations by 35% in T2DM patients with declining eGFR.",
                  "source": "CREDENCE/DAPA-CKD trials"},
                 {"title": "Statin-gene interaction awareness growing",
-                 "detail": "SLCO1B1 pharmacogenomic testing is increasingly recommended before high-dose statin therapy. Rosuvastatin or pravastatin have lower SLCO1B1 dependence.",
+                 "detail": "The guideline says which statin doses to start with when an SLCO1B1 result is known. The gene alone is no reason to stop or avoid a statin.",
                  "source": "CPIC Guideline 2022"},
                 {"title": "Continuous glucose monitoring improves HbA1c outcomes",
                  "detail": "CGM use in insulin-treated T2DM patients shows average 0.5-1.0% HbA1c reduction. Insurance coverage expanding in 2025.",
@@ -1593,7 +1601,7 @@ def _build_demo_profile():
                 {"title": "The Clinical Pharmacogenetics Implementation Consortium Guideline for SLCO1B1, ABCG2, and CYP2C9 genotypes and Statin-Associated Musculoskeletal Symptoms",
                  "authors": "Cooper-DeHoff RM et al", "journal": "Clinical pharmacology and therapeutics",
                  "year": 2022, "doi": "10.1002/cpt.2557", "pubmed_id": "35152405",
-                 "relevance": "Patient carries SLCO1B1 variant affecting atorvastatin metabolism"},
+                 "relevance": "Says which statin doses to start with when an SLCO1B1 result is known"},
                 {"title": "9. Pharmacologic Approaches to Glycemic Treatment: Standards of Care in Diabetes-2025",
                  "authors": "American Diabetes Association Professional Practice Committee", "journal": "Diabetes care",
                  "year": 2025, "doi": "10.2337/dc25-S009", "pubmed_id": "39651989",
@@ -1601,31 +1609,19 @@ def _build_demo_profile():
                 {"title": "Diabetic Neuropathy: A Position Statement by the American Diabetes Association",
                  "authors": "Pop-Busui R et al", "journal": "Diabetes care",
                  "year": 2017, "doi": "10.2337/dc16-2042", "pubmed_id": "27999003",
-                 "relevance": "Patient has active diabetic neuropathy with progression of symptoms"},
+                 "relevance": "Patient has diabetic neuropathy in the records, and tingling and numbness in the log"},
                 {"title": "Semaglutide 2·4 mg once a week in adults with overweight or obesity, and type 2 diabetes (STEP 2): a randomised, double-blind, double-dummy, placebo-controlled, phase 3 trial",
                  "authors": "Davies M et al", "journal": "Lancet (London, England)",
                  "year": 2021, "doi": "10.1016/S0140-6736(21)00213-0", "pubmed_id": "33667417",
-                 "relevance": "Patient has obesity + T2DM — GLP-1 RA may address both conditions"},
+                 "relevance": "A semaglutide trial in people with type 2 diabetes and overweight or obesity"},
             ],
             "questions_for_doctor": [
-                {"question": "Given my declining kidney function and cardiovascular risk, are there medication classes that could address both?",
-                 "context": "eGFR dropped from 92 to 78 in 18 months. Multiple drug classes have evidence for slowing CKD progression in T2DM.",
+                {"question": "I take atorvastatin 40 mg, I've logged muscle aches, and my gene test shows one copy of the SLCO1B1 variant. Is this dose still right for me?",
+                 "context": "For this result the CPIC guideline allows up to 40 mg to start with and asks to look out for muscle symptoms at that dose. The gene alone is no reason to stop a statin.",
                  "priority": "high"},
-                {"question": "My SLCO1B1 genetic variant increases statin side effect risk. Should we switch from atorvastatin to a different statin?",
-                 "context": "SLCO1B1 rs4149056 T/C — CPIC recommends considering rosuvastatin or pravastatin as alternatives.",
-                 "priority": "high"},
-                {"question": "Would a GLP-1 receptor agonist (semaglutide) be appropriate for combined weight loss and glucose control?",
-                 "context": "BMI 32.2, HbA1c 8.2%. GLP-1 RA could address obesity, improve HbA1c, and reduce cardiovascular risk.",
-                 "priority": "moderate"},
                 {"question": "Should I be using a continuous glucose monitor (CGM) given my insulin therapy?",
                  "context": "Currently on basal insulin with suboptimal control. CGM may help optimize dosing and catch hypoglycemia.",
                  "priority": "moderate"},
-                {"question": "Is it time to schedule my overdue eye exam given the retinopathy diagnosis?",
-                 "context": "Last dilated eye exam was June 2024. NPDR was found. Annual follow-up is standard of care.",
-                 "priority": "high"},
-                {"question": "Should gabapentin dose be adjusted given my declining kidney function?",
-                 "context": "Gabapentin is renally cleared. eGFR 78 is still above the 60 threshold for dose adjustment, but trending down.",
-                 "priority": "low"},
             ],
         },
     }
@@ -2197,7 +2193,11 @@ def get_labs():
     if not _profile_data:
         return jsonify([])
     timeline = normalize_lab_procedures(_profile_data.get("clinical_timeline", {}))
-    return jsonify(timeline.get("labs", []))
+    order = in_order(timeline)
+    outside, notes, newest = outside_words(order), lab_notes(order), {id(results[0]) for results in order.tests}
+    return jsonify([{**lab, "flag": mark_text(lab) or lab.get("flag"), "typical_range": is_typical_range(lab),
+                     "outside": outside.get(id(lab), ""), "newest": id(lab) in newest, "row_note": notes.get(id(lab), "")}
+                    for lab in timeline.get("labs", [])])
 
 
 @app.route("/api/one-axis")
@@ -2435,8 +2435,10 @@ def _all_flags():
     tests that are missing, risks where the person lives, and marks on images."""
     analysis = _profile_data.get("analysis", {})
     timeline = _profile_data.get("clinical_timeline") or {}
-    flags = list(analysis.get("flags", []))
-    flags.extend(lab_flags(timeline, flags))
+    order = in_order(timeline)
+    flags = with_critical_notes(analysis.get("flags"), order)
+    flags = sorted([*flags, *lab_flags(order, flags)],  # what can't wait stands first
+                   key=lambda flag: not (flag.get("severity_label") and flag.get("severity") == "critical"))
 
     # Append missing-negative monitoring gaps as moderate flags
     try:
@@ -2444,11 +2446,15 @@ def _all_flags():
 
         detector = MissingNegativeDetector()
         gaps = detector.analyze(_profile_data)
+        told = [str(flag.get("missing_test") or flag.get("title") or "") for flag in flags
+                if flag.get("category") in ("Monitoring Gap", "screening_gap")]
 
         for gap in gaps_by_test(gaps):
+            if detector.names_same_test(gap["missing_test"], told):
+                continue
             status_label = (
-                "Not found in your records" if gap["status"] == "never_tested"
-                else f"Overdue by ~{gap.get('months_overdue', '?')} months"
+                f"Overdue by ~{gap.get('months_overdue', '?')} months" if gap["status"] != "never_tested"
+                else "Only with a date that can't be right" if gap["misread"] else "Not found in your records"
             )
             flags.append({
                 "severity": gap["severity"],
@@ -2475,17 +2481,15 @@ def _all_flags():
         env_result = engine.analyze(_profile_data)
 
         for risk in env_result.get("risks", []):
-            # Only surface personalized risks (score > 0) or high severity
-            if risk["relevance_score"] > 0 or risk["severity"] == "high":
-                evidence = list(risk.get("relevance_reasons", []))
-                if not evidence:
-                    evidence = [risk["description"]]
+            # A place alone is no finding: those topics are on the Environment page.
+            if risk["personalized"]:
                 flags.append({
                     "severity": risk["severity"],
                     "category": "Environmental Risk",
                     "title": risk["name"],
-                    "description": risk["action"],
-                    "evidence": evidence,
+                    "description": f"{risk['action']} {risk['note']}",
+                    "evidence": risk["relevance_reasons"],
+                    "question_for_doctor": risk["question"],
                 })
     except Exception as e:
         logger.debug(
@@ -2528,12 +2532,12 @@ def get_flags():
 
     from src.analysis.visit_prep import VisitPrepGenerator
 
-    timeline = _profile_data.get("clinical_timeline") or {}
+    order = in_order(_profile_data.get("clinical_timeline") or {})
     flags = _all_flags()
     source_index = _record_source_index(_profile_data)
     asked = VisitPrepGenerator().asked(_profile_data)
     return jsonify([
-        _enrich_finding_metadata(_with_question(_normalize_flag(flag), timeline, asked), source_index)
+        _enrich_finding_metadata(_with_question(_normalize_flag(flag), order, asked), source_index)
         for flag in flags
     ])
 
@@ -2563,13 +2567,18 @@ def _prepare_loaded_profile(profile):
 
 # ── Dashboard Helpers ─────────────────────────────────────
 
-def _get_latest_labs(labs):
+def _get_latest_labs(labs, medications=()):
     """Return the most recent result for each test, however its name is written.
 
     Dates are read as test_date, then the legacy date / collected_date, so an
-    older payload is not ordered as if it were undated.
+    older payload is not ordered as if it were undated. "outside" says what an unmarked
+    result is outside of; the range says nothing about one with a goal of its own.
     """
-    return [dict(lab) for lab in latest_results(labs)]
+    order = in_order({"labs": labs, "medications": medications})
+    outside = outside_words(order)
+    return [{**lab, "flag": mark_text(lab) or lab.get("flag"), "outside": outside.get(id(lab), ""),
+             "own_goal": bool(own_goal(lab, order))}
+            for lab in newest_results([results[0] for results in order.tests], order.standing)]
 
 
 def _normalize_lab_name(raw: str) -> str:
@@ -2594,31 +2603,30 @@ def _lab_display_name(raw: str) -> str:
     return name.title() if plain else name
 
 
-def _get_lab_trends(labs):
+def _get_lab_trends(labs, medications=()):
     """Return labs that have 3+ data points, suitable for sparkline rendering."""
     from collections import defaultdict
-    by_name = defaultdict(list)
+    by_name, worded, newest = defaultdict(list), {}, {}
     # Map normalized keys -> display name (use first occurrence as canonical)
     display_names = {}
-    for lab in labs:
+    # The oldest first, and of one day the one that counts as the newest last
+    standing = in_order({"labs": labs, "medications": medications}).standing
+    for lab in reversed(newest_results(labs, standing)):
         raw_name = lab.get("test_name") or lab.get("name") or "Unknown"
         norm = _normalize_lab_name(raw_name)
         if norm not in display_names:
             display_names[norm] = _lab_display_name(raw_name)
-        date = (
-            lab.get("test_date")
-            or lab.get("date")
-            or lab.get("collected_date")
-            or ""
-        )
+        date = result_day(lab)
         # Time-scale rendering (d3.scaleTime) needs real dates; empty-string
         # dates parse to Invalid Date and collapse every point onto the same
         # x coordinate, which looks like "several Low readings on one day".
+        # A day still to come was misread and is none either.
         if not date:
             continue
         # A value printed with "<" or beside other text is not a point on a line.
         numeric_val = plain_number(lab)
         if numeric_val is not None:
+            newest[norm] = result_rank(lab, standing)
             by_name[norm].append({
                 "date": date,
                 "value": numeric_val,
@@ -2626,15 +2634,21 @@ def _get_lab_trends(labs):
                 "_unit_key": unit_key(lab),
                 "ref_low": lab.get("reference_low"),
                 "ref_high": lab.get("reference_high"),
+                "typical": is_typical_range(lab),
+                "marked": mark_text(lab) if is_flagged(lab_flag(lab)) else "",
             })
+        else:
+            worded[norm] = {"text": lab_result_text(lab), "date": date, "rank": result_rank(lab, standing)}
     # Only return tests with 3+ data points in the newest point's unit, by date:
     # one axis cannot hold 7.5 % and 58 mmol/mol.
     trends = {}
     for norm, points in by_name.items():
-        points = sorted(points, key=lambda p: p["date"])
         unit = points[-1]["_unit_key"]
         points = [p for p in points if p.pop("_unit_key") == unit]
         if len(points) >= 3:
+            # The last point is not the newest result then, and the page says so
+            if norm in worded and newest[norm] < worded[norm].pop("rank"):
+                points[-1]["newer"] = worded[norm]
             trends[display_names[norm]] = points
     return trends
 
@@ -2735,10 +2749,10 @@ def get_dashboard():
 
     # Latest labs with flags
     labs = clinical.get("labs", [])
-    latest_labs = _get_latest_labs(labs)
+    latest_labs = _get_latest_labs(labs, clinical.get("medications", []))
 
     # Labs with 3+ data points for sparklines
-    lab_trends = _get_lab_trends(labs)
+    lab_trends = _get_lab_trends(labs, clinical.get("medications", []))
 
     # Active medications — list for donut breakdown
     meds = clinical.get("medications", [])
@@ -2800,7 +2814,7 @@ def get_dashboard():
     # Flags: the same ones the Flags page lists, so that both say one number. A result
     # that is only outside its range has no severity and is counted on its own.
     flags = _all_flags()
-    outside_range = [f for f in flags if f.get("severity_label") == "Outside range"]
+    outside_range = [f for f in flags if f.get("severity_label") and f["severity"] != "critical"]
     severity_counts = _count_severities(f for f in flags if f not in outside_range)
     flags_list = [{"title": f.get("title") or f.get("flag") or "—",
                    "severity": (f.get("severity") or "low").lower(),
@@ -2810,11 +2824,13 @@ def get_dashboard():
     # Missing negatives / monitoring gaps
     missing = [f for f in flags if f.get("category") == "Monitoring Gap"]
 
-    # PGx collision count + details
-    pgx_alerts = analysis.get("drug_gene_interactions", [])
-    pgx_list = [{"drug": p.get("drug", ""), "gene": p.get("gene", ""),
-                 "impact": p.get("impact") or p.get("severity", "")}
-                for p in pgx_alerts[:10]]
+    # Medicines with a gene result to ask about: the ones the map on the Medications page shows
+    try:
+        from src.analysis.diagnostic_engine.pharmacogenomics import PharmacogenomicEngine
+        pgx_shown = PharmacogenomicEngine().analyze(_profile_data)["collisions"]
+    except Exception as e:
+        logger.debug("Gene results could not be counted (error_type=%s)", type(e).__name__)
+        pgx_shown = []
 
     # Cross-specialty patterns
     cross_spec = analysis.get("cross_disciplinary", [])
@@ -2846,8 +2862,7 @@ def get_dashboard():
         "flags_outside_range": len(outside_range),
         "flags_list": flags_list,
         "missing_tests": missing,
-        "pgx_collisions": len(pgx_alerts),
-        "pgx_list": pgx_list,
+        "pgx_collisions": len(pgx_shown),
         "cross_specialty_count": len(cross_spec),
         "cross_specialty_list": cross_spec_list,
         "visit_prep_items": _count_visit_prep_items(),
@@ -3534,21 +3549,20 @@ def get_timeline():
     for lab in timeline.get("labs", []):
         lab_date = _iso_date(_first_value(lab.get("test_date"), lab.get("date")))
         if lab_date:
-            flag_text = lab_flag(lab)
-            flag_text = {"H": "High", "L": "Low"}.get(flag_text.upper(), flag_text)
             provider = _first_value(lab.get("ordering_provider"), lab.get("provider"))
             events.append({
                 "date": lab_date,
                 "type": "lab",
                 "title": _first_value(lab.get("name"), lab.get("test_name"), "Lab result"),
-                "detail": " ".join(part for part in [lab_result_text(lab), flag_text] if part),
+                "detail": " ".join(part for part in [lab_result_text(lab), mark_text(lab)] if part),
                 "name": _first_value(lab.get("name"), lab.get("test_name")),
                 "value": lab.get("value"),
                 "value_text": lab.get("value_text"),
                 "unit": lab.get("unit"),
-                "flag": lab.get("flag"),
+                "flag": mark_text(lab) or lab.get("flag"),
                 "reference_low": lab.get("reference_low"),
                 "reference_high": lab.get("reference_high"),
+                "typical_range": is_typical_range(lab),
                 "source_procedure": lab.get("source_procedure"),
                 "provider": provider,
                 "facility": _first_value(lab.get("lab_facility"), lab.get("facility")),
@@ -4046,7 +4060,7 @@ def _prepare_demo_for_model(data: dict) -> dict:
         if "description" not in interaction:
             interaction["description"] = interaction.get("mechanism", "")
         if "source" not in interaction:
-            interaction["source"] = interaction.get("evidence_source", "Clinical database")
+            interaction["source"] = interaction.get("evidence_source", "Not stated")
 
     # Community insights: the report says patients wrote these on Reddit, so only
     # what names its subreddit belongs there. Add the other required fields.
@@ -4424,43 +4438,10 @@ def _fuzzy_symptom_match(name: str, symptoms: list) -> dict | None:
 
 
 def _compute_counter_stats(symptom: dict) -> list[dict]:
-    """Compute aggregate statistics for each counter definition."""
-    stats = []
-    for counter in symptom.get("counter_definitions", []):
-        cid = counter["counter_id"]
-        claim = counter["doctor_claim"]
-        mtype = counter["measure_type"]
+    """What the doctor said about a symptom, with what was rated when it was logged."""
+    from src.analysis.symptom_analytics import claim_ratings
 
-        values = []
-        for ep in symptom.get("episodes", []):
-            cv = ep.get("counter_values", {})
-            if cid in cv and cv[cid] is not None:
-                values.append(cv[cid])
-
-        stat = {
-            "counter_id": cid,
-            "doctor_claim": claim,
-            "measure_type": mtype,
-            "measure_label": counter.get("measure_label"),
-            "archived": counter.get("archived", False),
-            "total_episodes": len(symptom.get("episodes", [])),
-            "episodes_tracked": len(values),
-        }
-
-        if mtype == "scale" and values:
-            numeric = [v for v in values if isinstance(v, (int, float))]
-            if numeric:
-                stat["average"] = round(sum(numeric) / len(numeric), 1)
-                stat["min"] = min(numeric)
-                stat["max"] = max(numeric)
-        elif mtype == "yes_no" and values:
-            yes_count = sum(1 for v in values if v is True)
-            stat["yes_count"] = yes_count
-            stat["no_count"] = len(values) - yes_count
-            stat["yes_percent"] = round(yes_count / len(values) * 100)
-
-        stats.append(stat)
-    return stats
+    return [claim_ratings(symptom, counter) for counter in symptom.get("counter_definitions") or []]
 
 
 @app.route("/api/symptoms")
@@ -4631,13 +4612,24 @@ def add_episode(symptom_id):
 
     data = request.get_json()
     import uuid as _uuid
-    from datetime import datetime as _dt
+    from datetime import date as _date, datetime as _dt
+
+    try:
+        start, end = (_date.fromisoformat(day) if (day := data.get(key)) else None for key in ("episode_date", "end_date"))
+    except (TypeError, ValueError):
+        return jsonify({"error": "The app can't read that date. Please choose it again."}), 400
+    if start and start > _date.today():
+        return jsonify({"error": "That day is still to come. Please check the date."}), 400
+    if end and end > _date.today():
+        return jsonify({"error": "The end is still to come. Please check the date, or choose “Still ongoing”."}), 400
+    if start and end and end < start:
+        return jsonify({"error": "The end comes before the start. Please check the two dates."}), 400
 
     episode = {
         "episode_id": str(_uuid.uuid4()),
         "episode_date": data.get("episode_date"),
         "time_of_day": data.get("time_of_day"),
-        "intensity": data.get("intensity", "mid"),
+        "intensity": data.get("intensity") or None,
         "description": data.get("description"),
         "duration": data.get("duration"),
         "triggers": data.get("triggers"),
@@ -4882,7 +4874,7 @@ def symptom_landscape():
                     episodes.append({
                         "episode_id": ep.get("episode_id", ""),
                         "episode_date": str(ep.get("episode_date", "")) if ep.get("episode_date") else None,
-                        "intensity": ep.get("intensity", "mid"),
+                        "intensity": ep.get("intensity"),
                         "description": ep.get("description"),
                         "time_of_day": ep.get("time_of_day"),
                         "duration": ep.get("duration"),
@@ -4993,32 +4985,22 @@ def symptom_landscape():
         return jsonify({"error": str(e)}), 500
 
 
-# ── Treatment Response Analysis ──────────────────────────────────
+# ── Each Medicine, Before and Now ────────────────────────────────
 
 @app.route("/api/treatment-response")
 def treatment_response():
-    """Per-medication scorecard: lab effectiveness + tolerability + conversation guide."""
+    """For each medicine: the results before and now, and what was logged with it."""
     if not _passphrase and not _profile_data:
         return jsonify({"error": "No data loaded"}), 401
 
-    profile = _profile_data or {}
-
     try:
-        from src.analysis.treatment_response import TreatmentResponseAnalyzer
+        from src.report.treatment_response import compare
 
-        timeline = profile.get("clinical_timeline", {})
-        medications = timeline.get("medications", [])
-        labs = timeline.get("labs", [])
-        symptoms = timeline.get("symptoms", [])
-        genetics = timeline.get("genetics", [])
-
-        analyzer = TreatmentResponseAnalyzer()
-        result = analyzer.analyze(medications, labs, symptoms, genetics)
-        return jsonify(result)
+        return jsonify(compare((_profile_data or {}).get("clinical_timeline")))
 
     except Exception as e:
         logger.error("Treatment-response analysis failed (error_type=%s)", type(e).__name__)
-        return jsonify({"error": str(e)}), 500
+        return jsonify({"error": "This comparison isn't available"}), 500
 
 
 # ── Drug-Drug Interaction Timeline ───────────────────────────────
@@ -5210,10 +5192,12 @@ def _latest_unique_records(records, *, name_keys: tuple[str, ...], limit: int) -
     return selected
 
 
-def _current_flagged_labs(labs, limit: int) -> list[dict]:
-    """The newest result of each test, kept only when that result is flagged."""
-    records = [record for record in map(_coerce_record, labs or []) if record]
-    return [record for record in latest_results(records) if is_flagged(lab_flag(record))][:limit]
+def _current_flagged_labs(labs, limit: int, medications=()) -> list[dict]:
+    """The rows of the visit prep: each test's newest result that is marked or outside its range, what can't wait first."""
+    from src.analysis.visit_prep import VisitPrepGenerator
+
+    records = [[record for record in map(_coerce_record, entries or []) if record] for entries in (labs, medications)]
+    return VisitPrepGenerator()._flagged_labs(dict(zip(("labs", "medications"), records)))[:limit]
 
 
 def _call_local_assistant_model(
@@ -5332,20 +5316,11 @@ def _build_chat_profile_context(profile: dict) -> str:
     if meds:
         lines.append("Active medications: " + "; ".join(meds[:8]))
 
-    flagged_labs = _current_flagged_labs(timeline.get("labs", []), limit=8)
+    flagged_labs = _current_flagged_labs(timeline.get("labs", []), 8, timeline.get("medications"))
     if flagged_labs:
-        lab_bits = []
-        for item in flagged_labs:
-            name = _record_name(item, "test_name", "name")
-            flag = item.get("flag")
-            item_date = _record_date(item)
-            detail = f"{name} {lab_result_text(item)}".strip()
-            qualifiers = [part for part in (flag, item_date) if part]
-            if qualifiers:
-                detail = f"{detail} ({', '.join(str(part) for part in qualifiers)})"
-            lab_bits.append(detail)
-        if lab_bits:
-            lines.append("Flagged labs: " + "; ".join(lab_bits))
+        lines.append("Flagged labs: " + "; ".join(
+            f"{row['name']} {row['result']} ({', '.join(str(part) for part in (row['flag'], row['test_date']) if part)})"
+            for row in flagged_labs))
 
     symptoms = []
     for item in timeline.get("symptoms", []):
@@ -5460,18 +5435,17 @@ def _simple_chat_response(message: str) -> str:
 
     if "lab" in msg_lower or "test" in msg_lower:
         labs = timeline.get("labs", [])
-        flagged = _current_flagged_labs(labs, limit=5)
+        flagged = _current_flagged_labs(labs, 5, timeline.get("medications"))
         if flagged:
-            lab_list = ", ".join(
-                f"{l.get('test_name') or l.get('name', 'Unknown')} ({l.get('flag', '')})"
-                for l in flagged
-            )
-            return f"Your flagged lab results include: {lab_list}. Would you like to know more about any of these?"
+            lab_list = "; ".join(f"{row['name']} {row['result']} ({row['flag']})" for row in flagged)
+            urgent = next((f" {row['note']}" for row in flagged if row["note"]), "")
+            return (f"These newest lab results are marked in your records or outside a usual range: {lab_list}.{urgent} "
+                    "Would you like to know more about any of these?")
         # A missing flag is not a normal result: say only what the record says.
         if any(lab_has_result(_coerce_record(l)) for l in labs):
             return (
-                "None of your most recent lab results are marked high or low in your "
-                "records. Your doctor can tell you what they mean for you."
+                "None of your most recent lab results are marked high or low in your records, "
+                "or outside the range beside them. Your doctor can tell you what they mean for you."
             )
         return "I couldn't find lab results with recorded values in your records."
 

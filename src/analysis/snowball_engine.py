@@ -1,34 +1,38 @@
 """
-Snowball Differential Diagnostician
-====================================
+Snowball Differential
+=====================
 Clinical Intelligence Hub
 
-Graph-theory engine that starts from patient findings and "snowballs"
-outward to build ranked differential diagnoses. Returns a node/edge
-graph suitable for D3 force-directed visualization.
+Names the conditions that several findings in the records can go along with and that
+the records don't mention yet: a reason to ask the doctor, not a diagnosis.
 
 Algorithm:
-    1. Seed  - collect all patient findings (diagnoses, symptoms, labs, flags)
-    2. Match - for each known condition pattern, count matching findings
-    3. Expand - for high-scoring candidates, flag missing expected findings
-    4. Rank  - sort by match ratio weighted by severity
-    5. Return - graph JSON (nodes + edges + scores)
+    1. Seed  - list the entries of the records (diagnoses, symptoms, labs, scans)
+    2. Match - for each condition, find the entries that state one of its typical findings
+    3. Judge - worth asking about: three findings, each in an entry of its own, close enough in
+               time and not all of them everyday ones, and not named in the records already
+    4. Return - the conditions, each with the person's own lines, and the map that joins them
 """
 
 import re
-from collections import defaultdict
+from datetime import date, timedelta
 
+from src.analysis.ai_matcher import AIMatcher, meaning
+from src.analysis.diagnostic_engine.evidence_match import Evidence, LabNames, _day_text
 from src.analysis.imaging_findings import normalize_findings
-from src.analysis.text_match import mentions
+from src.analysis.med_lab_mapping import raised_by_dose
+from src.analysis.text_match import SOMETHING_ELSE, mentions, stated, stated_of_a_relative, tells_of_family
 from src.local_llm import call_local_text_model, parse_json_array_from_text
-
+from src.models import is_negated_status
+from src.standardization.record_categories import lab_has_result, lab_result_text
 
 # ---------------------------------------------------------------
 #  CONDITION KNOWLEDGE BASE
 # ---------------------------------------------------------------
 # Each condition defines:
 #   expected  - findings/symptoms/labs that support this diagnosis
-#   rules_out - findings that make this diagnosis unlikely
+#   rules_out - findings that make this diagnosis less likely. They are shown beside it and never
+#               take it off the list: an early head scan is normal in many strokes
 #   related   - commonly co-occurring conditions
 #   category  - organ system grouping
 #
@@ -39,11 +43,11 @@ CONDITION_DB = {
         "label": "Congestive Heart Failure",
         "category": "cardiac",
         "expected": [
-            "cardiomegaly", "ejection fraction", "BNP elevated",
+            "cardiomegaly", "ejection fraction reduced", "BNP elevated",
             "pulmonary edema", "pleural effusion", "peripheral edema",
             "shortness of breath", "dyspnea", "orthopnea",
-            "jugular venous distension", "S3 gallop", "fatigue",
-            "weight gain", "hepatomegaly",
+            "jugular venous distension", "S3 gallop", "fatigue", "weight gain",
+            "hepatomegaly",
         ],
         "rules_out": [
             "normal ejection fraction", "BNP normal",
@@ -59,7 +63,7 @@ CONDITION_DB = {
         "expected": [
             "chest pain", "angina", "ST depression", "ST elevation",
             "troponin elevated", "coronary stenosis", "atherosclerosis",
-            "exertional dyspnea", "diaphoresis", "left arm pain",
+            "exertional dyspnea", "dyspnea", "diaphoresis", "nausea", "left arm pain",
             "jaw pain", "EKG abnormal",
         ],
         "rules_out": [
@@ -237,10 +241,9 @@ CONDITION_DB = {
         "label": "Anemia",
         "category": "hematologic",
         "expected": [
-            "anemia", "hemoglobin low", "hematocrit low",
-            "fatigue", "pallor", "tachycardia", "dyspnea",
-            "iron deficiency", "B12 deficiency", "MCV low",
-            "MCV high", "reticulocyte count",
+            "anemia", "hemoglobin low", "hematocrit low", "fatigue", "pallor",
+            "tachycardia", "dyspnea", "iron deficiency", "B12 deficiency",
+            "MCV low", "MCV high",
         ],
         "rules_out": [
             "hemoglobin normal", "hematocrit normal",
@@ -269,10 +272,10 @@ CONDITION_DB = {
         "label": "Stroke / CVA",
         "category": "neurologic",
         "expected": [
-            "stroke", "CVA", "cerebrovascular accident",
-            "hemiparesis", "aphasia", "facial droop",
-            "acute infarct", "hemorrhage", "NIHSS",
-            "ataxia", "dysarthria", "visual field deficit",
+            "stroke", "CVA", "cerebrovascular accident", "hemiparesis",
+            "aphasia", "facial droop", "acute infarct",
+            "intracranial hemorrhage", "ataxia", "dysarthria",
+            "visual field deficit",
         ],
         "rules_out": [
             "normal MRI brain", "normal CT head",
@@ -286,10 +289,9 @@ CONDITION_DB = {
         "label": "Systemic Lupus Erythematosus",
         "category": "autoimmune",
         "expected": [
-            "lupus", "SLE", "ANA positive", "anti-dsDNA",
-            "malar rash", "butterfly rash", "photosensitivity",
-            "arthralgia", "pleuritis", "pericarditis",
-            "nephritis", "proteinuria", "leukopenia",
+            "lupus", "SLE", "ANA positive", "anti-dsDNA", "malar rash",
+            "butterfly rash", "photosensitivity", "joint pain", "pleuritis",
+            "pericarditis", "nephritis", "proteinuria", "leukopenia",
             "complement low", "C3 low", "C4 low",
         ],
         "rules_out": [
@@ -320,10 +322,9 @@ CONDITION_DB = {
         "label": "Sepsis",
         "category": "infectious",
         "expected": [
-            "sepsis", "bacteremia", "fever", "tachycardia",
-            "hypotension", "leukocytosis", "lactic acid elevated",
-            "blood culture positive", "altered mental status",
-            "organ dysfunction", "procalcitonin elevated",
+            "sepsis", "bacteremia", "fever", "tachycardia", "hypotension",
+            "leukocytosis", "lactic acid elevated", "blood culture positive",
+            "altered mental status", "procalcitonin elevated",
         ],
         "rules_out": [
             "afebrile", "hemodynamically stable",
@@ -374,9 +375,9 @@ CONDITION_DB = {
         "category": "autoimmune",
         "expected": [
             "sjogren", "dry eyes", "dry mouth", "xerostomia",
-            "keratoconjunctivitis sicca", "ANA positive",
-            "anti-SSA", "anti-SSB", "Ro antibody", "La antibody",
-            "parotid swelling", "fatigue", "arthralgia",
+            "keratoconjunctivitis sicca", "ANA positive", "anti-SSA",
+            "anti-SSB", "Ro antibody", "La antibody", "parotid swelling",
+            "fatigue", "joint pain",
         ],
         "rules_out": ["ANA negative", "anti-SSA negative"],
         "related": ["lupus", "rheumatoid_arthritis"],
@@ -400,7 +401,7 @@ CONDITION_DB = {
             "MCAS", "mast cell", "tryptase elevated", "flushing",
             "urticaria", "hives", "anaphylaxis", "abdominal pain",
             "diarrhea", "tachycardia", "hypotension", "brain fog",
-            "histamine intolerance",
+            "histamine intolerance", "angioedema", "wheezing", "dyspnea",
         ],
         "rules_out": ["tryptase normal"],
         "related": ["postural_orthostatic_tachycardia", "ehlers_danlos"],
@@ -422,9 +423,8 @@ CONDITION_DB = {
         "category": "musculoskeletal",
         "expected": [
             "ehlers danlos", "EDS", "hypermobility", "joint laxity",
-            "beighton score", "skin hyperextensibility", "easy bruising",
-            "joint subluxation", "chronic pain", "fatigue",
-            "gastrointestinal dysfunction",
+            "skin hyperextensibility", "easy bruising", "joint subluxation",
+            "chronic pain", "fatigue",
         ],
         "rules_out": [],
         "related": ["postural_orthostatic_tachycardia", "mast_cell_activation"],
@@ -531,8 +531,7 @@ CONDITION_DB = {
         "category": "hepatic",
         "expected": [
             "wilson", "ceruloplasmin low", "copper elevated",
-            "Kayser-Fleischer rings", "liver disease",
-            "neuropsychiatric symptoms", "tremor", "dysarthria",
+            "Kayser-Fleischer rings", "liver disease", "tremor", "dysarthria",
             "hepatitis", "cirrhosis", "hemolytic anemia",
         ],
         "rules_out": ["ceruloplasmin normal", "copper normal"],
@@ -623,7 +622,7 @@ CONDITION_DB = {
     },
     "depression": {
         "label": "Major Depression",
-        "category": "neurologic",
+        "category": "psychiatric",
         "expected": [
             "depression", "depressed mood", "anhedonia",
             "insomnia", "hypersomnia", "weight change",
@@ -652,8 +651,9 @@ CONDITION_DB = {
         "category": "oncologic",
         "expected": [
             "breast mass", "breast lump", "mammogram abnormal",
-            "breast biopsy", "BRCA positive", "axillary lymphadenopathy",
-            "nipple discharge", "skin retraction", "peau d'orange",
+            "breast biopsy positive", "BRCA positive",
+            "axillary lymphadenopathy", "nipple discharge", "skin retraction",
+            "peau d'orange",
         ],
         "rules_out": ["benign breast biopsy", "mammogram normal"],
         "related": ["ovarian_cancer"],
@@ -675,8 +675,7 @@ CONDITION_DB = {
         "expected": [
             "colorectal cancer", "colon cancer", "rectal mass",
             "rectal bleeding", "CEA elevated", "iron deficiency anemia",
-            "change in bowel habits", "weight loss", "colonoscopy polyp",
-            "adenocarcinoma",
+            "change in bowel habits", "weight loss", "colon polyp",
         ],
         "rules_out": ["normal colonoscopy", "CEA normal"],
         "related": ["ibd", "anemia"],
@@ -707,9 +706,9 @@ CONDITION_DB = {
         "label": "Lymphoma",
         "category": "oncologic",
         "expected": [
-            "lymphoma", "lymphadenopathy", "night sweats",
-            "weight loss", "fever", "B symptoms", "splenomegaly",
-            "LDH elevated", "PET avid nodes", "Reed-Sternberg cells",
+            "lymphoma", "lymphadenopathy", "night sweats", "weight loss",
+            "fever", "splenomegaly", "LDH elevated", "PET avid nodes",
+            "Reed-Sternberg cells",
         ],
         "rules_out": ["benign lymph node biopsy"],
         "related": ["anemia", "sepsis"],
@@ -718,10 +717,10 @@ CONDITION_DB = {
         "label": "Leukemia",
         "category": "oncologic",
         "expected": [
-            "leukemia", "WBC markedly elevated", "blast cells",
-            "pancytopenia", "bone marrow biopsy", "splenomegaly",
-            "fatigue", "easy bruising", "recurrent infections",
-            "Philadelphia chromosome", "flow cytometry abnormal",
+            "leukemia", "WBC elevated", "blast cells", "pancytopenia",
+            "bone marrow biopsy abnormal", "splenomegaly", "fatigue",
+            "easy bruising", "recurrent infections", "Philadelphia chromosome",
+            "flow cytometry abnormal",
         ],
         "rules_out": ["normal bone marrow biopsy"],
         "related": ["anemia", "sepsis"],
@@ -744,8 +743,7 @@ CONDITION_DB = {
         "expected": [
             "melanoma", "atypical mole", "asymmetric lesion",
             "irregular borders", "color variation", "diameter >6mm",
-            "sentinel lymph node positive", "Breslow depth",
-            "skin biopsy melanoma", "LDH elevated",
+            "sentinel lymph node positive", "Breslow depth", "LDH elevated",
         ],
         "rules_out": ["benign skin biopsy"],
         "related": [],
@@ -755,8 +753,7 @@ CONDITION_DB = {
         "category": "oncologic",
         "expected": [
             "thyroid cancer", "thyroid nodule", "FNA suspicious",
-            "papillary carcinoma", "thyroglobulin elevated",
-            "RAI uptake", "cervical lymphadenopathy", "hoarseness",
+            "thyroglobulin elevated", "cervical lymphadenopathy", "hoarseness",
             "calcitonin elevated",
         ],
         "rules_out": ["benign FNA", "benign thyroid nodule"],
@@ -829,7 +826,7 @@ CONDITION_DB = {
         "expected": [
             "epilepsy", "seizure", "convulsion", "EEG abnormal",
             "epileptiform discharges", "tonic-clonic", "absence seizure",
-            "postictal state", "aura", "anticonvulsant",
+            "postictal state", "aura",
         ],
         "rules_out": ["normal EEG", "single provoked seizure"],
         "related": ["stroke"],
@@ -839,8 +836,8 @@ CONDITION_DB = {
         "category": "neurologic",
         "expected": [
             "migraine", "unilateral headache", "pulsating headache",
-            "photophobia", "phonophobia", "nausea with headache",
-            "aura", "visual disturbance", "triptan responsive",
+            "photophobia", "phonophobia", "nausea with headache", "aura",
+            "visual disturbance",
         ],
         "rules_out": ["normal MRI brain", "thunderclap headache"],
         "related": ["depression"],
@@ -877,7 +874,7 @@ CONDITION_DB = {
         "expected": [
             "pericarditis", "pleuritic chest pain", "friction rub",
             "diffuse ST elevation", "PR depression", "pericardial effusion",
-            "tamponade", "Beck triad", "troponin mildly elevated",
+            "tamponade", "Beck triad", "troponin elevated",
         ],
         "rules_out": ["normal echocardiogram"],
         "related": ["lupus"],
@@ -888,7 +885,7 @@ CONDITION_DB = {
         "expected": [
             "endocarditis", "vegetation", "blood culture positive",
             "new murmur", "fever", "Osler nodes", "Janeway lesions",
-            "splinter hemorrhages", "embolic phenomena", "Duke criteria",
+            "splinter hemorrhages",
         ],
         "rules_out": ["negative blood cultures", "normal echocardiogram"],
         "related": ["sepsis"],
@@ -897,9 +894,8 @@ CONDITION_DB = {
         "label": "Cardiomyopathy",
         "category": "cardiac",
         "expected": [
-            "cardiomyopathy", "dilated cardiomyopathy", "hypertrophic",
-            "ejection fraction reduced", "ventricular dilation",
-            "heart failure", "arrhythmia", "dyspnea",
+            "cardiomyopathy", "ejection fraction reduced",
+            "ventricular dilation", "heart failure", "arrhythmia", "dyspnea",
             "BNP elevated", "cardiac MRI abnormal",
         ],
         "rules_out": ["normal echocardiogram", "normal ejection fraction"],
@@ -936,9 +932,9 @@ CONDITION_DB = {
         "category": "autoimmune",
         "expected": [
             "sarcoidosis", "bilateral hilar lymphadenopathy",
-            "non-caseating granulomas", "ACE elevated",
-            "erythema nodosum", "uveitis", "hypercalcemia",
-            "pulmonary infiltrates", "fatigue", "arthralgia",
+            "non-caseating granulomas", "ACE elevated", "erythema nodosum",
+            "uveitis", "hypercalcemia", "pulmonary infiltrates", "fatigue",
+            "joint pain",
         ],
         "rules_out": ["caseating granulomas", "positive AFB"],
         "related": ["hypercalcemia", "pulmonary_fibrosis"],
@@ -959,8 +955,7 @@ CONDITION_DB = {
         "label": "Pulmonary Hypertension",
         "category": "pulmonary",
         "expected": [
-            "pulmonary hypertension", "PASP elevated",
-            "right heart catheterization elevated", "dyspnea on exertion",
+            "pulmonary hypertension", "PASP elevated", "dyspnea on exertion",
             "right ventricular hypertrophy", "tricuspid regurgitation",
             "peripheral edema", "BNP elevated", "exercise intolerance",
         ],
@@ -985,9 +980,9 @@ CONDITION_DB = {
         "label": "Kidney Stones",
         "category": "renal",
         "expected": [
-            "kidney stone", "nephrolithiasis", "renal calculus",
-            "flank pain", "hematuria", "hydronephrosis",
-            "ureteral obstruction", "colicky pain", "CT stone",
+            "kidney stone", "nephrolithiasis", "renal calculus", "flank pain",
+            "hematuria", "hydronephrosis", "ureteral obstruction",
+            "colicky pain",
         ],
         "rules_out": ["no hydronephrosis", "no stone on CT"],
         "related": ["gout", "renal_insufficiency"],
@@ -997,8 +992,8 @@ CONDITION_DB = {
         "category": "renal",
         "expected": [
             "polycystic kidney", "PKD", "bilateral renal cysts",
-            "enlarged kidneys", "flank pain", "hematuria",
-            "hypertension", "family history PKD", "liver cysts",
+            "enlarged kidneys", "flank pain", "hematuria", "hypertension",
+            "liver cysts",
         ],
         "rules_out": ["normal renal ultrasound"],
         "related": ["renal_insufficiency", "hypertension"],
@@ -1034,10 +1029,9 @@ CONDITION_DB = {
         "label": "ANCA Vasculitis",
         "category": "autoimmune",
         "expected": [
-            "vasculitis", "ANCA positive", "c-ANCA", "p-ANCA",
-            "granulomatosis polyangiitis", "Wegener",
-            "sinusitis", "pulmonary hemorrhage", "glomerulonephritis",
-            "skin purpura", "mononeuritis multiplex",
+            "vasculitis", "ANCA positive", "c-ANCA", "p-ANCA", "sinusitis",
+            "pulmonary hemorrhage", "glomerulonephritis", "skin purpura",
+            "mononeuritis multiplex",
         ],
         "rules_out": ["ANCA negative"],
         "related": ["renal_insufficiency"],
@@ -1046,9 +1040,8 @@ CONDITION_DB = {
         "label": "Behcet's Disease",
         "category": "autoimmune",
         "expected": [
-            "behcet", "oral ulcers", "genital ulcers",
-            "uveitis", "pathergy", "skin lesions",
-            "arthritis", "deep vein thrombosis", "CNS involvement",
+            "behcet", "oral ulcers", "genital ulcers", "uveitis", "pathergy",
+            "erythema nodosum", "arthritis", "deep vein thrombosis",
         ],
         "rules_out": [],
         "related": ["deep_vein_thrombosis", "lupus"],
@@ -1085,7 +1078,7 @@ CONDITION_DB = {
         "expected": [
             "TTP", "thrombocytopenia", "microangiopathic hemolytic anemia",
             "schistocytes", "LDH elevated", "renal impairment",
-            "neurologic changes", "fever", "ADAMTS13 deficient",
+            "altered mental status", "fever", "ADAMTS13 deficient",
         ],
         "rules_out": ["ADAMTS13 normal", "no schistocytes"],
         "related": ["anemia", "renal_insufficiency"],
@@ -1096,7 +1089,7 @@ CONDITION_DB = {
         "expected": [
             "hemophilia", "factor VIII deficiency", "factor IX deficiency",
             "prolonged PTT", "hemarthrosis", "easy bruising",
-            "bleeding episodes", "family history bleeding disorder",
+            "bleeding episodes",
         ],
         "rules_out": ["normal PTT", "normal factor levels"],
         "related": ["deep_vein_thrombosis"],
@@ -1108,9 +1101,9 @@ CONDITION_DB = {
         "label": "HIV / AIDS",
         "category": "infectious",
         "expected": [
-            "HIV", "AIDS", "CD4 low", "viral load detectable",
-            "opportunistic infection", "weight loss", "lymphadenopathy",
-            "oral candidiasis", "Kaposi sarcoma", "PCP pneumonia",
+            "HIV", "AIDS", "CD4 low", "viral load detectable", "weight loss",
+            "lymphadenopathy", "oral candidiasis", "Kaposi sarcoma",
+            "PCP pneumonia",
         ],
         "rules_out": ["HIV negative", "undetectable viral load"],
         "related": ["tuberculosis", "lymphoma"],
@@ -1120,8 +1113,7 @@ CONDITION_DB = {
         "category": "infectious",
         "expected": [
             "hepatitis B", "HBsAg positive", "HBV DNA detectable",
-            "ALT elevated", "AST elevated", "jaundice",
-            "cirrhosis", "hepatocellular carcinoma risk",
+            "ALT elevated", "AST elevated", "jaundice", "cirrhosis",
         ],
         "rules_out": ["HBsAg negative", "HBV DNA undetectable"],
         "related": ["cirrhosis"],
@@ -1131,8 +1123,7 @@ CONDITION_DB = {
         "category": "infectious",
         "expected": [
             "hepatitis C", "HCV antibody positive", "HCV RNA detectable",
-            "ALT elevated", "cirrhosis", "cryoglobulinemia",
-            "liver fibrosis", "genotype",
+            "ALT elevated", "cirrhosis", "cryoglobulinemia", "liver fibrosis",
         ],
         "rules_out": ["HCV antibody negative", "HCV RNA undetectable"],
         "related": ["cirrhosis"],
@@ -1141,10 +1132,9 @@ CONDITION_DB = {
         "label": "Lyme Disease",
         "category": "infectious",
         "expected": [
-            "lyme disease", "erythema migrans", "bull's eye rash",
-            "tick bite", "arthritis", "facial palsy",
-            "Lyme antibody positive", "Western blot positive",
-            "fatigue", "myalgia",
+            "lyme disease", "erythema migrans", "bull's eye rash", "tick bite",
+            "arthritis", "facial palsy", "Lyme antibody positive",
+            "Western blot positive", "fatigue", "muscle pain",
         ],
         "rules_out": ["Lyme antibody negative"],
         "related": ["rheumatoid_arthritis", "fibromyalgia"],
@@ -1156,9 +1146,8 @@ CONDITION_DB = {
         "label": "Diverticulitis",
         "category": "gastrointestinal",
         "expected": [
-            "diverticulitis", "left lower quadrant pain",
-            "CT diverticulitis", "fever", "leukocytosis",
-            "pericolic fat stranding", "diverticulosis",
+            "diverticulitis", "left lower quadrant pain", "fever",
+            "leukocytosis", "pericolic fat stranding", "diverticulosis",
             "change in bowel habits",
         ],
         "rules_out": ["normal CT abdomen"],
@@ -1206,8 +1195,7 @@ CONDITION_DB = {
         "category": "endocrine",
         "expected": [
             "hyperparathyroidism", "calcium elevated", "PTH elevated",
-            "kidney stones", "bone pain", "osteoporosis",
-            "abdominal pain", "psychiatric symptoms",
+            "kidney stones", "bone pain", "osteoporosis", "abdominal pain",
             "parathyroid adenoma",
         ],
         "rules_out": ["calcium normal", "PTH normal"],
@@ -1256,8 +1244,8 @@ CONDITION_DB = {
         "category": "musculoskeletal",
         "expected": [
             "osteoarthritis", "joint space narrowing", "osteophytes",
-            "crepitus", "morning stiffness <30 min", "joint pain",
-            "Heberden nodes", "Bouchard nodes", "weight bearing pain",
+            "crepitus", "morning stiffness", "joint pain", "Heberden nodes",
+            "Bouchard nodes", "weight bearing pain",
         ],
         "rules_out": ["RF positive", "inflammatory markers elevated"],
         "related": ["obesity"],
@@ -1266,10 +1254,9 @@ CONDITION_DB = {
         "label": "Polymyalgia Rheumatica",
         "category": "musculoskeletal",
         "expected": [
-            "polymyalgia rheumatica", "shoulder girdle pain",
-            "hip girdle pain", "morning stiffness >1 hour",
-            "ESR markedly elevated", "CRP elevated",
-            "age >50", "rapid response to steroids",
+            "polymyalgia rheumatica", "shoulder girdle pain", "hip girdle pain",
+            "morning stiffness", "ESR elevated", "CRP elevated", "age >50",
+            "rapid response to steroids",
         ],
         "rules_out": ["ESR normal", "age <50"],
         "related": ["giant_cell_arteritis"],
@@ -1278,9 +1265,8 @@ CONDITION_DB = {
         "label": "Giant Cell Arteritis",
         "category": "vascular",
         "expected": [
-            "giant cell arteritis", "temporal arteritis",
-            "temporal headache", "jaw claudication",
-            "visual loss", "ESR markedly elevated",
+            "giant cell arteritis", "temporal arteritis", "temporal headache",
+            "jaw claudication", "visual loss", "ESR elevated",
             "temporal artery biopsy positive", "scalp tenderness",
         ],
         "rules_out": ["ESR normal", "negative temporal biopsy"],
@@ -1293,9 +1279,9 @@ CONDITION_DB = {
         "label": "Bipolar Disorder",
         "category": "psychiatric",
         "expected": [
-            "bipolar", "mania", "hypomania", "mood episodes",
-            "grandiosity", "decreased sleep", "pressured speech",
-            "racing thoughts", "depressive episodes", "mood stabilizer",
+            "bipolar", "mania", "hypomania", "mood episodes", "grandiosity",
+            "decreased sleep", "pressured speech", "racing thoughts",
+            "depressive episodes",
         ],
         "rules_out": [],
         "related": ["depression"],
@@ -1331,9 +1317,8 @@ CONDITION_DB = {
         "category": "genetic",
         "expected": [
             "porphyria", "porphobilinogen elevated", "ALA elevated",
-            "abdominal pain", "neuropathy", "psychiatric symptoms",
-            "photosensitivity", "blistering skin",
-            "dark urine", "port-wine urine",
+            "abdominal pain", "neuropathy", "photosensitivity",
+            "blistering skin", "dark urine", "port-wine urine",
         ],
         "rules_out": ["porphyrins normal"],
         "related": [],
@@ -1365,9 +1350,8 @@ CONDITION_DB = {
         "label": "Systemic Mastocytosis",
         "category": "hematologic",
         "expected": [
-            "mastocytosis", "tryptase markedly elevated",
-            "urticaria pigmentosa", "mast cell infiltration",
-            "anaphylaxis", "bone marrow mast cells",
+            "mastocytosis", "tryptase elevated", "urticaria pigmentosa",
+            "mast cell infiltration", "anaphylaxis", "bone marrow mast cells",
             "KIT D816V mutation", "hepatosplenomegaly",
         ],
         "rules_out": ["tryptase normal", "no mast cell infiltration"],
@@ -1406,35 +1390,209 @@ CATEGORY_COLORS = {
     "other": "#95a5a6",
 }
 
+# A condition is worth asking about from this many findings on, each in an entry of its own,
+# and only when one of them is not an everyday one. Both rules are the app's own: no doctor
+# has checked them.
+ENOUGH_FINDINGS = 3
+
+# So many people have these, for so many reasons, that they point at nothing by themselves.
+EVERYDAY = {meaning(finding) for finding in (
+    "fatigue", "weakness", "muscle weakness", "fever", "weight gain", "weight loss", "weight change",
+    "headache", "migraine", "nausea with headache", "dizziness", "lightheadedness", "ataxia", "visual disturbance",
+    "back pain", "joint pain", "arthralgia", "muscle pain", "myalgia", "muscle tension", "chronic pain",
+    "numbness", "tingling", "cough", "sore throat", "dyspnea", "palpitations", "tachycardia", "diaphoresis", "polyuria",
+    "abdominal pain", "nausea", "vomiting", "heartburn", "bloating", "diarrhea", "constipation",
+    "insomnia", "sleep disturbance", "decreased sleep", "restlessness", "brain fog",
+    "difficulty concentrating", "poor concentration", "anxiety", "depression",
+    "dry skin", "dry eyes", "dry mouth",
+    "hypertension", "obesity", "diabetes", "hyperglycemia", "glucose elevated", "hyperlipidemia",
+    "CRP elevated", "ESR elevated", "WBC elevated", "recurrent infections",
+)}
+
+# Conditions whose findings can be an emergency: "ask at your next visit" would be the wrong advice.
+# 911 or the emergency room: CDC on stroke, heart attack, a first seizure, sepsis and hemolytic uremic
+# syndrome; MedlinePlus on lung clots, aortic dissection, meningitis, Guillain-Barre and anaphylaxis; Cleveland Clinic on
+# TTP. A doctor at once: NHLBI on leg clots; NIDDK on pancreatitis and gallbladder attacks; MedlinePlus on
+# endocarditis, pericarditis, diverticulitis, pneumonia, heart failure, atrial fibrillation, bleeding ulcers,
+# asthma and myasthenia gravis; RNIB on giant cell arteritis. SAMHSA: 988.
+_NEW = "If any of this is new or came on suddenly, don't wait for an appointment. "
+RIGHT_AWAY = {
+    **dict.fromkeys(("stroke", "coronary_artery_disease", "pulmonary_embolism", "aortic_dissection", "sepsis",
+                     "meningitis", "epilepsy", "guillain_barre", "ttp", "hemolytic_uremic_syndrome",
+                     "mast_cell_activation"),
+                    _NEW + "Call 911."),
+    **dict.fromkeys(("deep_vein_thrombosis", "giant_cell_arteritis", "endocarditis", "pericarditis", "pancreatitis",
+                     "cholecystitis", "diverticulitis", "pneumonia", "congestive_heart_failure",
+                     "atrial_fibrillation", "peptic_ulcer", "asthma", "myasthenia_gravis"),
+                    _NEW + "Call a doctor the same day, or 911 if it is severe."),
+    **dict.fromkeys(("depression", "bipolar_disorder"),
+                    "If you think about harming yourself, call or text 988 now, at any hour."),
+}
+
+# These come on within days or weeks, so their findings have to lie close together: a drooping face in 2016
+# and slurred speech in 2020 are no stroke. The others last, but the symptom log counts one year for them.
+SUDDEN = {"stroke", "pulmonary_embolism", "aortic_dissection", "sepsis", "meningitis", "guillain_barre", "ttp",
+          "hemolytic_uremic_syndrome", "deep_vein_thrombosis", "giant_cell_arteritis", "endocarditis", "pericarditis",
+          "pancreatitis", "cholecystitis", "diverticulitis", "pneumonia"}
+_CLOSE, _ONE_YEAR = timedelta(days=90), timedelta(days=365)
+
+# A diagnosis with one of these names, or with a word of ai_matcher's list for the condition,
+# leaves nothing to ask: the records know the condition, a kind of it, or what it comes from.
+ALSO_CALLED = {
+    "addison_disease": ("adrenal insufficiency", "adrenocortical insufficiency"),
+    "als": ("motor neuron disease",),
+    "anemia": ("anaemia",),
+    "ankylosing_spondylitis": ("axial spondyloarthritis",),
+    "antiphospholipid_syndrome": ("aps",),
+    "aortic_dissection": ("dissection of aorta",),
+    "bipolar_disorder": ("bipolar",),
+    "celiac_disease": ("gluten enteropathy", "gluten-sensitive enteropathy"),
+    "breast_cancer": ("idc", "ilc", "dcis"),
+    "colorectal_cancer": ("colon cancer", "rectal cancer", "rectum cancer", "rectosigmoid cancer", "cecum cancer",
+                          "bowel cancer"),
+    "copd": ("chronic obstructive lung disease",),
+    "coronary_artery_disease": ("myocardial infarction", "coronary atherosclerosis", "coronary stent", "coronary bypass",
+                                "cabg", "pci", "acute coronary syndrome", "angina pectoris"),
+    "cushing_syndrome": ("cushing disease", "cushings disease", "hypercortisolism"),
+    "dementia": ("alzheimer disease", "neurocognitive disorder"),
+    "depression": ("depressive disorder", "mdd"),
+    "dermatomyositis": ("dermatopolymyositis",),
+    "diabetes_type_2": ("diabetes", "t1dm", "type 1 dm", "type 2 dm", "type i dm", "type ii dm", "niddm", "iddm"),
+    "ehlers_danlos": ("ehlers-danlos", "eds", "heds"),
+    "guillain_barre": ("gbs", "acute inflammatory demyelinating polyneuropathy"),
+    "hemolytic_uremic_syndrome": ("hemolytic-uremic syndrome",),
+    "hemophilia": ("factor viii deficiency", "factor ix deficiency"),
+    "hepatitis_b": ("hbv",),
+    "hepatitis_c": ("hcv",),
+    "hypertension": ("hypertensive",),
+    "hyperthyroidism": ("thyrotoxicosis",),
+    "hypothyroidism": ("autoimmune thyroiditis",),
+    "leukemia": ("cll", "cml", "aml"),
+    "lung_cancer": ("bronchus cancer", "nsclc", "sclc"),
+    "lymphoma": ("hodgkin disease", "hodgkins disease"),
+    "marfan_syndrome": ("marfans syndrome",),
+    "multiple_myeloma": ("myeloma",),
+    "multiple_sclerosis": ("relapsing-remitting ms", "relapsing remitting ms", "progressive ms", "rrms", "ppms", "spms"),
+    "nephrolithiasis": ("calculus of kidney", "calculus of ureter"),
+    "osteoarthritis": ("degenerative joint disease", "djd", "arthrosis"),
+    "pancreatic_cancer": ("pancreas cancer",),
+    "parkinsons_disease": ("parkinson disease", "parkinsonism"),
+    "peptic_ulcer": ("gastric ulcer", "duodenal ulcer", "stomach ulcer"),
+    "pneumonia": ("bronchopneumonia",),
+    "polycystic_kidney": ("polycystic kidney", "adpkd"),
+    "polymyalgia_rheumatica": ("pmr",),
+    "postural_orthostatic_tachycardia": ("postural tachycardia syndrome",),
+    "prostate_cancer": ("prostatic cancer",),
+    "psoriatic_arthritis": ("psoriatic arthropathy",),
+    "pulmonary_fibrosis": ("interstitial lung disease", "interstitial pulmonary disease", "ipf"),
+    "pulmonary_hypertension": ("pah",),
+    "renal_insufficiency": ("chronic renal disease", "chronic renal failure", "chronic kidney failure",
+                            "end stage renal disease", "end-stage renal disease", "end stage kidney disease",
+                            "end-stage kidney disease", "esrd", "eskd", "kidney failure", "renal failure",
+                            "kidney transplant", "renal transplant", "dialysis"),
+    "scleroderma": ("crest syndrome",),
+    "sickle_cell": ("sickle-cell disease", "sickle cell anemia", "sickle-cell anemia", "hb-ss disease"),
+    "sjogren_syndrome": ("sicca syndrome",),
+    "sleep_apnea": ("sleep apnoea", "sleep disordered breathing", "sleep-disordered breathing"),
+    "vasculitis_anca": ("granulomatosis with polyangiitis", "wegeners granulomatosis", "wegener granulomatosis",
+                        "microscopic polyangiitis"),
+    "vitamin_d_deficiency": ("vitamin d insufficiency", "hypovitaminosis d"),
+    "wilson_disease": ("hepatolenticular degeneration",),
+}
+
+# How lists of diagnoses say "cancer", and the words after which they speak of something else.
+_CANCER = re.compile(r"\bmalignant\W+(?:\w+\W+)?neoplasm\b|\b(?:adeno)?carcinoma\b|(?<![-\w])ca(?![-\w])")
+_AND = re.compile(r"\b(?:and|with|due to|secondary to)\b|[;/]")
+
+
+def _is_called(diagnosis: str, name: str) -> bool:
+    """True when a diagnosis gives a condition this name, with a few words between or in another
+    order: "Nonrheumatic aortic (valve) stenosis", "Diabetes mellitus, type 2"."""
+    wanted = re.findall(r"[\w-]+", name)
+    for part in _AND.split(diagnosis):
+        words = re.findall(r"[\w-]+", part)
+        reach = len(words) if "cancer" in wanted else len(wanted) + 3
+        if any(all(mentions(" ".join(words[at:at + reach]), word) for word in wanted) for at in range(len(words))):
+            return True
+    return False
+
+
+# Medicines that count as "NSAID use".
+_NSAIDS = ("ibuprofen", "advil", "motrin", "naproxen", "aleve", "diclofenac", "meloxicam", "celecoxib", "celebrex",
+           "ketorolac", "indomethacin", "etodolac", "nabumetone", "aspirin")
+_OVER = ("discontinued", "stopped", "completed")
+
+# Conditions only one sex can have.
+_ONE_SEX = {"pcos": "f", "prostate_cancer": "m"}
+
+# Where the records name a condition: what a doctor wrote, what a medicine is for, and what the person calls a symptom.
+_MENTIONS = {"diagnosis", "imaging", "symptom", "doctor_claim", "reason"}
+
+# "Encounter for screening for malignant neoplasm of prostate", "Need for hepatitis B vaccination"
+_NOT_HAD = re.compile(r"\b(?:screening|vaccin\w*|immuni[sz]ation|prevent\w*|prophyla\w+)\b", re.I)
+
+_PAST = re.compile(r"\b(resolved|inactive|historical|remission)\b", re.I)
+
 # Most table-unknown condition terms sent to the local model for synonyms
 # in one analysis. They all go in a single call, strongest candidates
 # first; the top five candidates on the demo profile hold 25 to 36 of them.
 MAX_SYNONYM_TERMS = 40
 
 
-class SnowballEngine:
-    """
-    Graph-theory differential diagnosis engine.
+# The printout and the page say it in the same words.
+ABOUT = (
+    "Conditions that at least three separate findings in your records can go along with, and that "
+    "your records don't list as yours. That is a reason to ask, not a diagnosis. The list of typical "
+    "findings is this app's own, and no doctor has checked it."
+)
+NOTHING_TO_ASK = (
+    "This app's list holds no further condition that enough of your findings go along with. "
+    "That is no all-clear."
+)
 
-    Builds a network of patient findings -> candidate conditions,
-    scored by how many expected findings match. Designed for
-    visualization as a D3 force-directed graph.
-    """
+# Always shown: a line about 911 beside some conditions must not make its absence an all-clear.
+NO_WATCH = (
+    "This app doesn't watch for emergencies. If something is sudden or severe, call 911. "
+    "If you think about harming yourself, call or text 988, at any hour."
+)
+
+
+def _left_out_text(left_out: dict) -> str:
+    parts = [text for count, text in (
+        (left_out["mentioned"], f"{left_out['mentioned']} that your records already mention"),
+        (left_out["few"], f"{left_out['few']} that fewer than three of your findings go along with, "
+                          "or only everyday ones such as tiredness or high blood pressure"),
+    ) if count]
+    return f"Conditions left out: {'; '.join(parts)}."
+
+
+def _listed(words: list) -> str:
+    """"obesity, fatigue and nocturia"."""
+    shown = words[:6] + ([f"{len(words) - 6} more"] if len(words) > 6 else [])
+    return " and ".join(filter(None, (", ".join(shown[:-1]), shown[-1])))
+
+
+def _days(*values) -> frozenset:
+    """The days among these dates; nothing for one the records don't give."""
+    found = set()
+    for value in values:
+        try:
+            found.add(date.fromisoformat(str(value)[:10]))
+        except ValueError:
+            pass
+    return frozenset(found)
+
+
+class SnowballEngine:
+    """Finds the conditions several entries of the records can go along with."""
 
     def __init__(self, api_key: str = None, demographics: dict = None):
         self.condition_db = CONDITION_DB
         self._demographics = demographics or {}
-        self._matcher = None
+        self._matcher = AIMatcher(api_key=api_key)
         # Set when a local-model call gets no answer (Ollama down, model not
         # installed); the model isn't tried again during this analysis.
         self._local_model_down = False
-
-        # Initialize AI matcher if available
-        try:
-            from src.analysis.ai_matcher import AIMatcher
-            self._matcher = AIMatcher(api_key=api_key)
-        except ImportError:
-            pass
 
     def analyze(self, patient_data: dict) -> dict:
         """
@@ -1442,357 +1600,336 @@ class SnowballEngine:
 
         Args:
             patient_data: dict with keys like 'diagnoses', 'medications',
-                         'labs', 'flags', 'findings' - each a list of
+                         'labs', 'findings' - each a list of
                          dicts with at least a 'text' or 'name' field.
 
         Returns:
-            dict with 'nodes' and 'edges' for D3 force graph,
-            plus 'ranked_conditions' sorted by confidence.
+            dict with 'nodes' and 'edges' for the map, 'ranked_conditions' (those with a
+            match, the ones worth asking about first), 'left_out', how many conditions of the
+            list are not worth asking about and why, and the sentences around them.
         """
-        # Step 1: Seed - collect all patient text into a searchable corpus
         corpus = self._build_corpus(patient_data)
+        scored = {
+            cond_id: self._score_condition(cond_id, cond, corpus)
+            for cond_id, cond in self.condition_db.items() if self._can_have(cond_id)
+        }
 
-        # Step 2: Match - score each condition against corpus
-        scored = {}
-        for cond_id, cond in self.condition_db.items():
-            result = self._score_condition(cond_id, cond, corpus)
-            if result["matched_count"] > 0:
-                scored[cond_id] = result
+        # Synonyms: one local-model call for the terms that could still change
+        # these results, then their conditions are looked at again.
+        scored.update(self._rescore_with_model_synonyms(
+            {cond_id: result for cond_id, result in scored.items() if result["matched"]}, corpus))
 
-        # Step 2a: Synonyms — one local-model call for the terms that could
-        # still change these scores, then score their conditions again
-        if self._matcher:
-            scored.update(self._rescore_with_model_synonyms(scored, corpus))
+        rest = [result for result in scored.values() if not result["worth_asking"]]
+        mentioned = sum(result["named"] for result in rest)
+        left_out = {"mentioned": mentioned, "few": len(rest) - mentioned}
 
-        # Step 2b: Demographic weighting — adjust confidence by age/sex
-        if self._matcher and self._demographics:
-            age = self._demographics.get("age")
-            sex = self._demographics.get("sex")
-            if age or sex:
-                for cond_id, result in scored.items():
-                    weight = self._matcher.assess_demographic_weight(
-                        cond_id, age=age, sex=sex
-                    )
-                    if weight != 1.0:
-                        result["confidence"] = round(
-                            result["confidence"] * weight, 3
-                        )
-                        result["demographic_weight"] = round(weight, 2)
+        scored = {cond_id: result for cond_id, result in scored.items() if result["matched"]}
+        if not self._local_model_down:
+            scored.update(self._discover_conditions(corpus, scored))
 
-        # Step 2c: LLM Discovery — find conditions not in curated DB
-        if self._matcher and not self._local_model_down:
-            discovered = self._discover_conditions(corpus, scored)
-            if discovered:
-                # Apply demographic weighting to discovered conditions too
-                if self._demographics:
-                    age = self._demographics.get("age")
-                    sex = self._demographics.get("sex")
-                    if age or sex:
-                        for cond_id, result in discovered.items():
-                            weight = self._matcher.assess_demographic_weight(
-                                cond_id, age=age, sex=sex
-                            )
-                            if weight != 1.0:
-                                result["confidence"] = round(
-                                    result["confidence"] * weight, 3
-                                )
-                                result["demographic_weight"] = round(weight, 2)
-                scored.update(discovered)
+        ranked = sorted(scored.values(), key=lambda result: (
+            not result["worth_asking"], not result.get("right_away"), -result["found_count"],
+            -result["found_count"] / max(result["signs_count"], 1), -result["confidence"], result["label"]))
+        return {
+            **self._build_graph(ranked), "ranked_conditions": ranked, "left_out": left_out,
+            "about": ABOUT if any(result["worth_asking"] for result in ranked) else NOTHING_TO_ASK,
+            "left_out_text": _left_out_text(left_out), "emergencies": NO_WATCH,
+        }
 
-        # Step 3: Expand - find related conditions and missing findings
-        expanded = self._expand_graph(scored)
-
-        # Step 4: Rank
-        ranked = sorted(
-            expanded.values(),
-            key=lambda x: x["confidence"],
-            reverse=True,
-        )
-
-        # Step 5: Build graph
-        graph = self._build_graph(corpus, expanded)
-        graph["ranked_conditions"] = ranked
-        graph["discovery_count"] = len(
-            [r for r in ranked if r.get("is_discovered")]
-        )
-
-        return graph
+    def _can_have(self, cond_id: str) -> bool:
+        sex = str(self._demographics.get("sex") or "").strip().lower()[:1]
+        return sex not in ("f", "m") or _ONE_SEX.get(cond_id, sex) == sex
 
     def _build_corpus(self, patient_data: dict) -> list:
         """
-        Flatten all patient data into a list of finding dicts,
-        each with 'text', 'type', and 'severity'.
+        List the entries of the records, each with the 'text' it is matched by, its 'type',
+        its 'severity' and the 'original' text.
+
+        'title' is how the entry is shown. Entries with the same 'entry' are one entry: a symptom
+        and the notes under it. An entry that isn't 'present' (ruled out, only suspected, over, or
+        a measurement the app made on a picture) is no finding of the person. 'days': when a symptom,
+        a lab result or a scan is from. A diagnosis and a medicine that still count have none.
+        The app's own flags stay out for the same reason: they are its conclusions, not the records.
         """
         corpus = []
 
-        # Diagnoses
+        def add(text, kind, severity, **more):
+            if text:
+                corpus.append({"text": text.lower(), "type": kind, "severity": severity,
+                               "original": text, **more})
+
         for dx in patient_data.get("diagnoses", []):
-            text = dx.get("text", dx.get("name", ""))
-            if text:
-                corpus.append({
-                    "text": text.lower(),
-                    "type": "diagnosis",
-                    "severity": dx.get("severity", "moderate"),
-                    "original": text,
-                })
+            name, status = dx.get("text", dx.get("name", "")), str(dx.get("status") or "")
+            # The status is read by the rules any sentence is read by: "Suspected" states nothing.
+            add(name, "diagnosis", dx.get("severity", "moderate"), present=bool(
+                stated(f"{status} illness", "illness")
+                and not _PAST.search(status) and not is_negated_status(status, name)))
 
-        # Labs
+        from src.report.one_axis import medicines_of  # it imports from this package
+
+        taken = medicines_of(patient_data.get("clinical_timeline"))
         for lab in patient_data.get("labs", []):
-            text = lab.get("text", lab.get("name", ""))
-            if text:
-                corpus.append({
-                    "text": text.lower(),
-                    "type": "lab",
-                    "severity": lab.get("severity", "info"),
-                    "original": text,
-                })
+            text, name, reader = lab.get("text", lab.get("name", "")), lab.get("name"), Evidence(labs=[lab])
+            days = _days(lab.get("test_date") or lab.get("date") or lab.get("collected_date"))
+            line = text
+            if name and lab_has_result(lab):  # "Ferritin 900 ng/mL (high), October 1, 2026"
+                line = reader.find_lab(LabNames(name), "any") or f"{name} {lab_result_text(lab)}"
+            # Warfarin raises an INR on purpose: that is no sign of an illness.
+            add(text, "lab", lab.get("severity", "info"), title=line, lab=reader, days=days,
+                present=not raised_by_dose(lab, next(iter(days), None), taken))
 
-        # Flags
-        for flag in patient_data.get("flags", []):
-            text = flag.get("text", flag.get("name", ""))
-            if text:
-                corpus.append({
-                    "text": text.lower(),
-                    "type": "flag",
-                    "severity": flag.get("severity", "moderate"),
-                    "original": text,
-                })
-
-        # Generic findings
         for finding in patient_data.get("findings", []):
-            text = finding.get("text", finding.get("name", ""))
-            if text:
-                corpus.append({
-                    "text": text.lower(),
-                    "type": finding.get("type", "finding"),
-                    "severity": finding.get("severity", "moderate"),
-                    "original": text,
-                })
+            add(finding.get("text", finding.get("name", "")), finding.get("type", "finding"),
+                finding.get("severity", "moderate"))
 
-        # Medications (presence implies underlying condition)
         for med in patient_data.get("medications", []):
-            text = med.get("text", med.get("name", ""))
-            if text:
-                corpus.append({
-                    "text": text.lower(),
-                    "type": "medication",
-                    "severity": "info",
-                    "original": text,
-                })
+            name = med.get("text", med.get("name", "")) or ""
+            nsaid = any(mentions(name, word) for word in _NSAIDS)
+            add(f"{name}: NSAID use" if nsaid else name, "medication", "info", title=name,
+                present=str(med.get("status") or "").lower() not in _OVER)
+            add(str(med.get("reason") or ""), "reason", "info", present=False)
 
-        # Symptoms from the symptom logger
+        age = getattr(self, "_demographics", {}).get("age")
+        if age:
+            add("age <50" if age < 50 else "age >50", "age", "info")
+
         timeline = patient_data.get("clinical_timeline", {})
         sev_map = {"high": "high", "mid": "moderate", "low": "low"}
 
-        for symptom in timeline.get("symptoms", []):
+        for number, symptom in enumerate(timeline.get("symptoms", [])):
             name = symptom.get("symptom_name", "")
             episodes = symptom.get("episodes", [])
             if not name:
                 continue
-
-            # Symptom name as a finding (weight by episode count)
-            sev = "moderate"
-            if len(episodes) >= 10:
-                sev = "high"
-            elif len(episodes) >= 5:
-                sev = "moderate"
-            elif len(episodes) >= 1:
-                sev = "low"
-
-            corpus.append({
-                "text": name.lower(),
-                "type": "symptom",
-                "severity": sev,
-                "original": name,
-            })
+            entry = f"symptom {number}"
+            sev = "high" if len(episodes) >= 10 else "low" if 1 <= len(episodes) < 5 else "moderate"
+            add(name, "symptom", sev, entry=entry, days=_days(*(ep.get("episode_date") for ep in episodes)))
 
             # Episode descriptions may contain additional clinical terms
             for ep in episodes:
                 desc = (ep.get("description") or "").strip()
-                if desc and len(desc) > 10:
-                    corpus.append({
-                        "text": desc.lower(),
-                        "type": "symptom_detail",
-                        "severity": sev_map.get(ep.get("intensity", "mid"), "moderate"),
-                        "original": desc,
-                    })
+                if len(desc) > 10:
+                    add(desc, "symptom_detail", sev_map.get(ep.get("intensity"), "info"),
+                        entry=entry, title=name, days=_days(ep.get("episode_date")))
 
-            # Counter-evidence: penalize conditions the data contradicts
-            for counter in symptom.get("counter_definitions", []):
-                if counter.get("archived"):
-                    continue
-                claim = (counter.get("doctor_claim") or "").lower().strip()
-                if not claim:
-                    continue
-
-                # Compute counter stats to see if the claim is disproven
-                measure_type = counter.get("measure_type", "scale")
-                counter_id = counter.get("counter_id", "")
-                values = []
-
-                for ep in episodes:
-                    cv = ep.get("counter_values", {})
-                    val = cv.get(counter_id)
-                    if val is not None:
-                        if measure_type == "scale":
-                            try:
-                                values.append(float(val))
-                            except (ValueError, TypeError):
-                                pass
-                        elif measure_type == "yes_no":
-                            values.append(1 if val else 0)
-
-                if values:
-                    avg = sum(values) / len(values)
-                    # Scale: avg < 2.5/5 means claim is weakly supported
-                    # Yes/No: >60% "No" means claim is weakly supported
-                    disproven = False
-                    if measure_type == "scale" and avg < 2.5:
-                        disproven = True
-                    elif measure_type == "yes_no" and avg < 0.4:
-                        disproven = True
-
-                    if disproven:
-                        corpus.append({
-                            "text": f"counter_evidence_against_{claim}",
-                            "type": "counter_evidence",
-                            "severity": "info",
-                            "original": f"Patient data contradicts: {claim} (avg {avg:.1f})",
-                        })
-
-        # Imaging findings (from MONAI + radiomics). Findings are normally
-        # list[ImagingFinding], but legacy/demo records stored a single
-        # string — iterating that walks it character by character.
+        # Imaging findings are normally list[ImagingFinding], but legacy/demo records stored
+        # a single string, and iterating that walks it character by character.
         for study in timeline.get("imaging", []):
+            title = study.get("modality") or "Scan"
+            if study.get("body_region") and not mentions(title, study["body_region"]):
+                title += f", {study['body_region']}"
+            day = study.get("study_date") or study.get("date")
+            if days := _days(day):
+                title += f", {_day_text(day)}"
             for finding in normalize_findings(study.get("findings")):
-                desc = str(finding.get("description") or "")
-                if desc:
-                    corpus.append({
-                        "text": desc.lower(),
-                        "type": "imaging",
-                        "severity": "moderate",
-                        "original": desc,
-                    })
-
-                # Radiomic threshold flags boost severity
-                radiomic = finding.get("radiomic_features", {})
-                if radiomic:
-                    for flag in radiomic.get("threshold_flags", []):
-                        corpus.append({
-                            "text": flag.get("message", "").lower(),
-                            "type": "radiomic_flag",
-                            "severity": flag.get("level", "moderate"),
-                            "original": flag.get("message", ""),
-                        })
+                add(str(finding.get("description") or ""), "imaging", "moderate", title=title, days=days,
+                    present=not finding.get("monai_model"))
+                for flag in (finding.get("radiomic_features") or {}).get("threshold_flags", []):
+                    add(flag.get("message", ""), "radiomic_flag", flag.get("level", "moderate"), present=False)
 
         return corpus
 
-    def _score_condition(
-        self, cond_id: str, cond: dict, corpus: list
-    ) -> dict:
-        """Score how well a condition matches the patient corpus.
+    # ── What the records state ───────────────────────────────────
 
-        Two-tier matching:
-          Tier 1: Fast whole-token match (always runs)
-          Tier 2: AI synonym-aware match via AIMatcher (when available)
+    def _evidence(self, patterns: list, corpus: list, echoes: bool = False) -> list:
+        """The entries that state one of the patterns, in the order of the records and each once.
+
+        Each holds its 'title', the 'text' to show (the person's own words) and the 'signs',
+        the patterns it states, and 'days', when it was. In a scan's report every sentence is an
+        entry of its own.
+        With ``echoes`` a pattern may also repeat a whole entry, as the local model does.
         """
-        expected = cond["expected"]
-        rules_out = cond.get("rules_out", [])
-
-        matched = []
-        matched_findings = []
-        missing = []
-        ruled_out = False
-
-        # Check expected findings — two-tier matching
-        for pattern in expected:
-            pattern_lower = pattern.lower()
-            found = False
-
-            # Tier 1: Direct whole-token match (fast path)
-            for item in corpus:
-                if mentions(item["text"], pattern_lower):
-                    found = True
-                    matched.append(pattern)
-                    matched_findings.append(item)
-                    break
-
-            # Tier 2: AI synonym-aware match (when Tier 1 misses)
-            if not found and self._matcher:
-                hit = self._matcher.corpus_match(pattern, corpus)
-                if hit:
-                    found = True
-                    matched.append(pattern)
-                    matched_findings.append(hit)
-
-            if not found:
-                missing.append(pattern)
-
-        # Check rule-outs — also two-tier
-        for pattern in rules_out:
-            pattern_lower = pattern.lower()
-
-            # Tier 1: whole tokens ("normal EEG" is not in "abnormal EEG")
-            for item in corpus:
-                if mentions(item["text"], pattern_lower):
-                    ruled_out = True
-                    break
-
-            # Tier 2: synonym match for rule-outs
-            if not ruled_out and self._matcher:
-                hit = self._matcher.corpus_match(pattern, corpus)
-                if hit:
-                    ruled_out = True
-
-        # Check counter-evidence: penalize if patient data contradicts
-        # a claimed cause that maps to this condition
-        counter_penalty = 1.0
-        cond_label_lower = cond["label"].lower()
-        cond_terms = [cond_label_lower] + [p.lower() for p in expected[:5]]
+        found = {}
         for item in corpus:
-            if item["type"] == "counter_evidence":
-                # Check if this counter-evidence relates to this condition
-                claim = item["text"].replace("counter_evidence_against_", "")
-                for term in cond_terms:
-                    if mentions(term, claim) or mentions(claim, term):
-                        counter_penalty *= 0.6  # reduce confidence
-                        break
+            if not item.get("present", True) or item["type"] == "age":
+                continue
+            note, scan = item["type"] == "symptom_detail", item["type"] == "imaging"
+            for pattern in patterns:
+                said = self._matcher.said(item, pattern)
+                if not said and echoes and not note and not scan and mentions(pattern, item["text"]):
+                    said = item["original"]
+                if not said:
+                    continue
+                title = f"{item['title']}: {said}" if scan and item.get("title") else (
+                    said if scan else item.get("title") or item["original"])
+                entry = found.setdefault(title if scan else item.get("entry") or id(item), {
+                    "title": title, "type": "symptom" if note else item["type"],
+                    "severity": item["severity"], "notes": [], "signs": [], "days": set()})
+                entry["days"].update(item.get("days", ()))
+                if note and said not in entry["notes"]:
+                    entry["notes"].append(said)
+                if pattern not in entry["signs"]:
+                    entry["signs"].append(pattern)
+        for entry in found.values():
+            entry["text"] = ": ".join(filter(None, (entry["title"], "; ".join(entry.pop("notes")))))
+        return list(found.values())
 
-        # Calculate confidence
-        if len(expected) == 0:
-            ratio = 0.0
-        else:
-            ratio = len(matched) / len(expected)
+    @staticmethod
+    def _separate(evidence: list, signs: list) -> set:
+        """The signs that are found when every entry may stand for one of them only.
 
-        # Weight by severity of matched findings
-        severity_boost = 0.0
-        for f in matched_findings:
-            severity_boost += SEVERITY_WEIGHTS.get(f["severity"], 1.0)
+        "Fatigue" and "Chronic fatigue" are two entries for one sign, and "Type 2 diabetes
+        with neuropathy" is one entry for two: both count as one finding. Where an entry fits two,
+        the first of the list counts, so that the same records always give the same sentence.
+        """
+        taken, meant = {}, [{meaning(sign) for sign in entry["signs"]} for entry in evidence]
 
-        if matched_findings:
-            severity_boost /= len(matched_findings)
-        else:
-            severity_boost = 1.0
+        def place(number, tried):
+            for sign in signs:
+                if sign not in meant[number] or sign in tried:
+                    continue
+                tried.add(sign)
+                if sign not in taken or place(taken[sign], tried):
+                    taken[sign] = number
+                    return True
+            return False
 
-        confidence = ratio * severity_boost * counter_penalty
+        for number in range(len(evidence)):
+            place(number, set())
+        return set(taken)
 
-        # Penalize if ruled out
-        if ruled_out:
-            confidence *= 0.2
+    def _of_one_time(self, cond_id: str, evidence: list, signs: list) -> list:
+        """The entries that can belong to one illness: for a sudden one those of three months, for a
+        lasting one the symptoms of a year with everything else. Of all such times the one with the
+        most findings counts, and the newest of those. An entry without a day always fits."""
+        sudden = cond_id in SUDDEN
+        dated = [entry for entry in evidence if entry["days"] and (sudden or entry["type"] == "symptom")]
+        days, reach = sorted({day for entry in dated for day in entry["days"]}, reverse=True), _CLOSE if sudden else _ONE_YEAR
+        if not days or days[0] - days[-1] <= reach:
+            return evidence
+        times = {}
+        for last in days:
+            left_out = frozenset(id(entry) for entry in dated if not any(last - reach <= day <= last for day in entry["days"]))
+            times.setdefault(left_out, [entry for entry in evidence if id(entry) not in left_out])
+        return max(times.values(), key=lambda entries: len(self._separate(entries, signs)))
 
-        return {
+    # ── What the records call it ─────────────────────────────────
+
+    def _names(self, cond_id: str, label: str) -> set:
+        """Everything a condition is called: its label, each side of a "/", its initials, its
+        id in words, its other names, and what the word list says means the same or is a kind of it."""
+        parts = [part.strip().lower() for part in re.split(r"[/()]", label) if part.strip()]
+        names = parts + [cond_id.replace("_", " "), *ALSO_CALLED.get(cond_id, ())]
+        names += ["".join(word[0] for word in part.split()) for part in parts if " " in part]
+        return {word for name in names for word in (name, *self._matcher.resolve_synonyms(name))}
+
+    @staticmethod
+    def _only_a_name(pattern: str, names: set) -> bool:
+        """True for an "expected finding" that only repeats the condition's name ("diabetes")."""
+        initials = "".join(word[0] for word in pattern.lower().split())
+        return (len(initials) > 2 and initials in names) or any(
+            part in names or any(mentions(name, part) for name in names)
+            for part in pattern.lower().split("/"))
+
+    @staticmethod
+    def _is_mentioned(names: set, corpus: list) -> bool:
+        """True when a diagnosis of any status names the condition, or a scan, a symptom's name, a
+        doctor's explanation or the reason for a medicine states it, unless it is a relative's.
+
+        "No evidence of acute stroke" names no stroke of the person, and neither does a screening.
+        Diagnoses are read more freely, because each is a name and no sentence. Two letters count
+        only in capitals at the start of one: "PE 2019" is an embolism, "10 mg" is not myasthenia
+        gravis, and "As described" is not aortic stenosis."""
+        others = [other.lower() for name in names for other in SOMETHING_ELSE.get(name, ())]
+        for item in corpus:
+            if item["type"] not in _MENTIONS or not item["text"].strip():
+                continue
+            if item["type"] in ("diagnosis", "reason") and _NOT_HAD.search(item["text"]):
+                continue
+            text, diagnosis = item["text"], item["type"] == "diagnosis"
+            for other in others:
+                text = text.replace(other, " ")
+            if diagnosis:
+                if tells_of_family(item["original"]):
+                    continue
+                text = _CANCER.sub("cancer", text.split(" without ")[0])
+            for name in names:
+                if len(name) < 3:
+                    called = diagnosis and re.match(rf"\W*{re.escape(name.upper())}\b", item["original"])
+                elif diagnosis:
+                    called = (mentions(text, name) or _is_called(text, name)) and not is_negated_status(item["original"], name)
+                else:
+                    called = stated(text, name)
+                if called and not stated_of_a_relative(item["original"], name):
+                    return True
+        return False
+
+    def _score_condition(
+        self, cond_id: str, cond: dict, corpus: list, echoes: bool = False
+    ) -> dict:
+        """What the records state of a condition's typical findings, and whether to ask about it."""
+        expected = cond["expected"]
+        names = self._names(cond_id, cond["label"])
+        evidence = self._evidence(expected, corpus, echoes)
+        matched = [pattern for pattern in expected if any(pattern in entry["signs"] for entry in evidence)]
+
+        # Typical findings, each meaning once; the condition's own name and an age are none.
+        signs = {}
+        for pattern in expected:
+            if not self._only_a_name(pattern, names) and not pattern.startswith("age "):
+                signs.setdefault(meaning(pattern), pattern)
+        evidence = self._of_one_time(cond_id, evidence, list(signs))
+        matched = [pattern for pattern in expected if any(pattern in entry["signs"] for entry in evidence)]
+        for entry in evidence:
+            del entry["days"]
+        found = self._separate(evidence, list(signs))
+        stated_signs = {meaning(pattern) for pattern in matched}
+        unlikely = cond.get("rules_out", [])
+        against = []
+        for entry in self._evidence(unlikely, corpus):
+            mark = next((word for word in ("normal", "negative") if word not in entry["text"].lower()
+                         and any(word in sign.split() for sign in entry["signs"])), "")
+            against.append(entry["text"] + (f" ({mark})" if mark else ""))
+        if any(item["type"] == "age" and item["text"] in unlikely for item in corpus):
+            against.append(f"your age ({self._demographics['age']})")
+        named = self._is_mentioned(names, corpus)
+        enough = len(found) >= ENOUGH_FINDINGS and not stated_signs & set(signs) <= EVERYDAY
+        worth_asking = enough and not named
+
+        result = {
             "id": cond_id,
             "label": cond["label"],
             "category": cond["category"],
-            "confidence": round(confidence, 3),
+            "color": CATEGORY_COLORS.get(cond["category"], "#95a5a6"),
+            "confidence": self._weight(cond_id, cond, evidence, matched, against),
             "matched": matched,
             "matched_count": len(matched),
             "expected_count": len(expected),
-            "missing": missing,
-            "ruled_out": ruled_out,
-            "related": cond.get("related", []),
-            "color": CATEGORY_COLORS.get(cond["category"], "#95a5a6"),
+            "missing": [pattern for sense, pattern in signs.items() if sense not in stated_signs],
+            "evidence": evidence,
+            "found_count": len(found),
+            "signs_count": len(signs),
+            "enough": enough,
+            "against": against,
+            "named": named,
+            "worth_asking": worth_asking,
         }
+        if worth_asking:
+            # In the words of the symptom log where it has some: "butterfly rash", not "malar rash"
+            logged = {}
+            for entry in evidence:
+                for pattern in entry["signs"] if entry["type"] == "symptom" else ():
+                    if self._matcher.said({"text": entry["title"]}, pattern):
+                        logged.setdefault(meaning(pattern), entry["title"].lower())
+            shown = list(dict.fromkeys(logged.get(sense, pattern) for sense, pattern in signs.items() if sense in found))
+            result["question"] = (
+                f"My records show {_listed(shown)}. Is {cond['label']} worth checking?")
+            result["right_away"] = RIGHT_AWAY.get(cond_id, "")
+        return result
+
+    def _weight(self, cond_id, cond, evidence, matched, against) -> float:
+        """Orders conditions with equally many findings and the terms sent to the local model.
+
+        Never shown: nobody has checked this formula, and a reader takes "39%" for a chance.
+        """
+        if not matched:
+            return 0.0
+        weight = len(matched) / len(cond["expected"])
+        weight *= sum(SEVERITY_WEIGHTS.get(entry["severity"], 1.0) for entry in evidence) / len(evidence)
+        if against:
+            weight *= 0.2
+        return round(weight * self._matcher.assess_demographic_weight(
+            cond_id, age=self._demographics.get("age"), sex=self._demographics.get("sex")), 3)
 
     def _rescore_with_model_synonyms(self, scored: dict, corpus: list) -> dict:
         """Fetch local-model synonyms in one call; re-score what they reach.
@@ -1811,9 +1948,7 @@ class SnowballEngine:
         )
         wanted = []
         for result in candidates:
-            if not result["ruled_out"]:
-                wanted.extend(self.condition_db[result["id"]].get("rules_out", []))
-            wanted.extend(result["missing"])
+            wanted += result["missing"] + self.condition_db[result["id"]].get("rules_out", [])
 
         terms = self._matcher.unknown_terms(wanted)[:MAX_SYNONYM_TERMS]
         if not terms:
@@ -1833,125 +1968,30 @@ class SnowballEngine:
                 )
         return rescored
 
-    def _expand_graph(self, scored: dict) -> dict:
-        """
-        Expand the graph by adding related conditions that aren't
-        already scored, with a lower baseline confidence.
-        """
-        expanded = dict(scored)
-
-        # For top-scoring conditions, add their related conditions
-        top = sorted(
-            scored.values(),
-            key=lambda x: x["confidence"],
-            reverse=True,
-        )[:5]
-
-        for result in top:
-            for related_id in result["related"]:
-                if related_id not in expanded and related_id in self.condition_db:
-                    cond = self.condition_db[related_id]
-                    expanded[related_id] = {
-                        "id": related_id,
-                        "label": cond["label"],
-                        "category": cond["category"],
-                        "confidence": round(result["confidence"] * 0.3, 3),
-                        "matched": [],
-                        "matched_count": 0,
-                        "expected_count": len(cond["expected"]),
-                        "missing": cond["expected"][:5],
-                        "ruled_out": False,
-                        "related": cond.get("related", []),
-                        "color": CATEGORY_COLORS.get(
-                            cond["category"], "#95a5a6"
-                        ),
-                        "is_expanded": True,
-                    }
-
-        return expanded
-
-    def _build_graph(self, corpus: list, conditions: dict) -> dict:
-        """Build D3-compatible node/edge graph."""
-        nodes = []
-        edges = []
-        node_ids = set()
-
-        # Add finding nodes (only those that matched something)
-        matched_texts = set()
-        for cond in conditions.values():
-            for m in cond["matched"]:
-                matched_texts.add(m.lower())
-
-        for item in corpus:
-            for mt in matched_texts:
-                if mentions(item["text"], mt):
-                    node_id = f"finding_{item['original'][:40]}"
-                    if node_id not in node_ids:
-                        node_ids.add(node_id)
-                        nodes.append({
-                            "id": node_id,
-                            "label": item["original"][:50],
-                            "type": "finding",
-                            "subtype": item["type"],
-                            "severity": item["severity"],
-                            "radius": 8,
-                        })
-                    break
-
-        # Add condition nodes
-        for cond_id, cond in conditions.items():
-            node_id = f"condition_{cond_id}"
-            node_ids.add(node_id)
-
-            # Size by confidence
-            radius = max(12, min(30, int(cond["confidence"] * 30)))
-
-            nodes.append({
-                "id": node_id,
+    def _build_graph(self, conditions: list) -> dict:
+        """The map: the entries that state a finding on one side, the conditions on the other."""
+        nodes, edges = {}, []
+        for cond in conditions:
+            for entry in cond["evidence"]:
+                finding_id = f"finding_{entry['title']}"
+                nodes.setdefault(finding_id, {
+                    "id": finding_id,
+                    "label": entry["title"],
+                    "type": "finding",
+                    "subtype": entry["type"],
+                    "severity": entry["severity"],
+                })
+                edges += [{"source": finding_id, "target": f"condition_{cond['id']}", "label": sign}
+                          for sign in entry["signs"]]
+        for cond in conditions:
+            nodes[f"condition_{cond['id']}"] = {
+                "id": f"condition_{cond['id']}",
                 "label": cond["label"],
                 "type": "condition",
                 "category": cond["category"],
-                "confidence": cond["confidence"],
-                "matched_count": cond["matched_count"],
-                "expected_count": cond["expected_count"],
-                "missing": cond["missing"][:5],
-                "ruled_out": cond.get("ruled_out", False),
-                "is_expanded": cond.get("is_expanded", False),
                 "color": cond["color"],
-                "radius": radius,
-            })
-
-            # Add edges from matched findings to this condition
-            for m in cond["matched"]:
-                m_lower = m.lower()
-                for item in corpus:
-                    if mentions(item["text"], m_lower):
-                        finding_id = f"finding_{item['original'][:40]}"
-                        if finding_id in node_ids:
-                            edges.append({
-                                "source": finding_id,
-                                "target": node_id,
-                                "weight": SEVERITY_WEIGHTS.get(
-                                    item["severity"], 1.0
-                                ),
-                                "label": m,
-                            })
-                        break
-
-            # Add edges between related conditions
-            for related_id in cond["related"]:
-                related_node = f"condition_{related_id}"
-                if related_node in node_ids:
-                    edge_id = tuple(sorted([node_id, related_node]))
-                    edges.append({
-                        "source": node_id,
-                        "target": related_node,
-                        "weight": 0.5,
-                        "label": "associated",
-                        "dashed": True,
-                    })
-
-        return {"nodes": nodes, "edges": edges}
+            }
+        return {"nodes": list(nodes.values()), "edges": edges}
 
     # ── LLM Condition Discovery ──────────────────────────────────
 
@@ -1969,10 +2009,7 @@ class SnowballEngine:
             return self._discover_via_ollama(corpus, already_scored)
 
         # Build a summary of patient findings for the prompt
-        finding_texts = []
-        for item in corpus:
-            if item["type"] not in ("counter_evidence",):
-                finding_texts.append(item["original"])
+        finding_texts = [item["original"] for item in corpus]
 
         if not finding_texts:
             return {}
@@ -2041,10 +2078,7 @@ class SnowballEngine:
 
     def _discover_via_ollama(self, corpus: list, already_scored: dict) -> dict:
         """Fallback: discover conditions via the local assistant model."""
-        finding_texts = [
-            item["original"] for item in corpus
-            if item["type"] not in ("counter_evidence",)
-        ]
+        finding_texts = [item["original"] for item in corpus]
         if not finding_texts:
             return {}
 
@@ -2104,86 +2138,28 @@ class SnowballEngine:
             if cond_id in self.condition_db:
                 continue
 
-            category = cond.get("category", "other").lower()
-            expected = cond.get("expected", [])
-            rules_out = cond.get("rules_out", [])
-            llm_matched = cond.get("matched", [])
+            def words(key):
+                listed = cond.get(key)
+                return [word.strip() for word in listed if isinstance(word, str) and word.strip()] \
+                    if isinstance(listed, list) else []
 
-            # Re-verify matches against actual corpus (don't trust LLM blindly)
-            verified_matched = []
-            verified_findings = []
-            for pattern in (llm_matched or expected):
-                if not isinstance(pattern, str):
-                    continue
-                pattern_lower = pattern.lower().strip()
-
-                # Check corpus directly
-                found = False
-                for item in corpus:
-                    if mentions(item["text"], pattern_lower) or mentions(pattern_lower, item["text"]):
-                        found = True
-                        verified_matched.append(pattern)
-                        verified_findings.append(item)
-                        break
-
-                # Also try synonym matching if available
-                if not found and self._matcher:
-                    hit = self._matcher.corpus_match(pattern, corpus)
-                    if hit:
-                        verified_matched.append(pattern)
-                        verified_findings.append(hit)
-
-            # Only include if at least 1 verified match
-            if not verified_matched:
-                continue
-
-            # Calculate confidence (same formula as curated conditions)
-            total_expected = max(len(expected), 1)
-            ratio = len(verified_matched) / total_expected
-
-            severity_boost = 0.0
-            for f in verified_findings:
-                severity_boost += SEVERITY_WEIGHTS.get(f["severity"], 1.0)
-            if verified_findings:
-                severity_boost /= len(verified_findings)
-            else:
-                severity_boost = 1.0
-
-            # LLM-discovered conditions get a small discount (0.85x) since
-            # they haven't been clinically curated
-            confidence = round(ratio * severity_boost * 0.85, 3)
-
-            # Check rule-outs
-            ruled_out = False
-            for pattern in rules_out:
-                if not isinstance(pattern, str):
-                    continue
-                pattern_lower = pattern.lower().strip()
-                for item in corpus:
-                    if mentions(item["text"], pattern_lower):
-                        ruled_out = True
-                        break
-
-            if ruled_out:
-                confidence *= 0.2
-
-            discovered[cond_id] = {
-                "id": cond_id,
+            # The model names the lines it sees a match in; each is looked up in the records.
+            expected, seen = words("expected"), words("matched")
+            result = self._score_condition(cond_id, {
                 "label": label,
-                "category": category,
-                "confidence": confidence,
-                "matched": verified_matched,
-                "matched_count": len(verified_matched),
-                "expected_count": total_expected,
-                "missing": [
-                    p for p in expected
-                    if isinstance(p, str) and p not in verified_matched
-                ][:5],
-                "ruled_out": ruled_out,
-                "related": [],
-                "color": CATEGORY_COLORS.get(category, "#95a5a6"),
-                "is_discovered": True,  # flag for frontend styling
-                "confidence_reason": cond.get("confidence_reason", ""),
-            }
+                "category": str(cond.get("category") or "other").lower(),
+                "expected": seen or expected,
+                "rules_out": words("rules_out"),
+            }, corpus, echoes=True)
+            if not result["matched"]:
+                continue
+            result["is_discovered"] = True
+            if seen and expected:
+                result["expected_count"] = len(expected)
+                result["signs_count"] = max(len(expected), result["found_count"])
+                result["missing"] = [
+                    word for word in expected if word not in result["matched"]
+                    and not self._matcher.corpus_match(word, corpus)]
+            discovered[cond_id] = result
 
         return discovered

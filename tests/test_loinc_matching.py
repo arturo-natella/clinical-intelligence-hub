@@ -11,7 +11,7 @@ from copy import deepcopy
 import pytest
 
 from src.models import PatientProfile
-from src.standardization.loinc import CODES_VERSION, LOINC_SEED, LOINCDatabase
+from src.standardization.loinc import CODES_VERSION, LOINC_SEED, LOINCDatabase, repair_saved_lab_codes
 
 
 @pytest.fixture(scope="module")
@@ -271,6 +271,16 @@ def test_a_saved_profile_is_repaired_once_when_the_pipeline_loads_it(tmp_path):
     pipeline._vault = _SavedVault(pipeline._profile.model_dump(mode="json"))
     reloaded = pipeline._load_profile()
     assert _coded(reloaded.clinical_timeline.labs[-1])[0] == "2823-3"
+
+
+def test_a_profile_saved_by_the_version_before_gets_the_ranges_of_units_learned_since(loinc):
+    labs = [_lab("WBC", value=14.8, unit="Thousand/uL", loinc_code="6690-2"),
+            _lab("Hemoglobin A1c", value=7.9, unit="% of total Hgb", loinc_code="4548-4", reference_low=4.8, reference_high=5.6),
+            _lab("Urine ketones", value_text="Trace", loinc_code="2823-3")]  # the record's own code is never redone
+    profile = {"lab_codes_version": 2, "clinical_timeline": {"labs": labs}}
+    repair_saved_lab_codes(profile, loinc)
+    assert [_coded(lab) for lab in labs] == [("6690-2", 4.5, 11.0), ("4548-4", 4.8, 5.6), ("2823-3", None, None)]
+    assert profile["lab_codes_version"] == CODES_VERSION
 
 
 def test_the_app_shows_repaired_codes_as_soon_as_a_profile_opens(monkeypatch):

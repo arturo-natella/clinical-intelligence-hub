@@ -293,6 +293,10 @@ class TestInvestigationWindows:
     def test_hba1c_window_is_90(self, investigator):
         assert investigator._get_window_days("HbA1c") == 90
 
+    @pytest.mark.parametrize("name, days", [("Hgb A1c", 90), ("Hemoglobin A1C", 90), ("Creatinine, Serum", 60), ("Glucose, urine", 7)])
+    def test_another_name_of_the_test_gets_the_same_window(self, investigator, name, days):
+        assert investigator._get_window_days(name) == days
+
     def test_glucose_window_is_7(self, investigator):
         assert investigator._get_window_days("Glucose") == 7
         assert investigator._get_window_days("Fasting Glucose") == 7
@@ -450,8 +454,9 @@ class TestCorrelationSummary:
         assert "discuss_because" in summary
         assert "how_to_bring_up" in summary
         assert "HbA1c" in summary["discuss_because"]
-        assert "doctor" in summary["discuss_because"].lower()
-        assert len(summary["discuss_because"]) > 20
+        assert "1 diagnosis, 1 procedure, 2 changes of medicine and 3 entries in your symptom log" in summary["discuss_because"]
+        assert "doesn't mean that they are the reason" in summary["discuss_because"]
+        assert summary["how_to_bring_up"].endswith("?")
 
     def test_summary_without_events(self, investigator):
         result = investigator.investigate(
@@ -485,3 +490,65 @@ class TestCorrelationSummary:
         assert starter.startswith("I "), (
             "Conversation starter should be first-person: " + starter
         )
+
+
+# ── Test: scans, hospital stays, and what isn't new ───────────
+
+class TestWhatElseHappenedThen:
+    """A kidney value two days after a CT with contrast: the scan wasn't mentioned at all."""
+
+    CT = {"modality": "CT", "body_region": "Abdomen", "study_date": "2026-11-18", "description": "CT abdomen with IV contrast",
+          "provenance": {"source_file": "ct.pdf", "source_page": 2}}
+    STAY = {"note_type": "discharge_summary", "note_date": "2026-11-17", "summary": "Admitted with a kidney infection"}
+    VISIT = {"note_type": "visit_summary", "note_date": "2026-11-10", "summary": "Follow-up of blood pressure"}
+
+    def look(self, investigator, **timeline):
+        labs = [{"name": "Creatinine", "value": "2.4", "unit": "mg/dL", "test_date": "2026-11-20"}]
+        return investigator.investigate("2026-11-20", "Creatinine", {"clinical_timeline": {"labs": labs, **timeline}})
+
+    def test_a_scan_is_part_of_what_happened(self, investigator):
+        found = self.look(investigator, imaging=[self.CT])
+        entry, = found["events_by_source"]["medical_records"]
+        assert entry["date"] == "2026-11-18" and entry["description"] == "CT, Abdomen: CT abdomen with IV contrast"
+        assert entry["provenance"] == {"source_file": "ct.pdf", "source_page": 2}
+        assert found["event_count"] == 1
+        assert "the app finds 1 scan or X-ray." in found["correlation_summary"]["discuss_because"]
+
+    def test_a_hospital_stay_and_a_visit_are_named(self, investigator):
+        found = self.look(investigator, notes=[self.STAY, self.VISIT])
+        assert [entry["description"] for entry in found["events_by_source"]["medical_records"]] == [
+            "Follow-up of blood pressure", "Admitted with a kidney infection"]
+        assert "the app finds 2 visits or hospital stays." in found["correlation_summary"]["discuss_because"]
+
+    @pytest.mark.parametrize("name", [
+        "Family history of diabetes", "Family Hx: colon cancer", "FHx breast cancer", "Mother with lupus", "Father: heart attack at 52",
+        "Stroke in maternal grandmother", "Diabetes runs in the family", "Personal history of melanoma", "History of childhood asthma"])
+    def test_a_relative_and_the_past_are_nothing_that_happened_then(self, investigator, name):
+        found = self.look(investigator, diagnoses=[{"name": name, "date_diagnosed": "2026-11-15"}])
+        assert found["event_count"] == 0
+
+    @pytest.mark.parametrize("name", [
+        "Maternal obesity complicating pregnancy", "Sister Mary Joseph nodule", "Relative energy deficiency in sport",
+        "Familial Mediterranean fever", "Acute stress after death of mother", "Adult child of alcoholic", "Type 2 diabetes"])
+    def test_what_only_sounds_like_a_relative_stays(self, investigator, name):
+        found = self.look(investigator, diagnoses=[{"name": name, "date_diagnosed": "2026-11-15"}])
+        assert found["event_count"] == 1
+
+    def test_the_summary_counts_each_kind_by_itself(self, investigator):
+        said = self.look(investigator, imaging=[self.CT], notes=[self.STAY],
+                         diagnoses=[{"name": "Pyelonephritis", "date_diagnosed": "2026-11-17"}],
+                         procedures=[{"name": "Bladder catheter", "procedure_date": "2026-11-17"}])["correlation_summary"]["discuss_because"]
+        assert "the app finds 1 diagnosis, 1 procedure, 1 scan or X-ray and 1 visit or hospital stay." in said
+
+    def test_nothing_found_names_what_was_looked_for(self, investigator):
+        said = self.look(investigator)["correlation_summary"]["discuss_because"]
+        assert "no diagnosis, no procedure, no scan, no visit, no change of medicine and no entry in your symptom log" in said
+
+    def test_the_chart_draws_no_relative_as_an_event(self):
+        from datetime import date
+
+        from src.report.one_axis import _events
+
+        events = _events({"diagnoses": [{"name": "Family history of diabetes", "date_diagnosed": "2026-11-15"},
+                                        {"name": "Pyelonephritis", "date_diagnosed": "2026-11-17"}]}, date(2026, 12, 1))
+        assert [event["text"] for event in events] == ["Pyelonephritis"]

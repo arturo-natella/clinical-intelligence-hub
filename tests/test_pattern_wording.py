@@ -409,6 +409,6 @@ def test_the_report_calls_no_source_diagnostic_criteria(tmp_path, monkeypatch):
     assert not [line for line in section if "Diagnostic criteria" in line]
     assert len([line for line in section if line.startswith("Source: ")]) == 5
     assert [line for line in section if line and line[0] in "🔴🟠🟡🟢•"] == [
-        "🟠 Diabetes-Cardiovascular-Renal axis", "🟡 Metabolic syndrome cluster",
-        "🟡 Microvascular damage correlation", "• Vitamin B12 Deficiency", "• Medicine review",
+        "🟠 Diabetes, heart and kidneys", "🟡 Metabolic syndrome",
+        "🟡 Eye changes and tingling feet", "• Vitamin B12 Deficiency", "• Medicine review",
     ]

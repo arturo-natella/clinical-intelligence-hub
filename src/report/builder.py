@@ -23,7 +23,10 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Optional
 
-from src.analysis.flag_questions import question_for_flag
+from src.analysis.flag_questions import (
+    TYPICAL, critical_note, in_order, lab_question, outside_words, own_goal, question_for_flag, range_text,
+    unmarked_outside,
+)
 from src.models import (
     AlertSeverity,
     AnalysisResults,
@@ -34,18 +37,21 @@ from src.models import (
     PatientProfile,
 )
 from src.report.lab_charts import CONVERSATION_STARTER, add_lab_charts
-from src.report.one_axis import add_one_axis, readings_of
+from src.report.one_axis import _STRENGTH, _full, _listing, _span, _when, add_one_axis, medicines_of, readings_of
+from src.standardization.loinc import is_typical_range
 from src.standardization.record_categories import (
     is_flagged,
     lab_flag,
     lab_has_result,
     lab_result_text,
     lab_result_token,
-    lab_test_key,
-    newest_results,
+    mark_text,
+    marked_critical,
+    misdated,
     number_text,
     plain_number,
     procedure_outcome,
+    result_day,
     unit_key,
 )
 
@@ -110,7 +116,7 @@ class ReportBuilder:
         # ── Section 4: Lab Trends ──
         self._section_4_lab_trends(timeline)
 
-        # ── Section 4b: Treatment Response ──
+        # ── Section 4b: Each Medicine, Before and Now ──
         self._section_4b_treatment_response(timeline)
 
         # ── Section 5: Imaging Analysis ──
@@ -125,7 +131,7 @@ class ReportBuilder:
         # ── Section 7b: Symptom Landscape ──
         self._section_7b_symptom_landscape(timeline)
 
-        # ── Section 7c: Drug-Drug Interaction Review ──
+        # ── Section 7c: Medicines Taken Together ──
         self._section_7c_interaction_review(timeline, analysis)
 
         # ── Section 8: Cross-Disciplinary Insights ──
@@ -237,7 +243,9 @@ class ReportBuilder:
         summary.add_run(f"Lab Results on File: {self._lab_count_text(timeline.labs)}\n")
         summary.add_run(f"Imaging Studies: {len(timeline.imaging)}\n")
         summary.add_run(f"Genetic Variants: {len(timeline.genetics)}\n")
-        summary.add_run(f"Allergies: {len(timeline.allergies)}")
+        named = [allergy.allergen + (f" ({allergy.reaction})" if allergy.reaction else "") for allergy in timeline.allergies]
+        summary.add_run("Allergies: " + (", ".join(named) or "nothing about allergies was found in these records. "
+                                                             "That doesn't mean there are none."))
 
     # ── Section 2: Health Timeline ────────────────────────────
 
@@ -258,6 +266,11 @@ class ReportBuilder:
                                f"{'Changed' if before else 'Started'} {med.name} {med.dosage or ''} {med.frequency or ''}".strip()
                                + (f", before that {before.dosage}" if before and before.dosage else ""),
                                med.provenance))
+        # The end of an active prescription is the day it runs out, not a stop
+        begun = {((med.name or "").lower(), med.start_date) for med in timeline.medications if med.start_date}
+        for med in timeline.medications:
+            if med.end_date and med.status.value == "discontinued" and ((med.name or "").lower(), med.end_date) not in begun:
+                events.append((med.end_date, "Medication", f"Stopped {med.name} {med.dosage or ''}".strip(), med.provenance))
 
         for lab in timeline.labs:
             if lab.test_date:
@@ -392,45 +405,80 @@ class ReportBuilder:
         # Newest first, as on the Labs page: on one day an entry's own result
         # comes before one listed with procedures, and undated entries come last.
         newest_first = sorted(timeline.labs, key=lambda l: l.test_date or date.min, reverse=True)
-        lab_groups: dict[str, list] = {lab_test_key(lab): [] for lab in timeline.labs}
-        for lab in newest_first:
-            lab_groups[lab_test_key(lab)].append(lab)
 
         # A test is flagged by an entry with a result: one listed without a
         # result never stands in for it.
+        entries = timeline.model_dump(mode="json")
+        order = in_order(entries)
+        words = outside_words(order)
+        beside = {id(lab): words.get(id(entry), "") for entry, lab in zip(entries["labs"], timeline.labs)}
+        as_read = {id(entry): lab for entry, lab in zip(entries["labs"], timeline.labs)}
         flagged_labs = []
-        for group in lab_groups.values():
-            resulted = newest_results(group)
+        for results in order.to_judge():
+            resulted = [as_read[id(entry)] for entry in results]
             marked = [l for l in resulted if self._is_flagged(l)]
             if marked:
                 flagged_labs.append((marked[0], resulted))
 
         if flagged_labs:
             self._doc.add_heading("Flagged Results", level=2)
+            flagged_labs.sort(key=lambda pair: (not critical_note(pair[1][0]), not marked_critical(pair[1][0])))
+            typical = False
             for flagged, resulted in flagged_labs:
                 p = self._doc.add_paragraph()
                 p.add_run(f"{flagged.name}: ").bold = True
-                p.add_run(f"{lab_result_text(flagged)} [{lab_flag(flagged)}] on {self._lab_date(flagged)}")
-                reference = self._reference_range(flagged)
+                p.add_run(f"{lab_result_text(flagged)} [{mark_text(flagged)}] on {self._lab_date(flagged)}")
+                reference = range_text(flagged.model_dump(mode="json"))
                 if reference:
-                    p.add_run(f" (Reference: {reference})")
+                    whose = "Typical range" if is_typical_range(flagged.model_dump()) else "Reference"
+                    typical = typical or whose == "Typical range"
+                    p.add_run(f" ({whose}: {reference})")
                 p.add_run(f"  [{self._format_provenance(flagged.provenance)}]")
 
                 latest = resulted[0]
+                if urgent := critical_note(latest):
+                    self._doc.add_paragraph().add_run(f"    {urgent}").bold = True
+                    self._ask(lab_question(latest.model_dump(mode="json"), order))
                 if latest is not flagged:
-                    label = self._flag_label(latest)
+                    label = self._flag_label(latest, beside)
                     self._doc.add_paragraph(
                         f"    {self._other_result_label(latest, flagged)}: {lab_result_text(latest)}"
                         f"{f' [{label}]' if label else ''} on {self._lab_date(latest)}"
                     )
+                if goal := own_goal(latest.model_dump(mode="json"), order):
+                    self._doc.add_paragraph(f"    {goal['says']}")
                 trend = self._lab_trend(resulted)
                 if trend:
                     self._doc.add_paragraph(f"    Trend: {trend}")
+            if typical:
+                self._doc.add_paragraph(TYPICAL)
+            asked = sum(1 for _, resulted in flagged_labs if critical_note(resulted[0]))
+            if asked < len(flagged_labs):
+                self._ask("Does this result need a closer look, and what could be behind it?" if len(flagged_labs) == 1 else
+                          f"Which of {'the other' if asked else 'these'} results need a closer look, and what could be behind them?")
 
-        entries = timeline.model_dump(mode="json")
+        if unmarked := unmarked_outside(order):
+            self._doc.add_heading("Not Marked in the Records, but Outside a Range", level=2)
+            for entry in unmarked:
+                lab = as_read[id(entry["results"][0])]
+                held = entry["of"] if entry["goal"] else f"{'the typical' if entry['typical'] else 'its reference'} range, {entry['range']}"
+                p = self._doc.add_paragraph()
+                p.add_run(f"{lab.name}: ").bold = True
+                marked = f", marked {entry['mark']}" if entry["mark"] else ""
+                p.add_run(f"{lab_result_text(lab)} on {self._lab_date(lab)} ({entry['side']} {held}{marked})"
+                          f"  [{self._format_provenance(lab.provenance)}]")
+                if entry["goal"]:
+                    self._doc.add_paragraph(f"    {entry['goal']['says']}")
+                if entry["later"]:
+                    self._doc.add_paragraph(f"    {entry['later']}")
+            if any(entry["typical"] for entry in unmarked):
+                self._doc.add_paragraph(TYPICAL)
+            self._ask("Nothing in my records marks this result. Does it need a closer look?" if len(unmarked) == 1 else
+                      "Nothing in my records marks these results. Does one of them need a closer look?")
+
         readings = readings_of({"vitals_log": self._tracked, "clinical_timeline": entries})
         shown = add_one_axis(self._doc, entries, level=2, readings=readings)
-        add_lab_charts(self._doc, entries["labs"], level=2, without=shown)
+        add_lab_charts(self._doc, entries["labs"], level=2, without=shown, medicines=medicines_of(entries))
 
         resulted = [lab for lab in newest_first if lab_has_result(lab)]
         listed = [lab for lab in newest_first if not lab_has_result(lab)]
@@ -452,7 +500,7 @@ class ReportBuilder:
             row.cells[0].text = lab.name
             row.cells[1].text = lab_result_text(lab, include_unit=False)
             row.cells[2].text = lab.unit or "—"
-            row.cells[3].text = self._flag_label(lab) or "—"
+            row.cells[3].text = self._flag_label(lab, beside) or "—"
             row.cells[4].text = str(lab.test_date or "Unknown")
             row.cells[5].text = self._format_provenance(lab.provenance)
         if len(resulted) > 100:
@@ -501,13 +549,15 @@ class ReportBuilder:
         return is_flagged(lab_flag(lab))
 
     @staticmethod
-    def _flag_label(lab) -> str:
-        """The flag as recorded; 'Not flagged' only for the entry's own result.
+    def _flag_label(lab, beside) -> str:
+        """The record's flag in words, or what stands beside the result, like "Above typical range"; 'Not flagged' only
+        for the entry's own result.
 
         An outcome copied from a procedure list never carried a flag, so no
         claim is made about one.
         """
-        return lab_flag(lab) or ("Not flagged" if lab_has_result(lab, include_outcome=False) else "")
+        return (beside.get(id(lab)) or mark_text(lab)
+                or ("Not flagged" if lab_has_result(lab, include_outcome=False) else ""))
 
     @staticmethod
     def _other_result_label(latest, flagged) -> str:
@@ -521,21 +571,7 @@ class ReportBuilder:
 
     @staticmethod
     def _lab_date(lab) -> str:
-        return str(lab.test_date) if lab.test_date else "date not recorded"
-
-    @staticmethod
-    def _reference_range(lab) -> str:
-        """The range as the Labs page writes it: '0 to 65 U/L', '>= 40', '<= 200'."""
-        low, high = lab.reference_low, lab.reference_high
-        if low is None and high is None:
-            return ""
-        if low is not None and high is not None:
-            text = f"{number_text(low)} to {number_text(high)}"
-        elif low is not None:
-            text = f">= {number_text(low)}"
-        else:
-            text = f"<= {number_text(high)}"
-        return f"{text} {lab.unit}" if lab.unit else text
+        return f"{lab.test_date}" + ", a date that can't be right" * misdated(lab) if lab.test_date else "date not recorded"
 
     @staticmethod
     def _lab_trend(resulted) -> str:
@@ -544,7 +580,7 @@ class ReportBuilder:
         A direction is stated only when both ends are plain numbers in one
         unit, and neither end's day holds another value that could be that end.
         """
-        dated = [lab for lab in resulted if lab.test_date]
+        dated = [lab for lab in resulted if result_day(lab)]
         if len(dated) < 2 or dated[0] is not resulted[0]:
             return ""
         latest, first = dated[0], dated[-1]
@@ -562,104 +598,42 @@ class ReportBuilder:
             f" → {lab_result_text(latest)} on {latest.test_date}"
         )
 
-    # ── Section 4b: Treatment Response ──────────────────────────
+    # ── Section 4b: Each medicine, before and now ───────────────
 
     def _section_4b_treatment_response(self, timeline):
-        """Per-medication scorecard: lab effectiveness + tolerability + conversation guide."""
-        if not timeline.medications:
-            return
-
+        """The results before each medicine and now, and what was logged with it."""
         try:
-            from src.analysis.treatment_response import TreatmentResponseAnalyzer
+            from src.report.treatment_response import compare
 
-            meds_data = [{"name": m.name, "dosage": m.dosage or "",
-                          "start_date": str(m.start_date) if m.start_date else None,
-                          "end_date": str(m.end_date) if m.end_date else None,
-                          "status": m.status.value if m.status else "unknown"}
-                         for m in timeline.medications]
-
-            labs_data = [{"name": lab.name, "value": lab.value, "value_text": lab.value_text,
-                          "unit": lab.unit or "",
-                          "test_date": str(lab.test_date) if lab.test_date else None,
-                          "provenance": {"source_file": lab.provenance.source_file if lab.provenance else "",
-                                         "source_page": lab.provenance.source_page if lab.provenance else None}}
-                         for lab in timeline.labs]
-
-            symptoms_data = [{"symptom_name": s.symptom_name,
-                              "episodes": [{"episode_date": str(ep.episode_date) if ep.episode_date else None,
-                                             "intensity": ep.intensity.value if ep.intensity else "mid",
-                                             "description": ep.description or s.symptom_name,
-                                             "linked_medication_id": ep.linked_medication_id}
-                                            for ep in s.episodes]}
-                             for s in timeline.symptoms]
-
-            genetics_data = [{"gene": g.gene, "variant": g.variant, "phenotype": g.phenotype}
-                             for g in timeline.genetics]
-
-            analyzer = TreatmentResponseAnalyzer()
-            result = analyzer.analyze(meds_data, labs_data, symptoms_data, genetics_data)
+            found = compare(timeline.model_dump(mode="json"))
         except Exception as e:
-            logger.warning(
-                "Treatment response analysis failed for report (error_type=%s)",
-                type(e).__name__,
-            )
+            logger.warning("Medicine comparison failed for report (error_type=%s)", type(e).__name__)
+            return
+        if not found["medicines"] and not found["not_listed"]:
             return
 
-        responses = result.get("medication_responses", [])
-        if not responses:
-            return
-
-        self._doc.add_heading("4b. Treatment Response", level=1)
-        self._doc.add_paragraph(
-            "For each medication you take: the lab values before you started it, "
-            "or before its last change of dose, and now, and the symptoms you "
-            "linked to it. That things happen at the same time doesn't mean one "
-            "led to the other. Discuss these findings with your doctor at your "
-            "next visit."
-        )
-
-        for resp in responses:
-            med_name = resp.get("medication_name", "Unknown")
-            dosage = resp.get("dosage", "")
-            heading = med_name + (f" {dosage}" if dosage else "")
-            self._doc.add_heading(heading, level=2)
-
-            # Lab effectiveness
-            for lr in resp.get("lab_effectiveness", []):
-                lab_name = lr.get("lab_name", lr.get("lab_key", ""))
-                assessment = lr.get("assessment", "")
-                baseline = lr.get("baseline")
-                current = lr.get("current", {})
-                unit = lr.get("unit", "")
-                lab_p = self._doc.add_paragraph(style="List Bullet")
-                lab_p.add_run(f"{lab_name}: ").bold = True
-                if assessment == "improved" and baseline:
-                    lab_p.add_run(f"Improved from {baseline['value']} to {current.get('value', '—')} {unit}")
-                elif assessment == "worsened" and baseline:
-                    lab_p.add_run(f"Changed from {baseline['value']} to {current.get('value', '—')} {unit} (worth discussing)")
-                elif assessment == "stable":
-                    lab_p.add_run(f"Stable at {current.get('value', '—')} {unit}")
-                else:
-                    lab_p.add_run(f"Currently at {current.get('value', '—')} {unit} (no pre-medication baseline)")
-
-            # Tolerability
-            tol = resp.get("tolerability", {})
-            total_eps = tol.get("total_episodes", 0)
-            p = self._doc.add_paragraph()
-            p.add_run("What you reported: ").bold = True
-            if total_eps == 0:
-                p.add_run(f"No symptoms linked to {med_name}.")
-            else:
-                p.add_run(f"{total_eps} symptom {'entry' if total_eps == 1 else 'entries'} linked to {med_name}.")
-
-            # Conversation guide
-            guide = resp.get("conversation_guide", {})
-            if guide.get("discuss_because"):
-                p = self._doc.add_paragraph()
-                p.add_run("\u2192 ").bold = True
-                p.add_run(guide["discuss_because"])
-
-            self._doc.add_paragraph()
+        self._doc.add_heading("4b. Your Medicines, Before and Now", level=1)
+        self._doc.add_paragraph(found["about"])
+        for row in found["medicines"]:
+            self._doc.add_heading(f"{row['name']} {row['dose']}".strip(), level=2)
+            self._doc.add_paragraph(row["since"])
+            for test in row["tests"]:
+                line = self._doc.add_paragraph(style="List Bullet")
+                line.add_run(f"{test['name']}: ").bold = True
+                line.add_run(" ".join(part for part in (test["text"], test["also"]) if part))
+            for text in filter(None, (row["alone"], row["kidneys"])):
+                self._doc.add_paragraph(text, style="List Bullet")
+            for felt in row["felt"]:
+                line = self._doc.add_paragraph(style="List Bullet")
+                line.add_run(felt["name"]).bold = True
+                line.add_run(f", {felt['text']}")
+            if row["question"]:
+                self._ask(row["question"])
+        for said, names in (("The records don't say since when these are taken, so there is no before and now", found["undated"]),
+                            ("No result or entry to set beside", found["nothing"]),
+                            ("You linked these to a medicine that isn't on your list of medicines", found["not_listed"])):
+            if names:
+                self._doc.add_paragraph(f"{said}: {', '.join(names)}.")
 
     # ── Section 5: Imaging Analysis ───────────────────────────
 
@@ -742,7 +716,7 @@ class ReportBuilder:
 
     def _section_7_patterns_flags(self, analysis: AnalysisResults, timeline: ClinicalTimeline):
         """Clinical flags, drug interactions, and patterns."""
-        labs = [lab.model_dump(mode="json") for lab in timeline.labs]
+        order = in_order(timeline.model_dump(mode="json"))
         self._doc.add_heading("7. Patterns, Flags & Drug Interactions", level=1)
 
         # Drug interactions
@@ -786,19 +760,29 @@ class ReportBuilder:
                     self._doc.add_paragraph(
                         f"    Evidence: {'; '.join(flag.evidence)}"
                     )
-                ask = self._doc.add_paragraph("    ")
-                ask.add_run("Ask your doctor: ").bold = True
-                ask.add_run(question_for_flag(flag.model_dump(mode="json"), {"labs": labs}))
+                self._ask(question_for_flag(flag.model_dump(mode="json"), order), indent="    ")
 
         if not analysis.drug_interactions and not analysis.flags:
             self._doc.add_paragraph(
-                "No significant patterns or flags were identified."
+                "The app's analysis has put nothing in this section. That is no all-clear: it may not have run, "
+                "and it can miss things."
+                + (" Section 7c names pairs of your medicines to ask about." if self._pairs(timeline, analysis) else "")
             )
+
+    def _pairs(self, timeline, analysis) -> list:
+        """The pairs of medicines section 7c names."""
+        try:
+            from src.analysis.interaction_timeline import medicine_pairs
+
+            return medicine_pairs(timeline.model_dump(mode="json"), analysis.model_dump(mode="json"))
+        except Exception as e:
+            logger.warning("Interaction timeline analysis failed for report (error_type=%s)", type(e).__name__)
+            return []
 
     # ── Section 7b: Symptom Landscape ──────────────────────────
 
     def _section_7b_symptom_landscape(self, timeline: ClinicalTimeline):
-        """Symptoms organized by body system with temporal clusters and unattributed list."""
+        """The symptoms by body system, those that came up together, and those linked to no medicine."""
         symptoms = timeline.symptoms
         if not symptoms:
             return  # Skip section entirely if no symptoms tracked
@@ -812,9 +796,8 @@ class ReportBuilder:
 
         self._doc.add_heading("Symptom Landscape", level=1)
         self._doc.add_paragraph(
-            "This section organizes all tracked symptoms by body system, "
-            "identifies temporal clusters (symptoms co-occurring within a "
-            "time window), and highlights symptoms not yet linked to any medication."
+            "The symptoms you logged by part of the body, the times when several came up together, "
+            "and the ones you haven't linked to a medicine."
         )
 
         # Convert symptoms to dicts for the classifier
@@ -852,7 +835,6 @@ class ReportBuilder:
                 row.cells[1].text = names
                 row.cells[2].text = str(total_eps)
 
-        # Temporal clusters
         enriched_symptoms = []
         for system_key, symptom_list in by_system.items():
             for s in symptom_list:
@@ -863,194 +845,110 @@ class ReportBuilder:
         analytics = SymptomAnalytics()
         clusters = analytics.detect_temporal_clusters(enriched_symptoms, window_days=14)
 
-        if clusters:
-            self._doc.add_heading("Temporal Clusters", level=2)
+        self._symptom_groups(clusters[::-1], sum(bool(s.get("episodes")) for s in enriched_symptoms))
+
+        unlinked = [s for s in enriched_symptoms
+                    if s.get("episodes") and not any(ep.get("linked_medication_id") for ep in s["episodes"])]
+        if unlinked:
+            self._doc.add_heading("Not Linked to a Medicine", level=2)
             self._doc.add_paragraph(
-                "These symptoms co-occurred within 14 days of each other, "
-                "which may indicate shared triggers or underlying causes."
+                "You haven't linked these to a medicine. That doesn't say whether one has to do with them."
             )
+            for s in unlinked:
+                newest = max(s["episodes"], key=lambda ep: str(ep.get("episode_date") or ""))
+                times = len(s["episodes"])
+                said = [{1: "once", 2: "twice"}.get(times, f"{times} times")]
+                if newest.get("episode_date"):
+                    said.append(f"{'the newest ' if times > 1 else ''}{_full(newest['episode_date'])}")
+                said += [word for _, word in [_STRENGTH.get(newest.get("intensity"), (0, ""))] if word]
+                line = self._doc.add_paragraph(style="List Bullet")
+                line.add_run(str(s.get("symptom_name") or "?")).bold = True
+                line.add_run(f" ({BODY_SYSTEM_LABELS.get(s['body_system'], 'Other')}): {', '.join(said)}")
+            self._ask("Could any of these come from something I already have, from a medicine, "
+                      "or from something we haven't looked at yet?")
 
-            for i, cluster in enumerate(clusters, 1):
-                p = self._doc.add_paragraph()
-                window = f"{cluster.get('window_start', '?')} to {cluster.get('window_end', '?')}"
-                p.add_run(f"Cluster {i} ({window})").bold = True
+    def _symptom_groups(self, groups, total):
+        """Times when several symptoms came up, newest first, and one question about the newest."""
+        if not groups:
+            return
+        self._doc.add_heading("Several Symptoms at About the Same Time", level=2)
+        self._doc.add_paragraph(
+            "In each group, every entry was logged within 14 days of another one. "
+            "That they came up together doesn't show why."
+            + (" Some come from different parts of the body, and a specialist may see only their own part."
+               if any(group["cross_system"] for group in groups) else "")
+        )
+        question = ""
+        for group in groups:
+            rows = {}
+            for entry in group["symptoms"]:
+                rows.setdefault(entry["symptom_name"], []).append(_STRENGTH.get(entry.get("intensity"), (0, "")))
+            first, last = date.fromisoformat(group["window_start"]), date.fromisoformat(group["window_end"])
+            when = _full(first) if first == last else _span(first, last)
+            # A group that holds nearly everything says nothing about which symptoms belong together.
+            everything = len(rows) > 6 and len(rows) >= total * 0.75
+            line = self._doc.add_paragraph(style="List Bullet")
+            line.add_run(f"{when}: ").bold = True
+            if everything:
+                line.add_run(f"{f'all {total}' if len(rows) == total else f'{len(rows)} of the {total}'} symptoms "
+                             "came up in this time, so no single group stands out.")
+            else:
+                said = []
+                for name, strengths in rows.items():
+                    word = max(strengths)[1]
+                    times = {1: "", 2: "twice"}.get(len(strengths), f"{len(strengths)} times")
+                    up_to = "up to " if word and len(set(strengths)) > 1 else ""
+                    said.append(f"{name} ({', '.join(filter(None, (times, up_to + word)))})" if times or word else name)
+                line.add_run(", ".join(said))
+            if question:
+                continue
+            if everything:
+                around = f"between {when.replace(' to ', ' and ')}" if first != last else f"on {when}"
+                question = f"Most of my symptoms came up {around}. What could have changed around then?"
+            else:
+                question = f"{_listing(list(rows))} came up around the same time ({when}). Could they belong together?"
+        self._ask(question)
 
-                cluster_symptoms = cluster.get("symptoms", [])
-                seen_names = set()
-                for cs in cluster_symptoms:
-                    name = cs.get("symptom_name", "?")
-                    if name not in seen_names:
-                        seen_names.add(name)
-                        body_sys = BODY_SYSTEM_LABELS.get(
-                            cs.get("body_system", "other"), "Other"
-                        )
-                        severity = cs.get("severity", "mid")
-                        bp = self._doc.add_paragraph(style="List Bullet")
-                        bp.add_run(f"{name} ({body_sys}, severity: {severity})")
-
-                if cluster.get("cross_system"):
-                    systems_involved = [
-                        BODY_SYSTEM_LABELS.get(bs, bs)
-                        for bs in cluster.get("body_systems_involved", [])
-                    ]
-                    self._doc.add_paragraph(
-                        f"    Cross-system cluster involving: {', '.join(systems_involved)}"
-                    )
-
-                attr_status = cluster.get("attribution_status", "all_unattributed")
-                if attr_status == "all_unattributed":
-                    self._doc.add_paragraph(
-                        "    Note: None of these symptoms are linked to a medication."
-                    )
-                elif attr_status == "mixed":
-                    self._doc.add_paragraph(
-                        "    Note: Some symptoms in this cluster are linked to medications, others are not."
-                    )
-
-                p_discuss = self._doc.add_paragraph()
-                p_discuss.add_run("    Discuss with your doctor because ").bold = True
-                p_discuss.add_run(
-                    "symptoms clustering together across body systems "
-                    "may suggest a systemic cause that individual specialists might miss."
-                )
-
-        # Unattributed symptoms
-        unattributed = []
-        for system_key, symptom_list in by_system.items():
-            for s in symptom_list:
-                has_attribution = False
-                for ep in s.get("episodes", []):
-                    if ep.get("linked_medication_id"):
-                        has_attribution = True
-                        break
-                if not has_attribution and len(s.get("episodes", [])) > 0:
-                    unattributed.append({
-                        "symptom_name": s.get("symptom_name", "?"),
-                        "body_system": system_key,
-                        "episode_count": len(s.get("episodes", [])),
-                    })
-
-        if unattributed:
-            self._doc.add_heading("Unattributed Symptoms", level=2)
-            self._doc.add_paragraph(
-                "The following symptoms have not been linked to any medication. "
-                "This does not mean they are unrelated to your treatment — "
-                "discuss these with your doctor to explore possible connections."
-            )
-
-            for ua in unattributed:
-                body_sys = BODY_SYSTEM_LABELS.get(ua["body_system"], "Other")
-                p = self._doc.add_paragraph(style="List Bullet")
-                p.add_run(f"{ua['symptom_name']}").bold = True
-                count = ua["episode_count"]
-                p.add_run(f" ({body_sys}) — {count} {'episode' if count == 1 else 'episodes'} recorded")
-
-            p_discuss = self._doc.add_paragraph()
-            p_discuss.add_run("Discuss with your doctor because ").bold = True
-            p_discuss.add_run(
-                "unattributed symptoms may be side effects of current medications, "
-                "symptoms of an undiagnosed condition, or related to lifestyle factors."
-            )
-
-    # ── Section 7c: Drug Interaction Review ─────────────────────
+    # ── Section 7c: Medicines taken together ────────────────────
 
     def _section_7c_interaction_review(self, timeline, analysis):
-        """Drug-drug interaction overlap zones with symptoms and PGx context."""
-        try:
-            from src.analysis.interaction_timeline import InteractionTimelineAnalyzer
-
-            medications = [{"name": m.name, "dosage": m.dosage or "",
-                            "start_date": str(m.start_date) if m.start_date else None,
-                            "end_date": str(m.end_date) if m.end_date else None,
-                            "status": m.status.value if m.status else "unknown"}
-                           for m in timeline.medications]
-
-            interactions = []
-            if hasattr(analysis, "drug_interactions") and analysis.drug_interactions:
-                for di in analysis.drug_interactions:
-                    interactions.append({
-                        "drug_a": di.drug_a if hasattr(di, "drug_a") else "",
-                        "drug_b": di.drug_b if hasattr(di, "drug_b") else "",
-                        "severity": di.severity if hasattr(di, "severity") else "moderate",
-                        "description": di.description if hasattr(di, "description") else "",
-                    })
-
-            symptoms_data = [{"symptom_name": s.symptom_name,
-                              "episodes": [{"episode_date": str(ep.episode_date) if ep.episode_date else None,
-                                             "intensity": ep.intensity.value if ep.intensity else "mid",
-                                             "linked_medication_id": getattr(ep, "linked_medication_id", None)}
-                                            for ep in s.episodes]}
-                             for s in timeline.symptoms]
-
-            genetics_data = [{"gene": g.gene, "variant": g.variant, "phenotype": g.phenotype}
-                             for g in timeline.genetics]
-
-            analyzer = InteractionTimelineAnalyzer()
-            result = analyzer.analyze(medications, interactions, symptoms_data, genetics_data)
-        except Exception as e:
-            logger.warning(
-                "Interaction timeline analysis failed for report (error_type=%s)",
-                type(e).__name__,
-            )
-            return
-
-        zones = result.get("overlap_zones", [])
+        """Pairs of medicines with a known interaction, and what was logged that has to do with them."""
+        zones = self._pairs(timeline, analysis)
         if not zones:
             return
 
-        self._doc.add_heading("7c. Drug Interaction Review", level=1)
+        from src.analysis.interaction_timeline import question_for_pair
+
+        self._doc.add_heading("7c. Medicines Taken Together", level=1)
         self._doc.add_paragraph(
-            "This section identifies medications you are taking simultaneously that "
-            "have known interactions. Discuss these overlaps with your doctor."
+            "Pairs of your medicines with something known about taking them together. "
+            "What that means for you is a question for your doctor."
         )
-
         for zone in zones:
-            med_a = zone.get("med_a", "Unknown")
-            med_b = zone.get("med_b", "Unknown")
-            sev = zone.get("interaction", {}).get("severity", "moderate")
-            desc = zone.get("interaction", {}).get("description", "")
-            duration = zone.get("duration_days", 0)
-            is_active = zone.get("is_active", False)
-
-            heading = f"{med_a} + {med_b} ({sev} severity)"
-            self._doc.add_heading(heading, level=2)
-
-            if desc:
-                self._doc.add_paragraph(desc)
-
-            status = "Currently active" if is_active else "Past overlap"
+            interaction = zone["interaction"]
+            rated = "not rated" if interaction["severity"] == "unrated" else f"{interaction['severity']} severity"
+            self._doc.add_heading(f"{zone['med_a']} + {zone['med_b']} ({rated})", level=2)
+            if interaction.get("description"):
+                self._doc.add_paragraph(interaction["description"])
+            start, end = (_when(date.fromisoformat(zone[day])) if zone[day] else "" for day in ("overlap_start", "overlap_end"))
             self._doc.add_paragraph(
-                f"    Overlap: {zone.get('overlap_start', '?')} to "
-                f"{zone.get('overlap_end', '?')} ({duration} days) — {status}"
-            )
+                "Both are on your list of medicines. The records don't say since when you take them together." if not start
+                else f"Taken together since {start}." if zone["is_active"] else f"Taken together from {start} to {end}.")
 
-            symptoms_during = zone.get("symptoms_during", [])
-            if symptoms_during:
-                self._doc.add_paragraph(f"    Symptoms during overlap: {len(symptoms_during)}")
-                for symp in symptoms_during[:5]:
-                    strength = {"high": "strong", "mid": "moderate", "low": "mild"}.get(symp.get("intensity"))
-                    said = [symp.get("symptom_name"), strength, symp.get("episode_date")]
+            reasons = {}
+            for symptom in zone["symptoms_during"]:
+                reasons.setdefault(symptom["why"], []).append(symptom["symptom_name"])
+            if reasons:
+                self._doc.add_paragraph("Logged in that time: " + "; ".join(
+                    f"{_listing(names)} ({why})" for why, names in reasons.items()) + ".")
+            for flag in zone["pgx_flags"]:
+                result = ", ".join(filter(None, (f"{flag['gene']} {flag['variant'] or ''}".strip(), flag["phenotype"])))
+                self._doc.add_paragraph(f"A gene result on file that matters for {flag['drug']}: {result}.")
+            if zone["is_active"]:
+                if interaction["severity"] == "critical":
                     self._doc.add_paragraph(
-                        "      • " + " — ".join(str(part) for part in said if part), style="List Bullet"
-                    )
-
-            pgx = zone.get("pgx_flags", [])
-            if pgx:
-                for flag in pgx:
-                    self._doc.add_paragraph(
-                        f"    Genetic context: {flag.get('gene', '?')} "
-                        f"{flag.get('variant', '')} — {flag.get('phenotype', '')}"
-                    )
-
-            if is_active:
-                p = self._doc.add_paragraph()
-                p.add_run("\u2192 Discuss with your doctor because ").bold = True
-                p.add_run(
-                    f"you are currently taking {med_a} and {med_b} together. "
-                    "Your doctor should review whether this combination is appropriate."
-                )
-
-            self._doc.add_paragraph()
+                        "Ask your doctor or pharmacist about this pair soon. Don't stop a medicine on your own.")
+                self._ask(question_for_pair(zone))
 
     # ── Section 8: Cross-Disciplinary ─────────────────────────
 
@@ -1232,8 +1130,7 @@ class ReportBuilder:
         self._doc.add_heading("8b. Deep Clinical Insight Maps", level=1)
         self._doc.add_paragraph(
             "These locally generated views connect information across your records. "
-            "They are discussion aids, not diagnoses or treatment instructions. "
-            "Forecasts are mathematical projections and may not reflect future results."
+            "They are discussion aids, not diagnoses or treatment instructions."
         )
 
         snapshots = (
@@ -1259,45 +1156,41 @@ class ReportBuilder:
             self._doc.add_paragraph("This analysis was not available.")
             return
 
-        ranked = snapshot.data.get("ranked_conditions", [])
-        if not ranked:
-            self._doc.add_paragraph(
-                "No candidate conditions were identified from the available findings."
-            )
-        else:
-            self._doc.add_paragraph(
-                "Candidate conditions are ranked by how many recorded findings match. "
-                "A match does not establish a diagnosis."
-            )
-            for condition in ranked[:10]:
-                label = condition.get("label") or condition.get("id") or "Candidate condition"
-                confidence = condition.get("confidence")
-                try:
-                    score = f"{float(confidence) * 100:.0f}% pattern match"
-                except (TypeError, ValueError):
-                    score = "pattern match score unavailable"
+        data = snapshot.data
+        if "about" not in data:
+            # Saved by the rules before December 30, 2026, which took "no pleural effusion" for a finding.
+            self._doc.add_paragraph("This analysis was not available.")
+            return
 
-                p = self._doc.add_paragraph(style="List Bullet")
-                p.add_run(f"{label} — {score}").bold = True
-
-                matched = condition.get("matched", [])
-                if matched:
-                    self._doc.add_paragraph(
-                        "    Matching record findings: " + ", ".join(map(str, matched[:6]))
-                    )
-                missing = condition.get("missing", [])
-                if missing:
-                    self._doc.add_paragraph(
-                        "    Findings not documented: " + ", ".join(map(str, missing[:5]))
-                    )
-                # The engine emits ruled_out as a bool and does not record which
-                # finding ruled the condition out, so there is nothing to list.
-                if condition.get("ruled_out"):
-                    self._doc.add_paragraph(
-                        "    Contrary evidence: a finding in your records may work "
-                        "against this possibility."
-                    )
+        self._doc.add_paragraph(data["about"])
+        worth_asking = [condition for condition in data["ranked_conditions"] if condition["worth_asking"]]
+        for condition in worth_asking[:10]:
+            p = self._doc.add_paragraph(style="List Bullet")
+            p.add_run(f"{condition['label']} — {condition['found_count']} of {condition['signs_count']} "
+                      "typical findings are in your records").bold = True
+            if condition.get("is_discovered"):
+                self._doc.add_paragraph("    Suggested by the AI model on this computer, not from the app's list.")
+            self._doc.add_paragraph(
+                "    In your records: " + "; ".join(entry["text"] for entry in condition["evidence"]))
+            if condition["missing"]:
+                self._doc.add_paragraph("    The app didn't find: " + ", ".join(condition["missing"]))
+            if condition["against"]:
+                self._doc.add_paragraph(f"    Points the other way: {'; '.join(condition['against'])}. "
+                                        "How much that says, your doctor can tell.")
+            self._ask(condition["question"], indent="    ")
+            if condition.get("right_away"):
+                self._doc.add_paragraph().add_run(f"    {condition['right_away']}").bold = True
+        if len(worth_asking) > 10:
+            self._doc.add_paragraph(f"{len(worth_asking) - 10} more are in the app, under Differential Dx.")
+        self._doc.add_paragraph(data["left_out_text"])
+        self._doc.add_paragraph(data["emergencies"])
         self._add_deep_insight_sources(snapshot)
+
+    @staticmethod
+    def _chain_result(node: dict) -> str:
+        """The patient's result for a step of a chain, by the test's own name, with its day."""
+        return (f"{node['patient_test'] or node['related_test']}: "
+                f"{node['patient_value'] or node['related_value']}" + (f", {node['date']}" if node.get("date") else ""))
 
     def _add_biomarker_insight(self, snapshot):
         self._doc.add_heading("Biomarker Cascades", level=2)
@@ -1307,33 +1200,47 @@ class ReportBuilder:
 
         cascades = snapshot.data.get("active_cascades", [])
         nodes = snapshot.data.get("nodes", [])
+        if any("title" not in cascade for cascade in cascades):
+            # Saved by the rules before December 30, 2026, which could read a cause into a result.
+            self._doc.add_paragraph("This analysis was not available.")
+            return
+
         if not cascades:
-            self._doc.add_paragraph(
-                "No biomarker cascade starting points matched the available lab results."
-            )
+            self._doc.add_paragraph(snapshot.data.get("about") or "No chain starts from your lab results.")
         else:
             self._doc.add_paragraph(
-                "These pathways show possible downstream effects to discuss or monitor; "
-                "they do not prove that each step is occurring."
+                "Each chain starts from a result outside its range in your records and names what "
+                "can go along with it, in general, mostly when a result is far outside its range. "
+                "It doesn't say that you have any of it, or that one result is the reason for another."
             )
-            for cascade in cascades[:10]:
-                name = cascade.get("name", "Biomarker cascade")
-                active = cascade.get("active_nodes", 0)
-                total = cascade.get("total_nodes", 0)
+            below = {(edge["cascade"], edge["target"]) for edge in snapshot.data.get("edges", [])}
+            for cascade in cascades:
+                steps = [node for node in nodes if node["cascade"] == cascade["name"]]
+                own = [node for node in steps if node["patient_has"]]
+                starts = [node for node in own if (cascade["name"], node["id"]) not in below]
                 p = self._doc.add_paragraph(style="List Bullet")
-                p.add_run(f"{name} — {active} of {total} linked markers present").bold = True
+                p.add_run(f"{cascade['title']} — " + "; ".join(map(self._chain_result, starts))).bold = True
 
-                matched_nodes = [
-                    node for node in nodes
-                    if node.get("cascade") == name and node.get("patient_has")
-                ]
-                if matched_nodes:
-                    labels = []
-                    for node in matched_nodes[:6]:
-                        label = node.get("label", "Marker")
-                        value = node.get("patient_value")
-                        labels.append(f"{label}: {value}" if value else label)
-                    self._doc.add_paragraph("    Record matches: " + "; ".join(labels))
+                also = [f"{node['label']} — {self._chain_result(node)}" for node in own if node not in starts]
+                if also:
+                    self._doc.add_paragraph("    Also outside its range in your records: " + "; ".join(also))
+                general = [node["label"] + (f" (measured: {node['measured']})" if node.get("measured") else "")
+                           for node in steps if not node["patient_has"]]
+                if general:
+                    self._doc.add_paragraph("    Can go along with it, in general: " + "; ".join(general))
+                for node in steps:
+                    if node["related_test"]:
+                        self._doc.add_paragraph(
+                            f"    Doctors look at this result for {node['label']}: {self._chain_result(node)}. "
+                            "That alone doesn't mean that you have it."
+                        )
+                self._ask(cascade["question"], indent="    ")
+        for what, results in (
+            ("Tests these chains know, outside their range without starting a chain", snapshot.data.get("left_out")),
+            ("The app can't tell from the records how these compare with their range", snapshot.data.get("unsure")),
+        ):
+            if results:
+                self._doc.add_paragraph(f"{what}: {'; '.join(results)}.")
         self._add_deep_insight_sources(snapshot)
 
     def _add_pgx_insight(self, snapshot):
@@ -1344,10 +1251,7 @@ class ReportBuilder:
 
         collisions = snapshot.data.get("collisions", [])
         if not collisions:
-            self._doc.add_paragraph(
-                "No gene-medication interactions were found in the available genetic "
-                "results and active medication list."
-            )
+            self._doc.add_paragraph(snapshot.data.get("about") or "This analysis was not available.")
         else:
             for collision in collisions[:15]:
                 severity = str(collision.get("severity", "info")).upper()
@@ -1364,6 +1268,8 @@ class ReportBuilder:
                     self._doc.add_paragraph(
                         f"    Guideline discussion point: {collision['action']}"
                     )
+                if collision.get("question"):
+                    self._ask(collision["question"], indent="    ")
         self._add_deep_insight_sources(snapshot)
 
     def _add_trajectory_insight(self, snapshot):
@@ -1373,44 +1279,40 @@ class ReportBuilder:
             return
 
         trajectories = snapshot.data.get("trajectories", [])
+        if any("about" not in trajectory for trajectory in trajectories):
+            # Saved by the rules before December 30, 2026, which took unit and range from a fixed table.
+            self._doc.add_paragraph("This analysis was not available.")
+            return
         if not trajectories:
-            self._doc.add_paragraph(
-                "No lab test had at least three dated numeric results for projection."
-            )
+            self._doc.add_paragraph("No lab test has results in numbers and in one unit from three or more days.")
         else:
+            self._doc.add_paragraph(
+                "Each test with results from three or more days, and where a straight line through them would go. "
+                "That is arithmetic, not a forecast: values rarely move in a straight line."
+            )
             for trajectory in trajectories[:15]:
-                name = trajectory.get("test_name", "Lab test")
-                unit = trajectory.get("unit") or ""
-                trend = trajectory.get("trend", {})
-                direction = trend.get("direction", "unknown")
-                confidence = trend.get("confidence", "unknown")
                 p = self._doc.add_paragraph(style="List Bullet")
-                p.add_run(
-                    f"{name} — {direction} trend ({confidence} confidence)"
-                ).bold = True
-
-                projections = []
-                for label, key in (("6 months", "projection_6mo"), ("12 months", "projection_12mo")):
-                    projection = trajectory.get(key) or {}
-                    if projection.get("value") is not None:
-                        projections.append(
-                            f"{label}: {projection['value']} {unit}".strip()
-                        )
-                if projections:
-                    self._doc.add_paragraph(
-                        "    Mathematical projection: " + "; ".join(projections)
-                    )
-
-                for warning in trajectory.get("warnings", [])[:3]:
-                    message = warning.get("message") if isinstance(warning, dict) else str(warning)
-                    if message:
-                        self._doc.add_paragraph(f"    Watch point: {message}")
+                p.add_run(f"{trajectory['test_name']} — ").bold = True
+                p.add_run(trajectory["about"])
+                for text in (trajectory["ahead"], *(warning["message"] for warning in trajectory["warnings"])):
+                    if text:
+                        self._doc.add_paragraph(f"    {text}")
+            if len(trajectories) > 15:
+                self._doc.add_paragraph(f"{len(trajectories) - 15} more are in the app, under Lab Trajectories.")
+            self._ask("Which of these should we keep an eye on, and how often should they be checked?")
+        for text in snapshot.data.get("left_out", []):
+            self._doc.add_paragraph(text)
         self._add_deep_insight_sources(snapshot)
+
+    def _ask(self, question, indent=""):
+        """One question to take to the doctor, on a line of its own."""
+        line = self._doc.add_paragraph(indent)
+        line.add_run("Ask your doctor: ").bold = True
+        line.add_run(question)
 
     def _add_deep_insight_sources(self, snapshot):
         """Add compact record-level provenance for an insight snapshot."""
         if not snapshot.provenance:
-            self._doc.add_paragraph("Sources: No record-level provenance available.")
             return
 
         citations = [
@@ -1426,12 +1328,8 @@ class ReportBuilder:
 
     def _section_9_questions(self, analysis: AnalysisResults):
         """Generated questions to discuss with providers."""
+        elsewhere = any(paragraph.text.lstrip().startswith("Ask your doctor: ") for paragraph in self._doc.paragraphs)
         self._doc.add_heading("9. Questions for Your Doctor", level=1)
-
-        self._doc.add_paragraph(
-            "Based on the analysis of your medical records, these questions "
-            "may be worth discussing at your next appointment:"
-        )
 
         questions = [
             q.question if isinstance(q, DoctorQuestion) else q
@@ -1449,14 +1347,20 @@ class ReportBuilder:
                 questions.append(flag.question_for_doctor)
 
         if questions:
+            self._doc.add_paragraph(
+                "Based on the analysis of your medical records, these questions "
+                "may be worth discussing at your next appointment:"
+            )
             for i, question in enumerate(questions, 1):
                 p = self._doc.add_paragraph()
                 p.add_run(f"{i}. ").bold = True
                 p.add_run(question)
-        else:
+        if elsewhere:
             self._doc.add_paragraph(
-                "No specific questions were generated. Your records appear "
-                "well-documented and consistent."
+                f"{'More' if questions else 'The'} questions stand with the findings above, each after “Ask your doctor”.")
+        elif not questions:
+            self._doc.add_paragraph(
+                "The app has no question from these records. That doesn't mean there is nothing to ask."
             )
 
     # ── Section 10: Disclaimer & Sources ──────────────────────
@@ -1486,7 +1390,8 @@ class ReportBuilder:
         # Methodology
         self._doc.add_heading("Methodology", level=2)
         self._doc.add_paragraph(
-            "This report was generated using a 6-pass analysis pipeline:"
+            "The app reads and checks records in these steps. Which of them ran depends on the computer, the internet "
+            "connection and the settings."
         )
         methods = [
             "Pass 0: File classification, OCR (Apple Vision/Tesseract), deduplication",
@@ -1497,7 +1402,7 @@ class ReportBuilder:
             "Pass 2: Gemini 3 Flash gap-filling (cloud, PII-redacted)",
             "Pass 3: Gemini 3 Flash pattern detection and cross-disciplinary analysis (cloud, PII-redacted)",
             "Pass 4: Gemini 3 Flash literature synthesis (cloud, PII-redacted)",
-            "Pass 5: Clinical validation (OpenFDA, RxNorm, PubMed, DrugBank)",
+            "Pass 5: Clinical validation (OpenFDA, RxNorm, PubMed, and the app's own list of genes and medicines)",
             "Pass 6: Report generation",
         ]
         for method in methods:
@@ -1513,7 +1418,7 @@ class ReportBuilder:
             ("Documents Processed", str(file_count or len(profile.processed_files))),
             ("Report Generated", datetime.now().strftime("%Y-%m-%d %H:%M")),
             ("Pipeline Version", profile.pipeline_version),
-            ("Medications Found", str(len(profile.clinical_timeline.medications))),
+            ("Medications Found", str(len(medicines_of(profile.clinical_timeline.model_dump(mode="json"))))),
             ("Lab Results Found", str(sum(map(lab_has_result, profile.clinical_timeline.labs)))),
             *([("Tests Listed Without a Result", str(listed_count))] if listed_count else []),
             ("Diagnoses Found", str(len(profile.clinical_timeline.diagnoses))),
@@ -1521,7 +1426,7 @@ class ReportBuilder:
             ("Genetic Variants", str(len(profile.clinical_timeline.genetics))),
             ("Drug Interactions Flagged", str(len(profile.analysis.drug_interactions))),
             ("Clinical Flags", str(len(profile.analysis.flags))),
-            ("Cross-Disciplinary Connections", str(len(profile.analysis.cross_disciplinary))),
+            ("Cross-Disciplinary Connections", str(len(self._merged_cross_disciplinary(profile.analysis)))),
             ("Literature Citations", str(len(profile.analysis.literature))),
         ]
 
@@ -1534,9 +1439,8 @@ class ReportBuilder:
         if redaction_summary:
             self._doc.add_heading("Privacy Protection (PII Redaction)", level=2)
             self._doc.add_paragraph(
-                "All patient-identifying information was removed before any "
-                "data was sent to cloud services. The following PII types were detected "
-                "and redacted:"
+                "Before text goes to a cloud service, the app looks for names, dates and numbers that show whose "
+                "records these are, and takes out what it finds. It can miss some. Found and taken out:"
             )
             table = self._doc.add_table(rows=1, cols=2)
             table.style = "Light Grid Accent 1"

@@ -16,6 +16,7 @@ and can load the full LOINC CSV when available.
 import csv
 import logging
 import re
+from functools import lru_cache
 from pathlib import Path
 from typing import Optional
 
@@ -230,13 +231,19 @@ _UNIT_SYNONYMS = {
     "10*12/l": "10^6/ul", "x10e12/l": "10^6/ul",
     "ug/l": "ng/ml", "ng/l": "pg/ml", "iu/l": "u/l", "uiu/ml": "miu/l", "mu/l": "miu/l",
     "sec": "seconds", "s": "seconds", "mm/h": "mm/hr",
-    "ml/min/1.73m^2": "ml/min/1.73m2", "ml/min/{1.73_m2}": "ml/min/1.73m2",
+    # As Quest, Labcorp and older hospital systems print them
+    "thousand/ul": "10^3/ul", "th/cmm": "10^3/ul", "th/cumm": "10^3/ul",
+    "million/ul": "10^6/ul", "mil/cmm": "10^6/ul", "mil/cumm": "10^6/ul",
+    "%oftotalhgb": "%", "units/l": "u/l",
+    **dict.fromkeys(("ml/min", "ml/min/1.73", "ml/min/1.73m^2", "ml/min/1.73m*2", "ml/min/1.73sqm", "ml/min/1.73sq.m",
+                     "ml/min/{1.73_m2}"), "ml/min/1.73m2"),
 }
+_RAISED = str.maketrans("\u2070\u00b9\u00b2\u00b3\u2074\u2075\u2076\u2077\u2078\u2079", "0123456789")
 _UNITLESS = frozenset({"", "ratio", "{ratio}", "inr", "ph", "index"})
 
 # Raised when the matcher, the seed codes, or the repair below change, so a
 # profile saved before is repaired once more when it next loads.
-CODES_VERSION = 2
+CODES_VERSION = 3
 
 # Until 2026-11-03 names were matched by raw substring ("na" inside
 # "urinalysis" gave Sodium), and many rows held another test's code. These
@@ -267,8 +274,9 @@ _ADDED_ALIASES = {
 
 
 def _unit_key(unit) -> str:
-    key = str(unit or "").strip().lower().replace(" ", "").replace("µ", "u").replace("μ", "u")
-    key = key.replace("mcg", "ug")
+    key = str(unit or "").strip().lower().replace(" ", "").replace("µ", "u").replace("μ", "u").replace("\u00d7", "x")
+    key = re.sub("[\u2070\u00b9\u00b2\u00b3\u2074-\u2079]+", lambda raised: "^" + raised[0].translate(_RAISED), key)
+    key = key.replace("mcg", "ug").removesuffix("(calc)")
     return _UNIT_SYNONYMS.get(key, key)
 
 
@@ -317,7 +325,8 @@ def repair_saved_lab_codes(profile: dict, db: "LOINCDatabase") -> dict:
     """
     if not isinstance(profile, dict) or not profile:
         return profile
-    if (profile.get("lab_codes_version") or 0) >= CODES_VERSION:
+    saved = profile.get("lab_codes_version") or 0
+    if saved >= CODES_VERSION:
         return profile
     for lab in (profile.get("clinical_timeline") or {}).get("labs") or []:
         if not isinstance(lab, dict):
@@ -328,7 +337,8 @@ def repair_saved_lab_codes(profile: dict, db: "LOINCDatabase") -> dict:
             unit=lab.get("unit"),
             reference_low=lab.get("reference_low"),
             reference_high=lab.get("reference_high"),
-            saved_by_old_matcher=True,
+            # From version 2 on the codes are right. Only units have been learned since (3).
+            saved_by_old_matcher=saved < 2,
         )
         for key, value in zip(("loinc_code", "reference_low", "reference_high"), repaired):
             if lab.get(key) != value:
@@ -618,3 +628,35 @@ class LOINCDatabase:
     @staticmethod
     def _legacy_normalize(name: str) -> str:
         return str(name or "").lower().strip().replace("-", " ").replace("_", " ")
+
+
+@lru_cache(maxsize=1)
+def _own_table() -> LOINCDatabase:
+    return LOINCDatabase()
+
+
+@lru_cache(maxsize=4096)
+def _own_range(name: str, code: str, unit: str) -> tuple:
+    table = _own_table()
+    known = table.lookup_by_code(code) if code else table.lookup(name)
+    return (known["reference_low"], known["reference_high"]) if known and units_confirm(unit, known["unit"]) else (None, None)
+
+
+@lru_cache(maxsize=4096)
+def longer_names(name: str) -> tuple:
+    """The names of other tests that hold this one, the longest first: "hemoglobin a1c" for "Hemoglobin"."""
+    table = _own_table()
+    key, own = table._normalize(name), (table.lookup(name) or {}).get("code")
+    return tuple(sorted((other for other, code in table._name_index.items()
+                         if key and other != key and code != own and f" {key} " in f" {other} "), key=len, reverse=True))
+
+
+def is_typical_range(lab: dict) -> bool:
+    """Whether the range saved with a result may be this table's, not the record's.
+
+    Reading a page keeps no printed range, so `standardize` filled in most saved ranges from here, and
+    nothing in a saved result says so. A lab that prints the very same range can't be told from it.
+    """
+    saved = lab.get("reference_low"), lab.get("reference_high")
+    return saved != (None, None) and saved == _own_range(
+        str(lab.get("name") or lab.get("test_name") or ""), str(lab.get("loinc_code") or ""), str(lab.get("unit") or ""))
