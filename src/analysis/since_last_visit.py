@@ -492,7 +492,9 @@ def _without_days(entries: list) -> tuple:
 
 def medicine_changes(medications: list, since: str, today: Optional[date] = None) -> dict:
     """The medicines started, stopped or changed in dose on or after `since`, newest first,
-    none after today. A medicine whose status is active is never listed as stopped.
+    none after today. A medicine whose status is active is never listed as stopped:
+    its end day is told as "ended", unless another course carried on from it, and
+    is not the newest change on file.
 
     Also how many are active, how many of those name a prescriber, how many
     prescribers they name, the newest change on file however old, how many
@@ -519,7 +521,7 @@ def medicine_changes(medications: list, since: str, today: Optional[date] = None
             active.append((medicine, _plain(med.get("prescriber"))))
         if copied:
             continue
-        # The end of an active medicine is kept only to see what carried on from it.
+        # An active medicine's end day is not a stop: the record says both.
         for what, day in (("started", days[0]), ("ended" if status == "active" else "stopped", days[1])):
             if day and day <= latest:
                 recorded.append({
@@ -531,11 +533,12 @@ def medicine_changes(medications: list, since: str, today: Optional[date] = None
     undated, stopped = _without_days(entries)
     changes = [{key: value for key, value in change.items() if key != "one_day"}
                for change in _without_renewals(recorded)]
-    on_file = [change for change in _dose_changes(_listed_once(changes)) if change["what"] != "ended"]
-    # By name, then "changed", "started", "stopped"; then newest day first (a stable sort).
+    on_file = _dose_changes(_listed_once(changes))
+    # By name, then "changed", "ended", "started", "stopped"; then newest day first (a stable sort).
     on_file.sort(key=lambda c: (_plain(c["name"]), c["what"], str(c)))
     on_file.sort(key=lambda c: c["day"], reverse=True)
-    newest = {key: on_file[0][key] for key in ("name", "what", "day")} if on_file else None
+    newest = next(({key: change[key] for key in ("name", "what", "day")}
+                   for change in on_file if change["what"] != "ended"), None)
     return {"changes": [c for c in on_file if _last_it_can_be(c["day"]) >= since],
             "active": len({medicine for medicine, _ in active}),
             "prescribers": len({prescriber for _, prescriber in active if prescriber}),
@@ -698,6 +701,8 @@ def _change_line(change: dict) -> dict:
         text = f"{change['name']}: dose changed {day}, {change['before_dose']} → {dose}"
     else:
         named = f"{change['name']} {dose}" if dose else change["name"]
+        if change["what"] == "ended":
+            return _line(f"{named}: listed as active, with an end day of {day} on file.", source=_where(change["source"]))
         text = f"{named}: {change['what']} {day}"
     if change["prescriber"]:
         text += f", {change['prescriber']}"
