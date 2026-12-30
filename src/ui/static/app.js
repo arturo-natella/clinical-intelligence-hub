@@ -3667,18 +3667,18 @@ var App = {
     _vpMeds: function(meds) {
         var card = this._vpTable("Current Medications", ["Medication", "Dosage", "Frequency", "For"],
             meds.map(function(m) { return [m.name, m.dosage, m.frequency, m.reason]; }));
-        // A warning comes with each of its medicines: say it once, with their names.
-        var names = new Map();
+        // A warning comes with each of its medicines: say it once, with both names as the Word file has them.
+        // The list may write one of them differently ("Metoprolol Succinate" for "Metoprolol").
+        var warnings = new Map();
         meds.forEach(function(m) {
             (m.interactions || []).forEach(function(ix) {
-                if (!ix.description) return;
-                names.set(ix.description, (names.get(ix.description) || []).concat(m.name));
+                if (ix.description) warnings.set(ix.drugs + ": " + ix.description, true);
             });
         });
-        names.forEach(function(pair, description) {
+        warnings.forEach(function(_, text) {
             var w = document.createElement("div");
             w.className = "visit-prep-warning";
-            w.textContent = "\u26a0 " + pair.join(" and ") + ": " + description;
+            w.textContent = "\u26a0 " + text;
             card.appendChild(w);
         });
         return card;
