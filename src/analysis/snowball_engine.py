@@ -620,7 +620,7 @@ CONDITION_DB = {
     },
     "depression": {
         "label": "Major Depression",
-        "category": "neurologic",
+        "category": "psychiatric",
         "expected": [
             "depression", "depressed mood", "anhedonia",
             "insomnia", "hypersomnia", "weight change",

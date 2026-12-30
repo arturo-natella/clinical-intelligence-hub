@@ -2149,6 +2149,7 @@ div.map-item.is-lit { background: var(--accent-primary-12); }
     font-size: 14px;
     font-weight: 600;
     line-height: 1.5;
+    text-wrap: pretty;
     color: var(--text-primary);
 }
 .snowball-left-out {
