@@ -44,3 +44,9 @@ def test_only_visit_and_provider_notes_count_as_visits():
     ]}
     assert slv.visit_days(timeline) == [
         {"day": "2025-08-01", "provider": "Dr. A"}, {"day": "2025-07-01", "provider": None}]
+
+def test_the_sheet_can_be_built_for_a_fixed_day():
+    day = date(2025, 6, 30)
+    assert slv.newest_record_day(_timeline(), day) <= "2025-06-30"
+    assert all(d["day"] <= "2025-06-30" for d in slv.visit_days(_timeline(), day))
+    assert slv.suggest_start(_timeline(), day)["day"] != "2025-12-01"

@@ -26,16 +26,13 @@ def _lab_day(lab) -> Optional[str]:
     return _iso_day(lab.get("test_date") or lab.get("date") or lab.get("collected_date"))
 
 
-def visit_days(timeline: dict) -> list[dict]:
+def visit_days(timeline: dict, today: Optional[date] = None) -> list[dict]:
     """The newest visit on file for each provider, newest first, none after today.
 
     A visit is a visit or provider note, or a procedure. Records that name no
     provider share one entry.
     """
-    return _visits_until(timeline, date.today().isoformat())
-
-
-def _visits_until(timeline: dict, latest: str) -> list[dict]:
+    latest = (today or date.today()).isoformat()
     visits = [
         (note.get("note_date"), note.get("provider"))
         for note in timeline.get("notes") or []
@@ -62,7 +59,7 @@ def suggest_start(timeline: dict, today: date, chosen: Optional[str] = None) -> 
     newest visit, then the lab day before the newest, then 90 days back.
     """
     latest = today.isoformat()
-    visits = _visits_until(timeline, latest)
+    visits = visit_days(timeline, today)
 
     picked = _iso_day(chosen) if chosen and len(chosen) == 10 else None
     if picked and picked <= latest:
@@ -81,7 +78,7 @@ def suggest_start(timeline: dict, today: date, chosen: Optional[str] = None) -> 
     return {"day": (today - _DEFAULT_REACH).isoformat(), "from": "default", "provider": None}
 
 
-def newest_record_day(timeline: dict) -> Optional[str]:
+def newest_record_day(timeline: dict, today: Optional[date] = None) -> Optional[str]:
     """The latest day in any lab, note, procedure, imaging study or medicine, not after today."""
     days = [_lab_day(lab) for lab in timeline.get("labs") or []]
     for section, fields in (
@@ -91,5 +88,5 @@ def newest_record_day(timeline: dict) -> Optional[str]:
         ("medications", ("start_date", "end_date")),
     ):
         days += [_iso_day(record.get(field)) for record in timeline.get(section) or [] for field in fields]
-    latest = date.today().isoformat()
+    latest = (today or date.today()).isoformat()
     return max((day for day in days if day and day <= latest), default=None)
