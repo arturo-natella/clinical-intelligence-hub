@@ -89,6 +89,21 @@ def stated(text: str, phrase: str) -> str:
     return _CLOSED_UP.sub(r"\1. ", said).rstrip(". ")
 
 
+_KIN = (r"(?:(?:maternal|paternal)\s+)?(?:(?:grand|great[- ]?)*(?:mother|father|aunt|uncle)|grandparent|parent|mom|dad|"
+        r"sister|brother|sibling|cousin|daughter|son|niece|nephew)s?")
+_NOT_NEW = re.compile(
+    r"^\W*(?:(?:family|fam|personal|past)\s+(?:medical\s+)?(?:history|hx)|fhx?|f/h|history\s+of|hx\s+of|h/o)\b"
+    rf"|^\W*{_KIN}\s*(?::|with\b|had\b|has\b|died\b)"
+    rf"|\bin\s+(?:(?:his|her|their|the|my)\s+)?{_KIN}\W*$"
+    r"|\bruns?\s+in\s+(?:(?:his|her|their|the|my)\s+)?family\b", re.I)
+
+
+def tells_of_family_or_past(name) -> bool:
+    """True when an entry among the diagnoses is no news of its day: "Family history of diabetes",
+    "Mother with lupus", "Personal history of melanoma". Lists of problems hold such entries."""
+    return bool(_NOT_NEW.search(str(name or "")))
+
+
 def stated_of_a_relative(text: str, phrase: str) -> bool:
     """True when ``text`` names ``phrase`` as a relative's: "Family history of diabetes"."""
     return bool(Evidence(text_entries=[text]).find_family(phrase))

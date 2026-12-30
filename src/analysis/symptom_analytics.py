@@ -156,11 +156,17 @@ def _met(a: list, b: list) -> list:
 
 
 def symptoms_together(symptoms: list) -> dict:
-    """Which two symptoms were logged within two days of each other more than once, in words."""
-    logged = {}
+    """Which two symptoms were logged within two days of each other more than once, in words.
+
+    "Headache" and "headache" are one symptom, and a day still to come is a slip of the pen.
+    """
+    logged, names, today = {}, {}, date.today()
     for symptom in symptoms or []:
+        name = " ".join(str(symptom.get("symptom_name") or "").split())
+        if not name:
+            continue
         days = {_day(entry.get("episode_date")) for entry in symptom.get("episodes") or []} - {None}
-        logged.setdefault(symptom.get("symptom_name") or "Unknown", set()).update(days)
+        logged.setdefault(names.setdefault(name.lower(), name), set()).update(day for day in days if day <= today)
 
     pairs, once = [], 0
     for (one, its), (other, others) in combinations(logged.items(), 2):
@@ -243,7 +249,7 @@ class SymptomAnalytics:
             name = s.get("symptom_name", "Unknown")
             day_counts = defaultdict(int)
 
-            for ep in s.get("episodes", []):
+            for ep in s.get("episodes") or []:
                 ep_date = self._parse_date(ep.get("episode_date"))
                 if ep_date and year_ago <= ep_date <= today:
                     day_counts[ep_date.isoformat()] += 1
@@ -288,7 +294,7 @@ class SymptomAnalytics:
             name = s.get("symptom_name", "Unknown")
             grid = [[0] * 7 for _ in range(4)]  # 4 time slots × 7 days
 
-            for ep in s.get("episodes", []):
+            for ep in s.get("episodes") or []:
                 ep_date = self._parse_date(ep.get("episode_date"))
                 part = part_of_day(ep.get("time_of_day"))
 
@@ -330,7 +336,7 @@ class SymptomAnalytics:
         trigger_counts = Counter()
 
         for s in symptoms:
-            for ep in s.get("episodes", []):
+            for ep in s.get("episodes") or []:
                 triggers = (ep.get("triggers") or "").strip()
                 if triggers:
                     # Split on comma, semicolon, or "and"
@@ -353,7 +359,7 @@ class SymptomAnalytics:
 
         for s in symptoms:
             name = s.get("symptom_name", "Unknown")
-            episodes = s.get("episodes", [])
+            episodes = s.get("episodes") or []
             if not episodes:
                 result.append({
                     "symptom_name": name,
@@ -393,7 +399,7 @@ class SymptomAnalytics:
 
     def _episode_timeline(self, symptom: dict) -> list:
         """Chronological episode list for single-symptom detail view."""
-        episodes = symptom.get("episodes", [])
+        episodes = symptom.get("episodes") or []
         timeline = []
 
         for ep in episodes:
@@ -475,7 +481,7 @@ class SymptomAnalytics:
             all_descriptions = []
             all_triggers = []
 
-            for ep in s.get("episodes", []):
+            for ep in s.get("episodes") or []:
                 desc = (ep.get("description") or "").strip()
                 if desc:
                     all_descriptions.append(desc.lower())
@@ -505,7 +511,7 @@ class SymptomAnalytics:
                 word for text in all_triggers for word in set(re.findall(r'\b[a-zA-Z]{3,}\b', text))
             )
             tracked = set()
-            for c in s.get("counter_definitions", []):
+            for c in s.get("counter_definitions") or []:
                 claim = (c.get("doctor_claim") or "").lower()
                 tracked.update(re.findall(r'\b[a-zA-Z]{3,}\b', claim))
 
@@ -565,7 +571,7 @@ class SymptomAnalytics:
         episodes_text = []
         for s in symptoms:
             name = s.get("symptom_name", "")
-            for ep in s.get("episodes", []):
+            for ep in s.get("episodes") or []:
                 desc = (ep.get("description") or "").strip()
                 trig = (ep.get("triggers") or "").strip()
                 sev = ep.get("intensity") or "not rated"
@@ -655,14 +661,14 @@ class SymptomAnalytics:
     def _summary_stats(self, symptoms: list) -> dict:
         """Overall summary statistics."""
         total_episodes = sum(
-            len(s.get("episodes", [])) for s in symptoms
+            len(s.get("episodes") or []) for s in symptoms
         )
         total_symptoms = len(symptoms)
 
         # Most active symptom
         most_active = max(
             symptoms,
-            key=lambda s: len(s.get("episodes", [])),
+            key=lambda s: len(s.get("episodes") or []),
             default=None,
         )
         most_active_name = most_active.get("symptom_name") if most_active else None
@@ -717,7 +723,7 @@ class SymptomAnalytics:
         for s in symptoms:
             symptom_name = s.get("symptom_name", "Unknown")
             body_system = s.get("body_system", "other")
-            for ep in s.get("episodes", []):
+            for ep in s.get("episodes") or []:
                 ep_date = self._parse_date(ep.get("episode_date"))
                 if ep_date is None:
                     continue

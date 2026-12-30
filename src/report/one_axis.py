@@ -21,6 +21,7 @@ from src.analysis.anomaly_investigator import AnomalyInvestigator
 from src.analysis.med_lab_mapping import DOSED_BY_KIDNEYS, MED_LAB_EFFECTS, acts_on
 from src.analysis.diagnostic_engine.pharmacogenomics import gene_result_types
 from src.analysis.side_effect_scorer import COMMON_SIDE_EFFECTS, GENE_DRUG_RISK
+from src.analysis.text_match import tells_of_family_or_past
 from src.models import is_negated_status
 from src.report.lab_charts import MIN_DAYS, _ticks as value_ticks, dated_ahead, in_no_one_unit, limits, measured_on, series
 from src.standardization.record_categories import matches_test, number_text
@@ -376,6 +377,18 @@ def _symptoms(entries, medicines, today) -> list:
     return list(rows.values())
 
 
+def scan_name(entry) -> str:
+    """"CT, Abdomen", and "Abdominal Ultrasound" without naming the abdomen twice."""
+    kind, region = str(entry.get("modality") or "Imaging"), str(entry.get("body_region") or "")
+    known = any(word[:5].lower() in kind.lower() for word in region.split())
+    return kind if known or not region else f"{kind}, {region}"
+
+
+def is_hospital(entry) -> bool:
+    """Whether a note of the records tells of a stay in hospital or an emergency visit."""
+    return bool(_HOSPITAL.search(f"{str(entry.get('note_type') or '').replace('_', ' ')} {entry.get('summary') or ''}"))
+
+
 def _events(timeline, today) -> list:
     """What the records say happened, with the day and the page that says so."""
     found = []
@@ -390,17 +403,14 @@ def _events(timeline, today) -> list:
                           "source": f"{source['source_file']}{page}" if source.get("source_file") else ""})
 
     for entry in timeline.get("diagnoses") or []:
-        if not is_negated_status(entry.get("status"), entry.get("name")):
+        if not is_negated_status(entry.get("status"), entry.get("name")) and not tells_of_family_or_past(entry.get("name")):
             add(_day(entry.get("date_diagnosed")), "condition", entry.get("name"), entry)
     for entry in timeline.get("procedures") or []:
         add(_day(entry.get("procedure_date") or entry.get("date")), "procedure", entry.get("name"), entry)
     for entry in timeline.get("imaging") or []:
-        kind, region = str(entry.get("modality") or "Imaging"), str(entry.get("body_region") or "")
-        known = any(word[:5].lower() in kind.lower() for word in region.split())  # "Abdominal Ultrasound" of the abdomen
-        add(_day(entry.get("study_date")), "imaging", kind if known or not region else f"{kind}, {region}", entry)
+        add(_day(entry.get("study_date")), "imaging", scan_name(entry), entry)
     for entry in timeline.get("notes") or []:
-        text = f"{str(entry.get('note_type') or '').replace('_', ' ')} {entry.get('summary') or ''}"
-        add(_day(entry.get("note_date")), "hospital" if _HOSPITAL.search(text) else "visit", entry.get("summary"), entry)
+        add(_day(entry.get("note_date")), "hospital" if is_hospital(entry) else "visit", entry.get("summary"), entry)
     return sorted(found, key=lambda event: event["day"])
 
 

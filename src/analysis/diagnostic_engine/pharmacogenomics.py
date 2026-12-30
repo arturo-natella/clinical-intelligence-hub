@@ -610,9 +610,9 @@ class PharmacogenomicEngine:
         }
         about: what to say when nothing on the list fits.
         """
-        timeline = profile_data.get("clinical_timeline", {})
-        genetics = timeline.get("genetics", [])
-        medications = timeline.get("medications", [])
+        timeline = profile_data.get("clinical_timeline") or {}
+        genetics = timeline.get("genetics") or []
+        medications = timeline.get("medications") or []
 
         # Build lookups
         gene_profiles = self._parse_genetic_profiles(genetics)

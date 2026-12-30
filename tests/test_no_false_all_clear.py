@@ -49,7 +49,7 @@ def test_an_inr_on_warfarin_is_never_judged_by_the_range_of_people_who_dont_take
     assert "loser to its range" not in test["text"] and "outside its range" not in test["text"]
     assert ("The usual goal with Warfarin is 2 to 3, with some heart valves up to 3.5: the newest result is "
             f"{where}. The lab's range (0.8 to 1.1) is for people who don't take it.") in test["text"]
-    assert row["question"] == f"My INR is {now:g}. Is that where it should be for me with Warfarin 5mg?"
+    assert row["question"] == f"My INR was {now:g} (Nov 30, 2026). Is that where it should be for me with Warfarin 5mg?"
 
 
 def test_the_inr_question_comes_before_what_was_logged_with_warfarin():
@@ -57,7 +57,7 @@ def test_the_inr_question_comes_before_what_was_logged_with_warfarin():
         {"episode_date": "2026-12-01", "intensity": "high", "linked_medication_id": "Warfarin 5mg"}]}]
     rows = compare({"medications": [WARFARIN], "symptoms": symptoms,
                     "labs": inr(("2026-02-20", 1.0), ("2026-11-30", 6.8))}, TODAY)["medicines"]
-    assert rows[0]["question"].startswith("My INR is 6.8.")
+    assert rows[0]["question"].startswith("My INR was 6.8 (Nov 30, 2026).")
 
 
 def test_the_chart_draws_no_band_for_an_inr_on_warfarin_and_marks_what_is_beyond_the_usual_goals():
@@ -129,7 +129,7 @@ def test_a_treated_value_out_of_range_is_asked_about_as_a_goal():
     labs = [lab("HbA1c", 9.1, "2026-02-20", "%", 4, 5.6), lab("HbA1c", 7.0, "2026-11-30", "%", 4, 5.6)]
     metformin = {"name": "Metformin", "dosage": "1000mg", "start_date": "2026-03-01", "status": "active"}
     assert before_and_now([metformin], labs)["question"] == (
-        "My HbA1c is 7 %, above the lab's range. Is that where we want it with Metformin 1000mg?")
+        "My HbA1c was 7 % (Nov 30, 2026), above the lab's range. Is that where we want it with Metformin 1000mg?")
 
 
 # ── Two medicines that shouldn't meet ───────────────────────

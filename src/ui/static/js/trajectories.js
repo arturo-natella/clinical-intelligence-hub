@@ -781,7 +781,7 @@ var Trajectories = {
             noEvents.className = "investigation-window";
             noEvents.style.textAlign = "center";
             noEvents.style.padding = "16px";
-            noEvents.textContent = "The app finds no diagnosis, procedure, change of medicine or symptom entry from this time.";
+            noEvents.textContent = "The app finds no diagnosis, procedure, scan, visit, change of medicine or symptom entry from this time.";
             panel.appendChild(noEvents);
         }
 

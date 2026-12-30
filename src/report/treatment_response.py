@@ -99,15 +99,11 @@ def _source(item, med) -> str:
     return "; ".join(dict.fromkeys(pages))
 
 
-def _in_words(labs, since):
-    """(test, result, day, worth a question) of the newest kidney value that isn't a plain number, like ">60", or None."""
-    rows = [(measured_on(lab), matches_test(lab, "egfr"), lab_name(lab), lab_result_text(lab), is_flagged(lab_flag(lab)))
+def _in_words(labs):
+    """The newest eGFR, or else creatinine, that isn't a plain number, like ">60": (is an eGFR, day, test, result, marked)."""
+    rows = [(matches_test(lab, "egfr"), measured_on(lab), lab_name(lab), lab_result_text(lab), is_flagged(lab_flag(lab)))
             for lab in labs if is_kidney_value(lab_name(lab)) and plain_number(lab) is None and lab_has_result(lab)]
-    newest = max(rows, key=lambda row: row[:2], default=None)
-    if not newest or newest[0] < since:
-        return None
-    day, egfr, name, words, marked = newest
-    return name, words, day, ", which the lab marked" if marked else "" if egfr and words.startswith("<") else None
+    return max(rows, key=lambda row: row[:2], default=None)
 
 
 def _kidneys(med, label, courses, labs) -> tuple:
@@ -116,29 +112,35 @@ def _kidneys(med, label, courses, labs) -> tuple:
         return "", "", ""
     values = [item for item in courses if is_kidney_value(item["name"])]
     item = min(values, key=lambda item: not matches_test({"name": item["name"]}, "egfr"), default=None)
-    if printed := _in_words(labs, item["points"][-1][0] if item else date.min):
-        name, words, day, worth_asking = printed
-        return (f"Its dose depends on the kidneys. {name}: {words} ({_full(day)}).",
-                "" if worth_asking is None else f"My {name} is {words}{worth_asking}. Is {label} still the right dose for me?", "")
+    lead = "Its dose depends on the kidneys."
+    is_egfr = bool(item) and matches_test({"name": item["name"]}, "egfr")
+    printed = _in_words(labs)
+    if printed and (not item or (printed[0] and (not is_egfr or printed[1] > item["points"][-1][0]))):
+        egfr, day, name, words, marked = printed
+        lead += f" {name}: {words} ({_full(day)})."
+        if is_egfr or not item:
+            ask = marked or (egfr and words.startswith("<"))
+            return lead, ask and (f"My {name} was {words} ({_full(day)}){', which the lab marked' if marked else ''}. "
+                                  f"Is {label} still the right dose for me?") or "", ""
     if not item:
-        return ("Its dose depends on the kidneys. The records hold no eGFR or creatinine.", "",
+        return (f"{lead} The records hold no eGFR or creatinine.", "",
                 f"I don't see a kidney value in my records. Should my kidneys be checked for {label}?")
     earlier = _sides(item, med)[0]
     before, now = earlier or item["points"][0], item["points"][-1]
     first, last = before[1], now[1]
-    text = f"Its dose depends on the kidneys. {item['name']}: "
+    text = f"{lead} {item['name']}: "
     if before == now or not med["periods"]:
         text += f"{_said(item, now)}."
     elif earlier:
         text += f"{_said(item, before)} before, {_said(item, now)} now."
     else:
         text += f"{_said(item, before)} first, {_said(item, now)} now. The records hold none from before you started it."
-    fell = last <= 0.9 * first if matches_test({"name": item["name"]}, "egfr") else last >= 1.1 * first
+    fell = last <= 0.9 * first if is_egfr else last >= 1.1 * first
     if fell and before != now:
         return text, (f"My {item['name']} went from {number_text(first)} to {number_text(last)}{_unit(item)}. "
                       f"Is {label} still the right dose for me?"), ""
     if now[2]:
-        return text, f"My {item['name']} is {number_text(last)}{_unit(item)}, outside its range. Is {label} still the right dose for me?", ""
+        return text, f"My {item['name']} was {_said(item, now)}, outside its range. Is {label} still the right dose for me?", ""
     return text, "", ""
 
 
@@ -239,7 +241,7 @@ def _question(name, label, felt, kidneys, mine, missing, today) -> str:
         return names and f"I've logged {names}{how}. Could the two have to do with each other, and what can we do about it?"
 
     def about(item, then):
-        return f"My {item['name']} is {number_text(item['points'][-1][1])}{_unit(item)}{then} with {label}?"
+        return f"My {item['name']} was {_said(item, item['points'][-1])}{then} with {label}?"
 
     inr = [about(item, ". Is that where it should be for me") for item in mine if item["unfit"]]
     out = [about(item, f", {_side(item, item['points'][-1][1])} the lab's range. Is that where we want it"

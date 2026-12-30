@@ -4598,7 +4598,18 @@ def add_episode(symptom_id):
 
     data = request.get_json()
     import uuid as _uuid
-    from datetime import datetime as _dt
+    from datetime import date as _date, datetime as _dt
+
+    try:
+        start, end = (_date.fromisoformat(day) if (day := data.get(key)) else None for key in ("episode_date", "end_date"))
+    except (TypeError, ValueError):
+        return jsonify({"error": "The app can't read that date. Please choose it again."}), 400
+    if start and start > _date.today():
+        return jsonify({"error": "That day is still to come. Please check the date."}), 400
+    if end and end > _date.today():
+        return jsonify({"error": "The end is still to come. Please check the date, or choose “Still ongoing”."}), 400
+    if start and end and end < start:
+        return jsonify({"error": "The end comes before the start. Please check the two dates."}), 400
 
     episode = {
         "episode_id": str(_uuid.uuid4()),

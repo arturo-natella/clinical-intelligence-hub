@@ -171,7 +171,13 @@ def test_a_kidney_value_printed_as_more_than_sixty_is_not_overlooked():
     assert row["kidneys"].endswith("eGFR: >60 mL/min (Nov 20, 2025).") and row["question"] == ""
     low = {**_egfr(None, "2025-11-20"), "value_text": "<15", "flag": "Low"}
     asked = _about([_med("Gabapentin", "2024-01-15", dose="300mg")], [low])["Gabapentin"]["question"]
-    assert asked == "My eGFR is <15 mL/min, which the lab marked. Is Gabapentin 300mg still the right dose for me?"
+    assert asked == "My eGFR was <15 mL/min (Nov 20, 2025), which the lab marked. Is Gabapentin 300mg still the right dose for me?"
+    # An eGFR in words doesn't hide a creatinine the lab marked.
+    creatinine = _lab("Creatinine", 1.4, "2025-11-20", unit="mg/dL", low=0.6, high=1.3, flag="High")
+    row = _about([_med("Gabapentin", "2024-01-15", dose="300mg")], [printed, creatinine])["Gabapentin"]
+    assert row["kidneys"] == ("Its dose depends on the kidneys. eGFR: >60 mL/min (Nov 20, 2025). Creatinine: 1.4 mg/dL (Nov 20, 2025).")
+    assert row["question"] == ("My Creatinine was 1.4 mg/dL (Nov 20, 2025), outside its range. "
+                               "Is Gabapentin 300mg still the right dose for me?")
 
 
 def test_a_first_result_after_the_start_is_not_called_before():
@@ -265,7 +271,7 @@ def test_an_old_complaint_comes_after_what_is_out_of_range_now():
     nausea = _log("Nausea", ("2025-04-08", "high", "Much worse", None), medicine="Metformin")
     sugar = [_lab("HbA1c", 9.1, "2025-03-01"), _lab("HbA1c", 8.2, "2025-12-01")]
     assert _about([METFORMIN], sugar, [nausea])["Metformin"]["question"] == (
-        "My HbA1c is 8.2 %, above the lab's range. Is that where we want it with Metformin 1000mg?")
+        "My HbA1c was 8.2 % (Dec 1, 2025), above the lab's range. Is that where we want it with Metformin 1000mg?")
     assert "Nausea" in _about([METFORMIN], [], [nausea])["Metformin"]["question"]
 
 

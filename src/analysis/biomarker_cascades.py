@@ -462,7 +462,7 @@ class BiomarkerCascadeEngine:
             ],
             "edges": [{"source": "egfr_low", "target": "phosphorus_high", "mechanism": "..."}],
             "active_cascades": [
-                {"name": "CKD-Mineral Bone Cascade", "title": "Low eGFR", "question": "My eGFR (45 ...",
+                {"name": "CKD-Mineral Bone Cascade", "title": "Low eGFR", "question": "My eGFR of 45 ...",
                  "category": "...", "active_nodes": 2, "total_nodes": 7},
             ],
             "left_out": ["Vitamin D 28 ng/mL on Dec 1, 2026 (a chain starts below 20 ng/mL)"],
@@ -651,13 +651,16 @@ class BiomarkerCascadeEngine:
 
     @staticmethod
     def _question(starts: list) -> str:
-        """What to ask the doctor, from the patient's own results."""
-        results = " and ".join(f"{match['test']} of {match['display']}" for _, match in starts)
+        """What to ask the doctor, from the patient's own results, with their days: some are years old."""
+        days = [match["date"] for _, match in starts]
+        same = len(set(days)) == 1
+        results = " and ".join(f"{match['test']} of {match['display']}" + (f" ({match['date']})" if match["date"] and not same else "")
+                               for _, match in starts) + (f" ({days[0]})" if same and days[0] else "")
         known = all(match["known"] for _, match in starts)
         if len(starts) == 1:
-            where = f"is {'below' if starts[0][0] == 'low' else 'above'} {'its' if known else 'the usual'} range"
+            where = f"was {'below' if starts[0][0] == 'low' else 'above'} {'its' if known else 'the usual'} range"
         else:
-            where = f"are outside {'their' if known else 'the usual'} ranges"
+            where = f"were outside {'their' if known else 'the usual'} ranges"
         return f"My {results} {where}. What else should we check with that in mind, and how often?"
 
     def _build_lab_lookup(self, labs: list) -> dict:

@@ -97,7 +97,7 @@ class TrajectoryForecaster:
             "left_out": [],  # sentences about results that no line can hold
         }
         """
-        timeline = profile_data.get("clinical_timeline", {})
+        timeline = profile_data.get("clinical_timeline") or {}
         labs = timeline.get("labs") or []
         from src.report.lab_charts import dated_ahead, in_no_one_unit, series
 

@@ -218,11 +218,20 @@ def test_every_chain_can_start_and_only_from_a_measured_value():
 def test_every_chain_asks_the_doctor_about_the_persons_own_result():
     questions = {chain["title"]: chain["question"] for chain in chains(*SAMPLE, KIDNEYS)["active_cascades"]}
     assert questions["Low eGFR"] == (
-        "My eGFR of 45 mL/min is below its range. What else should we check with that in mind, and how often?")
-    assert questions["Elevated Glucose"].startswith("My Hemoglobin A1c of 8.2 % is above its range. ")
+        "My eGFR of 45 mL/min (Dec 15, 2026) was below its range. What else should we check with that in mind, and how often?")
+    assert questions["Elevated Glucose"].startswith("My Hemoglobin A1c of 8.2 % (Dec 1, 2026) was above its range. ")
     both = chains(*lasting("ALT", 80, "U/L", "High"), *lasting("AST", 75, "U/L", "High"))["active_cascades"][0]
     assert both["title"] == "Elevated ALT and Elevated AST"
-    assert both["question"].startswith("My ALT of 80 U/L and AST of 75 U/L are outside their ranges. ")
+    assert both["question"].startswith("My ALT of 80 U/L and AST of 75 U/L (Dec 1, 2026) were outside their ranges. ")
+
+
+def test_a_result_from_years_ago_is_not_asked_about_as_if_it_were_from_today():
+    old = {**lab("eGFR", 45, "mL/min", "Low"), "test_date": "2009-03-03"}
+    assert chains(old)["active_cascades"][0]["question"].startswith("My eGFR of 45 mL/min (Mar 3, 2009) was below its range. ")
+    late = [lab("AST", 75, "U/L", "High"), {**lab("AST", 75, "U/L", "High"), "test_date": "2026-10-01"}]
+    both = chains(*lasting("ALT", 80, "U/L", "High"), *[{**one, "test_date": day} for one, day in zip(late, ("2026-11-20", "2026-10-01"))])
+    assert both["active_cascades"][0]["question"].startswith(
+        "My ALT of 80 U/L (Dec 1, 2026) and AST of 75 U/L (Nov 20, 2026) were outside their ranges. ")
 
 
 def ranged(name, value, unit="", low=None, high=None, **more):
@@ -250,7 +259,7 @@ def test_a_result_without_a_range_is_named_and_never_called_fine():
     # Past the line a guideline draws, a result starts its chain without a range as well.
     sugar = chains(lab("Hemoglobin A1c", 9.4, "%"))
     assert titles(sugar) == ["Elevated Glucose"] and sugar["unsure"] == [] and sugar["about"] == ""
-    assert sugar["active_cascades"][0]["question"].startswith("My Hemoglobin A1c of 9.4 % is above the usual range. ")
+    assert sugar["active_cascades"][0]["question"].startswith("My Hemoglobin A1c of 9.4 % (Dec 1, 2026) was above the usual range. ")
     assert titles(chains(lab("eGFR", 41, "mL/min"))) == titles(chains(lab("eGFR", 41, "mL/min", "Low")))
     # A bare "Critical" doesn't say which way.
     critical = chains(lab("TSH", 12, "mIU/L", "Critical"), lab("Hemoglobin A1c", 9.4, "%", "*"))
@@ -300,7 +309,7 @@ def test_the_printout_names_the_result_what_can_go_with_it_and_a_question(tmp_pa
     assert ("Can go along with it, in general: Diabetic Nephropathy; "
             "Elevated Creatinine (measured: Creatinine 1.1 mg/dL on Dec 1, 2026, not flagged)") in text
     assert "Also outside its range in your records: Low Vitamin D — Vitamin D: 28 ng/mL" in text
-    assert "Ask your doctor: My eGFR of 45 mL/min is below its range." in text
+    assert "Ask your doctor: My eGFR of 45 mL/min (Dec 15, 2026) was below its range." in text
     assert "mostly when a result is far outside its range" in text
     assert "Iron" not in text and "Urate" not in text and not CLAIMS_A_CAUSE.search(text)
 

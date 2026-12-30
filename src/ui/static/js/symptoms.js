@@ -886,6 +886,7 @@ var Symptoms = {
         // Date — defaults to today with hint
         var dateGroup = this._formGroup("When did it start?", "date", "ep-date", dateValue, "",
             "Helps your doctor spot patterns in when symptoms occur");
+        dateGroup.querySelector("input").max = localDateText();
         grid.appendChild(dateGroup);
 
         // Time of day
@@ -955,6 +956,7 @@ var Symptoms = {
         var endDateInput = document.createElement("input");
         endDateInput.type = "date";
         endDateInput.id = "ep-end-date";
+        endDateInput.max = localDateText();
         endDateInput.className = "form-input";
         endGroup.appendChild(endDateInput);
         var ongoingWrap = document.createElement("label");
@@ -1261,7 +1263,7 @@ var Symptoms = {
                 this.load();
             }
         } catch (e) {
-            alert("Failed to save episode: " + e.message);
+            alert("This entry wasn't saved. " + e.message);
         }
     },
 

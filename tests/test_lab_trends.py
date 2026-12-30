@@ -234,7 +234,7 @@ def test_a_ruled_out_diagnosis_is_no_diagnosis_and_a_suspected_one_is_called_tha
     entries = found["events_by_source"]["medical_records"]
     assert [(entry["description"], entry["provenance"]) for entry in entries] == [
         ("Heart attack (suspected)", source), ("Type 2 diabetes", source)]
-    assert "the app finds 2 diagnoses or procedures." in found["correlation_summary"]["discuss_because"]
+    assert "the app finds 2 diagnoses." in found["correlation_summary"]["discuss_because"]
 
 
 def test_a_medicine_that_was_being_taken_is_named_though_it_began_earlier():
@@ -243,7 +243,7 @@ def test_a_medicine_that_was_being_taken_is_named_though_it_began_earlier():
     summary = before_a_high_sugar(medications=[prednisone])["correlation_summary"]
     assert summary["discuss_because"] == (
         "Your Glucose of 310 mg/dL on Dec 1, 2025 lies away from the line through your results. In the 7 days before, the app "
-        "finds no diagnosis, no procedure, no change of medicine and no entry in your symptom log. You were taking Prednisone "
+        "finds no diagnosis, no procedure, no scan, no visit, no change of medicine and no entry in your symptom log. You were taking Prednisone "
         "then, which the app's list names for this test. What isn't in your records, like a missed dose, a change of diet or an "
         "infection, is worth telling your doctor.")
     assert summary["how_to_bring_up"] == (

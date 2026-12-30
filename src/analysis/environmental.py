@@ -718,7 +718,7 @@ class EnvironmentalRiskEngine:
 
     def _get_location(self, profile_data: dict) -> Optional[str]:
         """Extract location from profile demographics."""
-        demographics = profile_data.get("demographics", {})
+        demographics = profile_data.get("demographics") or {}
         return demographics.get("location", "")
 
     def _normalize_state(self, location: str) -> str:

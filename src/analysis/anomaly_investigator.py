@@ -24,8 +24,9 @@ import re
 from datetime import date, datetime, timedelta
 from typing import Optional
 
+from src.analysis.text_match import tells_of_family_or_past
 from src.models import is_negated_status
-from src.standardization.record_categories import lab_has_result, number_text
+from src.standardization.record_categories import lab_has_result, matches_test, number_text
 
 logger = logging.getLogger("CIH-AnomalyInvestigator")
 
@@ -325,7 +326,7 @@ class AnomalyInvestigator:
         )
 
         # Gather events
-        timeline = profile_data.get("clinical_timeline", {})
+        timeline = profile_data.get("clinical_timeline") or {}
 
         medical_records = self._gather_medical_records(
             timeline, window_start, anom_date
@@ -370,6 +371,11 @@ class AnomalyInvestigator:
         if key in INVESTIGATION_WINDOWS:
             return INVESTIGATION_WINDOWS[key]
 
+        # The same test under another name: "Hgb A1c"
+        for wk, wv in INVESTIGATION_WINDOWS.items():
+            if wk != "default" and matches_test({"name": test_name}, wk):
+                return wv
+
         # Whole words only: "fasting" holds the letters of AST, "cobalt" those of ALT
         for wk, wv in INVESTIGATION_WINDOWS.items():
             if wk != "default" and (re.search(rf"\b{re.escape(wk)}\b", key) or re.search(rf"\b{re.escape(key)}\b", wk)):
@@ -381,8 +387,8 @@ class AnomalyInvestigator:
         self, anom_date: date, test_name: str, profile_data: dict
     ) -> dict:
         """The result of that day, with its unit."""
-        timeline = profile_data.get("clinical_timeline", {})
-        labs = timeline.get("labs", [])
+        timeline = profile_data.get("clinical_timeline") or {}
+        labs = timeline.get("labs") or []
 
         # Find the matching lab result
         key = test_name.lower().strip()
@@ -412,7 +418,10 @@ class AnomalyInvestigator:
     def _gather_medical_records(
         self, timeline: dict, window_start: date, window_end: date
     ) -> list:
-        """Gather diagnoses and procedures within the window. What was ruled out is no diagnosis."""
+        """Diagnoses, procedures, scans, visits and hospital stays within the window. What was ruled out is
+        no diagnosis, and "Family history of diabetes" is nothing that happened then."""
+        from src.report.one_axis import is_hospital, scan_name
+
         records = []
 
         def add(kind, day, name, more, entry):
@@ -428,13 +437,24 @@ class AnomalyInvestigator:
 
         for dx in timeline.get("diagnoses") or []:
             name, status = dx.get("name"), str(dx.get("status") or "").strip()
-            if not is_negated_status(status, name):
+            if not is_negated_status(status, name) and not tells_of_family_or_past(name):
                 usual = status.lower() in ("", "active", "current", "chronic")
                 add("Diagnosis", dx.get("date_diagnosed") or dx.get("date"), name, "" if usual else f" ({status.lower()})", dx)
 
         for proc in timeline.get("procedures") or []:
             add("Procedure", proc.get("procedure_date"), proc.get("name"),
                 f" \u2014 {proc['outcome']}" if proc.get("outcome") else "", proc)
+
+        def short(text):
+            text = " ".join(str(text or "").split())
+            return text if len(text) <= 160 else text[:157].rstrip() + "…"
+
+        for study in timeline.get("imaging") or []:
+            said = short(study.get("description"))
+            add("Scan", study.get("study_date"), scan_name(study), f": {said}" if said else "", study)
+
+        for note in timeline.get("notes") or []:
+            add("Hospital" if is_hospital(note) else "Visit", note.get("note_date"), short(note.get("summary")), "", note)
 
         # Sort by date
         records.sort(key=lambda r: r["date"])
@@ -467,10 +487,10 @@ class AnomalyInvestigator:
         """Find symptom episodes within the window."""
         reports = []
 
-        for symptom in timeline.get("symptoms", []):
+        for symptom in timeline.get("symptoms") or []:
             symptom_name = symptom.get("symptom_name") or "Unknown symptom"
 
-            for episode in symptom.get("episodes", []):
+            for episode in symptom.get("episodes") or []:
                 ep_date = self._parse_date(episode.get("episode_date"))
                 if not ep_date:
                     continue
@@ -505,8 +525,12 @@ class AnomalyInvestigator:
         test, day = anomaly_info["test_name"], _full(date.fromisoformat(anomaly_info["date"]))
         value = "" if anomaly_info.get("value") is None else (
             f" of {number_text(anomaly_info['value'])} {anomaly_info.get('unit') or ''}".rstrip())
+        kinds = {kind: [entry for entry in medical_records if entry["event_type"] in names] for kind, names in (
+            ("diagnosis", ("diagnosis",)), ("procedure", ("procedure",)), ("scan", ("scan",)), ("visit", ("visit", "hospital")))}
         counts = [f"{len(found)} {one if len(found) == 1 else many}" for found, one, many in (
-            (medical_records, "diagnosis or procedure", "diagnoses or procedures"),
+            (kinds["diagnosis"], "diagnosis", "diagnoses"), (kinds["procedure"], "procedure", "procedures"),
+            (kinds["scan"], "scan or X-ray", "scans or X-rays"),
+            (kinds["visit"], "visit or hospital stay", "visits or hospital stays"),
             (medication_changes, "change of medicine", "changes of medicine"),
             (symptom_reports, "entry in your symptom log", "entries in your symptom log")) if found]
         about = f"Your {test}{value} on {day} lies away from the line through your results. In the {window_days} days before, "
@@ -516,8 +540,8 @@ class AnomalyInvestigator:
             if undated else "")
         if not counts:
             return {
-                "discuss_because": about + "the app finds no diagnosis, no procedure, no change of medicine and no entry in your "
-                                   f"symptom log.{also} What isn't in your records, like a missed dose, a change of diet or an "
+                "discuss_because": about + "the app finds no diagnosis, no procedure, no scan, no visit, no change of medicine "
+                                   f"and no entry in your symptom log.{also} What isn't in your records, like a missed dose, a change of diet or an "
                                    "infection, is worth telling your doctor.",
                 "how_to_bring_up": noticed + (f". I was taking {_listing(taken)} then. Could that have to do with it, and should "
                                               "it be checked again?" if taken else
