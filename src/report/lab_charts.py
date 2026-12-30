@@ -12,6 +12,7 @@ import math
 from datetime import date
 
 from src.analysis.flag_questions import lab_name, range_text
+from src.analysis.med_lab_mapping import INR_GOALS, dosed_by_inr, inr_words
 from src.standardization.record_categories import (
     is_flagged, lab_flag, lab_test_key, newest_results, number_text, plain_number, unit_key,
 )
@@ -39,31 +40,77 @@ def _is_outside(lab, value) -> bool:
     return is_flagged(lab_flag(lab)) or (low is not None and value < low) or (high is not None and value > high)
 
 
-def series(labs, days=MIN_DAYS) -> list:
+def _in_numbers(labs) -> list:
+    """Each test's results in numbers up to today, newest first: (entry, value, day)."""
+    groups = {}
+    for lab in labs or []:
+        groups.setdefault(lab_test_key(lab), []).append(lab)
+    found = [[(lab, float(value), day) for lab in newest_results(entries)
+              if (value := plain_number(lab)) is not None and (day := measured_on(lab)) and day <= date.today()]
+             for entries in groups.values()]
+    return [dated for dated in found if dated]
+
+
+def _in_one_unit(dated) -> list:
+    """The entries in the unit of the newest one.
+
+    One without a unit joins the others when its value is of their size: 6.1 beside 5.8 %, and not 43.
+    """
+    unit = next((unit_key(lab) for lab, _, _ in dated if unit_key(lab)), "")
+    values = [value for lab, value, _ in dated if unit_key(lab) == unit]
+    low, high = min(min(values) / 2, min(values) * 2), max(max(values) / 2, max(values) * 2)
+
+    def fits(entry):
+        return unit_key(entry[0]) == unit or (not unit_key(entry[0]) and low <= entry[1] <= high)
+
+    return [entry for entry in dated if (fits(entry) if fits(dated[0]) else not unit_key(entry[0]))]
+
+
+def in_no_one_unit(labs, days=MIN_DAYS) -> list:
+    """The tests with enough results, but not in one unit: no line can hold them."""
+    return [lab_name(dated[0][0]) for dated in _in_numbers(labs)
+            if len({day for _, _, day in dated}) >= days > len({day for _, _, day in _in_one_unit(dated)})]
+
+
+def dated_ahead(labs) -> list:
+    """Results with a day that is still to come, so probably misread: none of them is drawn."""
+    return [f"{lab_name(lab)} ({day:%b} {day.day}, {day.year})" for lab in labs or []
+            if (day := measured_on(lab)) and day > date.today()]
+
+
+def series(labs, days=MIN_DAYS, medicines=()) -> list:
     """Every test measured on three or more days (or the number given) in one unit.
 
     Tests whose newest result is outside its range come first, the farthest outside before
     the others, then those that changed most.
+
+    medicines: as the chart reads them (one_axis.medicines_of). An INR isn't judged by the lab's range
+    when warfarin was taken: "unfit" says so, and "notes" hold what else a reader has to know.
     """
-    groups = {}
-    for lab in labs or []:
-        groups.setdefault(lab_test_key(lab), []).append(lab)
     found = []
-    for entries in groups.values():
-        dated = [(lab, plain_number(lab), measured_on(lab)) for lab in newest_results(entries)]
-        dated = [entry for entry in dated if entry[1] is not None and entry[2]]
-        dated = [entry for entry in dated if unit_key(entry[0]) == unit_key(dated[0][0])]
-        points = sorted({(day, float(value), _is_outside(lab, value)) for lab, value, day in dated})
+    for dated in map(_in_one_unit, _in_numbers(labs)):
+        points = sorted({(day, value, _is_outside(lab, value)) for lab, value, day in dated})
         if len({day for day, _, _ in points}) < days:
             continue
-        newest = dated[0][0]
         ranged = next((lab for lab, _, _ in dated if range_text(lab)), {})
-        found.append({
-            "name": lab_name(newest), "unit": newest.get("unit") or "", "points": points,
+        unit = next((lab["unit"] for lab, _, _ in dated if unit_key(lab)), "")
+        item = {
+            "name": lab_name(dated[0][0]), "unit": unit, "points": points,
             "low": ranged.get("reference_low"), "high": ranged.get("reference_high"),
-            "range": range_text(ranged),
-            "sources": {(day, float(value)): lab.get("provenance") or {} for lab, value, day in reversed(dated)},
-        })
+            "range": range_text(ranged), "unfit": "", "notes": [],
+            "sources": {(day, value): lab.get("provenance") or {} for lab, value, day in reversed(dated)},
+        }
+        if thinner := dosed_by_inr(item["name"], points[-1][0], medicines):
+            low, high = INR_GOALS
+            item.update(low=None, high=None, range="", unfit=f"The lab's range doesn't fit with {thinner}",
+                        notes=[inr_words(thinner, points[-1][1], item["range"])], points=[
+                            (day, value, not low <= value <= high if dosed_by_inr(item["name"], day, medicines) else outside)
+                            for day, value, outside in points])
+        bare = sum(1 for lab, _, _ in dated if unit and not unit_key(lab))
+        if bare:
+            item["notes"].append(f"{'One result has' if bare == 1 else f'{bare} results have'} no unit in the records and "
+                                 f"{'is' if bare == 1 else 'are'} read in {unit}, like the others.")
+        found.append(item)
     first_last = lambda item: (item["points"][0][1], item["points"][-1][1])
 
     def beyond(item):
@@ -169,12 +216,12 @@ def _values_line(item, most=6) -> str:
     return text if len(points) <= most else f"Newest {most} of {len(points)}: {text}"
 
 
-def add_lab_charts(doc, labs, level=1, without=()) -> int:
+def add_lab_charts(doc, labs, level=1, without=(), medicines=()) -> int:
     """Put the charts into a Word document; returns how many there are. without: tests that have a chart already."""
     from docx.oxml import OxmlElement
     from docx.shared import Inches, Pt, RGBColor
 
-    found = [item for item in series(labs) if item["name"] not in without]
+    found = [item for item in series(labs, medicines=medicines) if item["name"] not in without]
     if not found:
         return 0
     shown, rest = found[:MAX_CHARTS], found[MAX_CHARTS:]
@@ -196,7 +243,7 @@ def add_lab_charts(doc, labs, level=1, without=()) -> int:
         for cell, item in zip(row.cells, shown[i:i + 2]):
             title = cell.paragraphs[0]
             title.add_run(f"{item['name']}{f' ({item_unit})' if (item_unit := item['unit']) else ''}").bold = True
-            small(title, f"\nReference range: {item['range'] or 'not in the records'}")
+            small(title, f"\n{item['unfit'] or 'Reference range: ' + (item['range'] or 'not in the records')}")
             try:
                 picture = cell.add_paragraph()
                 picture.paragraph_format.space_after = Pt(0)
@@ -206,7 +253,7 @@ def add_lab_charts(doc, labs, level=1, without=()) -> int:
             except Exception as e:  # the values below still tell it
                 logger.error("Lab chart could not be drawn (error_type=%s)", type(e).__name__)
             values = cell.add_paragraph()
-            small(values, _values_line(item))
+            small(values, "\n".join([_values_line(item), *item["notes"]]))
             values.paragraph_format.space_after = Pt(5)
     if rest:
         small(doc.add_paragraph(), f"{len(rest)} more {'test was' if len(rest) == 1 else 'tests were'} "

@@ -504,7 +504,7 @@ def plain_number(lab):
 
 def unit_key(lab) -> str:
     """The entry's unit for comparing two results: case, spaces and the micro sign ignored."""
-    return re.sub(r"\s+", "", _text(_field(lab, "unit")).lower()).replace("µ", "u").replace("μ", "u")
+    return re.sub(r"\s+", "", _text(_field(lab, "unit")).lower()).replace("µ", "u").replace("μ", "u").replace("percent", "%")
 
 
 def lab_result_token(lab) -> str:

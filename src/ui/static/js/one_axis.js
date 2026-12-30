@@ -129,7 +129,7 @@ var OneAxis = (function() {
         var it = row("", "ax-plot--lab"), inner = el("div", "ax-inner"), newest = card.points[card.points.length - 1];
         it.cell.appendChild(el("span", "ax-now" + (newest.outside ? " ax-now--outside" : ""), newest.value + unit(card)));
         it.cell.appendChild(el("span", "ax-range", "newest result"));
-        it.cell.appendChild(el("span", "ax-range", card.range ? "Range " + card.range : "No range in your records"));
+        it.cell.appendChild(el("span", "ax-range", card.range ? "Range " + card.range : card.unfit || "No range in your records"));
         it.plot.appendChild(inner);
         if (card.band) {
             var band = el("div", "ax-band");
@@ -256,7 +256,7 @@ var OneAxis = (function() {
                     more.appendChild(el("summary", "", symptom.name + " and " + medicine.name + ": " + fits + " of "
                         + symptom.checks.length + " checks fit"));
                     symptom.checks.forEach(function(check) {
-                        list.appendChild(el("li", check.fits ? "ax-fits" : "ax-fits-not", check.text));
+                        list.appendChild(el("li", check.fits ? "ax-fits" : check.fits === null ? "ax-fits-open" : "ax-fits-not", check.text));
                     });
                     more.appendChild(list);
                     column.appendChild(more);

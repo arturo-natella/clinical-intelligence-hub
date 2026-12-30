@@ -1335,6 +1335,7 @@ input[type="radio"] {
 .ax-checks li { position: relative; padding: 3px 0 3px 24px; }
 .ax-checks li::before { position: absolute; left: 2px; content: "–"; color: var(--text-muted); }
 .ax-checks li.ax-fits::before { content: "✓"; color: #6fd481; }
+.ax-checks li.ax-fits-open::before { content: "?"; }
 
 /* ── Health Timeline: a line for each day and kind ─────── */
 .tl-intro { margin: 0 0 14px; color: var(--text-secondary); font-size: 14px; }

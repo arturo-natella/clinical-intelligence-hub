@@ -15,8 +15,8 @@ from datetime import date, timedelta
 from src.analysis.side_effect_scorer import COMMON_SIDE_EFFECTS
 from src.report.lab_charts import measured_on, series
 from src.report.one_axis import (
-    _STRENGTH, _acts_on, _count, _day, _full, _key, _known, _listing, _medicines, _off, _same_symptom, _span, _unit, _when,
-    _words, dosed_by_kidneys, is_kidney_value,
+    _STRENGTH, _acts_on, _count, _day, _full, _key, _known, _listing, _off, _same_symptom, _side, _span, _unit, _when,
+    _words, dosed_by_kidneys, is_kidney_value, medicines_of,
 )
 from src.standardization.record_categories import matches_test, number_text
 
@@ -49,6 +49,8 @@ def _direction(item, before, now) -> str:
         return f" Now inside {where}." if first else f" Inside {where} both times."
     if not first:
         return f" Now outside {where}."
+    if (was := _side(item, before[1])) != (now_at := _side(item, now[1])):
+        return f" Was {was} {where}, is now {now_at} it."
     if last <= 0.95 * first:
         return f" Closer to {where} than before."
     return f" Farther from {where} than before." if first <= 0.95 * last else f" About as far from {where} as before."
@@ -61,7 +63,8 @@ def _course(item, med) -> str:
         return f"{_said(item, before)} before. The records hold no result since then."
     between = [number_text(point[1]) for point in since[:-1]]
     return (f"{_said(item, before)} before, {_said(item, since[-1])} now"
-            + (f", in between {_listing(between)}." if between else ".") + _direction(item, before, since[-1]))
+            + (f", in between {_listing(between)}." if between else ".") + _direction(item, before, since[-1])
+            + "".join(f" {note}" for note in item["notes"]))
 
 
 def _also(item, med, medicines) -> str:
@@ -201,19 +204,24 @@ def _since(med) -> str:
     return f"Taken since {_when(start)}."
 
 
-def _question(name, label, felt, kidneys, outside, missing, today) -> str:
-    """One question per medicine: what was logged lately and hasn't faded, then the kidneys, a result
-    out of range, what was logged long ago, and last a missing kidney value."""
+def _question(name, label, felt, kidneys, mine, missing, today) -> str:
+    """One question per medicine: the INR of somebody who takes warfarin, what was logged lately and hasn't
+    faded, the kidneys, a result out of range, what was logged long ago, and last a missing kidney value."""
     def logged(rows):
         linked = [row for row in rows if row[3]]
         names = _listing([f"“{row[2]}”" for row in (linked or rows)[:3]]) if rows else ""
         how = f" and linked {'it' if len(linked) == 1 else 'them'} to {name}" if linked else f", and my note names {name}"
         return names and f"I've logged {names}{how}. Could the two have to do with each other, and what can we do about it?"
 
-    out = "".join(f"My {item['name']} is {number_text(item['points'][-1][1])}{_unit(item)}, outside its range. "
-                  f"Is {label} still right for me, or should something change?" for item in outside[:1])
+    def about(item, then):
+        return f"My {item['name']} is {number_text(item['points'][-1][1])}{_unit(item)}{then} with {label}?"
+
+    inr = [about(item, ". Is that where it should be for me") for item in mine if item["unfit"]]
+    out = [about(item, f", {_side(item, item['points'][-1][1])} the lab's range. Is that where we want it"
+                 if _side(item, item["points"][-1][1]) else ", and the lab marked it. Is that where we want it")
+           for item in mine if item["points"][-1][2]]
     lately = [row for row in felt if row[0] >= today - _LATELY and row[1] != "low"]
-    return next(filter(None, (logged(lately), kidneys, out, logged(felt), missing)), "")
+    return next(filter(None, (*inr[:1], logged(lately), kidneys, *out[:1], logged(felt), missing)), "")
 
 
 def compare(timeline, today=None) -> dict:
@@ -222,9 +230,8 @@ def compare(timeline, today=None) -> dict:
     A stopped medicine is there only for what was logged with it: "now" says nothing about it.
     """
     timeline, today = timeline or {}, today or date.today()
-    found, _, loose = _medicines(timeline, today)
-    medicines = [*found, *loose]
-    courses = series([lab for lab in timeline.get("labs") or [] if (day := measured_on(lab)) and day <= today], 1)
+    medicines = medicines_of(timeline, today)
+    courses = series([lab for lab in timeline.get("labs") or [] if (day := measured_on(lab)) and day <= today], 1, medicines)
     rows, nothing, undated = [], [], []
     for med in medicines:
         dose = med["periods"][-1][2] if med["periods"] else str(med["record"].get("dosage") or med["record"].get("dose") or "")
@@ -249,7 +256,7 @@ def compare(timeline, today=None) -> dict:
             "alone": named and f"{named}. The records hold no result from before to compare with.",
             "kidneys": kidneys, "felt": [{"name": row[2], "text": row[4]} for row in felt],
             "question": _question(med["name"], label, felt if med["taken"] else [], moved,
-                                  [item for item in mine if item["points"][-1][2]], missing, today),
+                                  mine, missing, today),
             "provenance": {key: source[key] for key in _PUBLIC if source.get(key) is not None},
             "confidence": source.get("confidence"),
         })

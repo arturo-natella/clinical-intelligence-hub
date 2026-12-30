@@ -99,7 +99,7 @@ def test_a_result_that_starts_no_chain_is_named_with_the_reason():
     assert sorted(result["left_out"]) == [
         "CRP (hs) 3.8 mg/L on Dec 1, 2026 (a chain starts when it stays raised for at least two weeks)",
         "Fasting Glucose 101 mg/dL on Dec 1, 2026 (a chain starts at 126 mg/dL)",
-        "Renin 9 ng/mL/h on Dec 1, 2026 (expected with Lisinopril)",
+        "Renin 9 ng/mL/h on Dec 1, 2026 (Lisinopril can raise it)",
         "Vitamin D 28 ng/mL on Dec 1, 2026 (a chain starts below 20 ng/mL)",
         "eGFR 78 mL/min on Dec 1, 2026 (a chain starts below 60)",
     ]
@@ -109,13 +109,16 @@ def test_a_result_that_starts_no_chain_is_named_with_the_reason():
     assert not any("Vitamin D" in text for text in chains(lab("Vitamin D", 28, "ng/mL", "Low"), KIDNEYS)["left_out"])
 
 
-def test_a_result_that_a_medicine_explains_is_no_step_of_a_chain():
+def test_a_result_that_a_medicine_can_raise_is_no_step_of_a_chain():
     liver = [*lasting("ALT", 80, "U/L", "High"), lab("INR", 2.5, "", "High")]
     warfarin = {"name": "Warfarin 5mg", "start_date": "2025-01-01"}
     assert step(chains(*liver), "Elevated INR")["patient_has"]
     shown = step(chains(*liver, medicines=[warfarin]), "Elevated INR")
     assert not shown["patient_has"]
-    assert shown["measured"] == "INR 2.5 on Dec 1, 2026, high, which is expected with Warfarin"
+    assert shown["measured"] == ("INR 2.5 on Dec 1, 2026, high. Warfarin raises it on purpose, usually to 2 to 3: "
+                                 "ask whether yours is where it should be")
+    eliquis = step(chains(*liver, medicines=[{"name": "Eliquis 5mg"}]), "Elevated INR")
+    assert not eliquis["patient_has"] and eliquis["measured"] == "INR 2.5 on Dec 1, 2026, high. Eliquis can raise it"
     assert step(chains(*liver, medicines=[{**warfarin, "end_date": "2026-02-01"}]), "Elevated INR")["patient_has"]
     renin = lab("Renin", 9, "ng/mL/h", "High")
     assert titles(chains(renin)) == ["Elevated Renin"]

@@ -25,6 +25,7 @@ import re
 from datetime import date, timedelta
 from typing import Optional
 
+from src.analysis.med_lab_mapping import dosed_by_inr, taken_on
 from src.standardization.record_categories import (
     FLAG_ONLY_TEXT,
     flag_direction,
@@ -52,9 +53,10 @@ _KIDNEYS = {"": 60}
 # CRP two weeks later, ACG 2017 for a second liver panel. A result of many years ago is no second one.
 _STAYS, _TOO_LONG_AGO = timedelta(days=14), timedelta(days=730)
 
-# The lab's range is for people who don't take these.
+# The lab's range is for people who don't take these. That a medicine can change a value doesn't say that it
+# did, or that the value is as it should be, so such a result is named with a question and never called expected.
 _THINNERS = ("warfarin|coumadin|jantoven|phenprocoumon|acenocoumarol|rivaroxaban|xarelto|apixaban|eliquis|"
-             "edoxaban|savaysa")
+             "edoxaban|savaysa|dabigatran|pradaxa")
 # Endocrine Society on primary aldosteronism: diuretics raise renin and aldosterone, ACE inhibitors and ARBs renin.
 _WATER_TABLETS = (r"\w*thiazide|hctz|chlorthalidone|indapamide|metolazone|furosemide|lasix|torsemide|bumetanide|"
                   "spironolactone|aldactone|eplerenone|finerenone|triamterene|amiloride")
@@ -74,7 +76,7 @@ _RAISE_RENIN = (_WATER_TABLETS + r"|\w+pril|\w+sartan|zestril|prinivil|vasotec|a
 #   start    — whether a chain may start here
 #   limits   — for a start: the limit of each test, by unit
 #   stays    — for a start: whether the result must have been out of range for two weeks
-#   expected_with — medicines that change the test, so that the lab's range doesn't fit
+#   raised_by — medicines that raise the test, so that the lab's range doesn't fit
 #
 # Edges have:
 #   source   — upstream node id
@@ -262,7 +264,7 @@ CASCADE_CHAINS = [
              "tests": ["ast", "aspartate aminotransferase", "sgot"], "flag": "high"},
             {"id": "albumin_low", "label": "Low Albumin", "type": "biomarker",
              "tests": ["albumin"], "flag": "low"},
-            {"id": "inr_high", "label": "Elevated INR", "type": "biomarker", "expected_with": _THINNERS,
+            {"id": "inr_high", "label": "Elevated INR", "type": "biomarker", "raised_by": _THINNERS,
              "tests": ["inr", "pt", "prothrombin time"], "flag": "high"},
             {"id": "plt_low", "label": "Low Platelets", "type": "biomarker",
              "tests": ["platelet", "plt"], "flag": "low"},
@@ -366,9 +368,9 @@ CASCADE_CHAINS = [
         "category": "Cardiology/Nephrology",
         "nodes": [
             {"id": "renin_high", "label": "Elevated Renin", "type": "biomarker", "start": True,
-             "expected_with": _RAISE_RENIN, "tests": ["renin", "plasma renin"], "flag": "high"},
+             "raised_by": _RAISE_RENIN, "tests": ["renin", "plasma renin"], "flag": "high"},
             {"id": "aldosterone_high", "label": "Elevated Aldosterone", "type": "biomarker", "start": True,
-             "expected_with": _WATER_TABLETS, "tests": ["aldosterone"], "flag": "high"},
+             "raised_by": _WATER_TABLETS, "tests": ["aldosterone"], "flag": "high"},
             # The salt draws water with it, so the sodium in the blood says little about this.
             {"id": "sodium_retain", "label": "Sodium Retention", "type": "condition",
              "tests": [], "flag": "any"},
@@ -457,9 +459,11 @@ class BiomarkerCascadeEngine:
         measured: what the records hold for a step that they don't show.
         left_out: results outside their range that no chain starts from, and why.
         """
+        from src.report.one_axis import medicines_of  # names and dates as the chart reads them
+
         timeline = profile_data.get("clinical_timeline") or {}
         lab_lookup = self._build_lab_lookup(timeline.get("labs") or [])
-        medicines = self._medicines(timeline)
+        medicines = medicines_of(timeline)
         all_nodes, all_edges, active_cascades, held_back = [], [], [], []
 
         for chain in CASCADE_CHAINS:
@@ -521,9 +525,9 @@ class BiomarkerCascadeEngine:
         """The result a chain starts from, or the results outside their range that don't start it, and why."""
         why_not = []
         for test, lab in self._outside(step, lab_lookup):
-            medicine = self._expected_with(step, lab, medicines)
+            medicine = self._raised_by(step, lab, medicines)
             if medicine:
-                why = f"expected with {medicine}"
+                why = f"{medicine} can raise it"
             elif "limits" in step:
                 why = self._before_the_limit(lab, step["flag"], step["limits"][test])
             elif step.get("stays") and not self._stays(test, step["flag"], lab_lookup):
@@ -580,29 +584,12 @@ class BiomarkerCascadeEngine:
         return False
 
     @staticmethod
-    def _medicines(timeline: dict) -> list:
-        from src.report.one_axis import _medicines  # names and dates as the chart reads them
-
-        dated, _, undated = _medicines(timeline, date.today())
-        return dated + undated
-
-    @staticmethod
-    def _expected_with(step: dict, lab: dict, medicines: list) -> str:
-        """The medicine taken on the day of the test that is known to change it, if the step names one."""
-        if "expected_with" not in step:
+    def _raised_by(step: dict, lab: dict, medicines: list) -> str:
+        """The medicine taken on the day of the test that is known to raise it, if the step names one."""
+        if "raised_by" not in step:
             return ""
-        day = _day(lab["lab"])
-        for medicine in medicines:
-            names = " ".join([medicine["name"].lower(), *medicine["known_as"]])
-            if not re.search(rf"\b(?:{step['expected_with']})\b", names):
-                continue
-            if day and medicine["periods"]:
-                taken = any(start <= day and (end is None or day <= end) for start, end, _ in medicine["periods"])
-            else:
-                taken = medicine["taken"]
-            if taken:
-                return medicine["name"]
-        return ""
+        return next((medicine["name"] for medicine in medicines if taken_on(medicine, _day(lab["lab"])) and re.search(
+            rf"\b(?:{step['raised_by']})\b", " ".join([medicine["name"].lower(), *medicine["known_as"]]))), "")
 
     # ── Helpers ───────────────────────────────────────
 
@@ -704,7 +691,7 @@ class BiomarkerCascadeEngine:
         Returns match info or None.
         """
         return next((self._found(lab) for _, lab in self._outside(node_def, lab_lookup)
-                     if not self._expected_with(node_def, lab, medicines)), None)
+                     if not self._raised_by(node_def, lab, medicines)), None)
 
     @staticmethod
     def _found(lab: dict) -> dict:
@@ -723,7 +710,10 @@ class BiomarkerCascadeEngine:
         for test in step["tests"]:
             lab = self._find_lab(test, lab_lookup)
             if lab:
-                medicine = self._points_there(step, test, lab) and self._expected_with(step, lab, medicines)
                 how = lab["direction"] or (lab["flag"] if is_flagged(lab["flag"]) else "not flagged")
-                return f"{self._said(lab)}, {how}" + (f", which is expected with {medicine}" if medicine else "")
+                if warfarin := dosed_by_inr(lab["test"], _day(lab["lab"]), medicines):
+                    how += f". {warfarin} raises it on purpose, usually to 2 to 3: ask whether yours is where it should be"
+                elif medicine := self._points_there(step, test, lab) and self._raised_by(step, lab, medicines):
+                    how += f". {medicine} can raise it"
+                return f"{self._said(lab)}, {how}"
         return None

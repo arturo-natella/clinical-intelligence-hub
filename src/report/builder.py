@@ -34,7 +34,7 @@ from src.models import (
     PatientProfile,
 )
 from src.report.lab_charts import CONVERSATION_STARTER, add_lab_charts
-from src.report.one_axis import _STRENGTH, _full, _listing, _span, _when, add_one_axis, readings_of
+from src.report.one_axis import _STRENGTH, _full, _listing, _span, _when, add_one_axis, medicines_of, readings_of
 from src.standardization.record_categories import (
     is_flagged,
     lab_flag,
@@ -432,7 +432,7 @@ class ReportBuilder:
         entries = timeline.model_dump(mode="json")
         readings = readings_of({"vitals_log": self._tracked, "clinical_timeline": entries})
         shown = add_one_axis(self._doc, entries, level=2, readings=readings)
-        add_lab_charts(self._doc, entries["labs"], level=2, without=shown)
+        add_lab_charts(self._doc, entries["labs"], level=2, without=shown, medicines=medicines_of(entries))
 
         resulted = [lab for lab in newest_first if lab_has_result(lab)]
         listed = [lab for lab in newest_first if not lab_has_result(lab)]
@@ -1266,10 +1266,10 @@ class ReportBuilder:
             self._doc.add_paragraph("This analysis was not available.")
             return
         if not trajectories:
-            self._doc.add_paragraph("No lab test has three or more dated results in numbers.")
+            self._doc.add_paragraph("No lab test has results in numbers and in one unit from three or more days.")
         else:
             self._doc.add_paragraph(
-                "Each test with three or more results, and where a straight line through them would go. "
+                "Each test with results from three or more days, and where a straight line through them would go. "
                 "That is arithmetic, not a forecast: values rarely move in a straight line."
             )
             for trajectory in trajectories[:15]:
@@ -1282,6 +1282,8 @@ class ReportBuilder:
             if len(trajectories) > 15:
                 self._doc.add_paragraph(f"{len(trajectories) - 15} more are in the app, under Lab Trajectories.")
             self._ask("Which of these should we keep an eye on, and how often should they be checked?")
+        for text in snapshot.data.get("left_out", []):
+            self._doc.add_paragraph(text)
         self._add_deep_insight_sources(snapshot)
 
     def _ask(self, question, indent=""):

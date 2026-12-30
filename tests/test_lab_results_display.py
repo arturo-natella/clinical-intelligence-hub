@@ -880,14 +880,14 @@ def test_cascade_nodes_match_whole_test_names_not_parts_of_others():
     assert match["display"] == "130 mg/dL"
 
 
-def test_trajectory_points_keep_a_measured_zero():
-    from src.analysis.trajectory import TrajectoryForecaster
+def test_a_course_keeps_a_measured_zero():
+    from src.report.lab_charts import series
 
-    groups = TrajectoryForecaster.__new__(TrajectoryForecaster)._group_labs([
+    (item,) = series([
         lab("Synthetic marker", test_date="2026-06-10", value=1.5),
         lab("Synthetic marker", test_date="2026-09-10", value=0.0),
-    ])
-    assert [point["value"] for point in next(iter(groups.values()))["points"]] == [1.5, 0.0]
+    ], 2)
+    assert [value for _, value, _ in item["points"]] == [1.5, 0.0]
 
 
 def test_report_trend_names_both_ends_and_skips_what_it_cannot_compare(tmp_path, monkeypatch):
@@ -1221,10 +1221,10 @@ def test_the_ldl_node_never_shows_total_cholesterol():
     assert engine._match_node(ldl_node, high_ldl)["display"] == "160 mg/dL"
 
 
-def test_trajectories_keep_plain_numbers_in_the_newest_unit():
-    from src.analysis.trajectory import TrajectoryForecaster
+def test_a_course_keeps_plain_numbers_in_the_newest_unit():
+    from src.report.lab_charts import series
 
-    groups = TrajectoryForecaster.__new__(TrajectoryForecaster)._group_labs([
+    found = series([
         lab("Hemoglobin A1c", test_date="2025-01-10", value=8.4, unit="%"),
         lab("Hemoglobin A1c", test_date="2025-06-10", value=58, unit="mmol/mol"),
         lab("Hemoglobin A1c", test_date="2025-09-10", value=6.9, unit="%"),
@@ -1232,8 +1232,8 @@ def test_trajectories_keep_plain_numbers_in_the_newest_unit():
         lab("Troponin I", test_date="2026-01-10", value=0.5, unit="ng/mL"),
         lab("Troponin I", test_date="2026-02-10", value=0.2, unit="ng/mL"),
         lab("Troponin I", test_date="2026-03-10", value=0.01, value_text="<0.01", unit="ng/mL"),
-    ])
-    points = {group["display_name"]: [p["value"] for p in group["points"]] for group in groups.values()}
+    ], 2)
+    points = {item["name"]: [value for _, value, _ in item["points"]] for item in found}
     assert points == {"Hemoglobin A1c": [58, 64], "Troponin I": [0.5, 0.2]}
 
 

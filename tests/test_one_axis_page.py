@@ -82,7 +82,7 @@ def test_the_sample_shows_all_three_meeting(data):
     medicines, loose = one_axis.rows_of(data, card)
     assert card["name"] == "HbA1c" and len(card["points"]) == 5
     assert {row["name"]: [felt["name"] for felt in linked] for row, linked in medicines} == {
-        "Insulin Glargine": ["Shaky before meals"], "Metformin": ["Nausea", "Diarrhea"]}
+        "Insulin Glargine": ["Shaky before meals"], "Metformin": ["Nausea", "Diarrhea"], "Prednisone": []}
     assert len(loose) >= 5 and any(point["away"] and point["around"]["question"] for point in card["points"])
 
 

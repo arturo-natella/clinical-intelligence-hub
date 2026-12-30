@@ -112,8 +112,14 @@ var Trajectories = {
             if (summary.stable_count > 0) {
                 var stab = document.createElement("span");
                 stab.className = "traj-summary-badge traj-badge-stable";
-                stab.textContent = summary.stable_count + " stable";
+                stab.textContent = summary.stable_count + " hardly changed";
                 summaryBar.appendChild(stab);
+            }
+            if (summary.varying_count > 0) {
+                var varying = document.createElement("span");
+                varying.className = "traj-summary-badge traj-badge-stable";
+                varying.textContent = summary.varying_count + " going up and down";
+                summaryBar.appendChild(varying);
             }
             if (summary.warnings_count > 0) {
                 var warns = document.createElement("span");
@@ -129,12 +135,18 @@ var Trajectories = {
         var content = document.createElement("div");
         content.className = "traj-content";
 
-        var trajectories = data.trajectories || [];
+        var trajectories = data.trajectories || [], leftOut = data.left_out || [];
         if (trajectories.length === 0) {
             var empty = document.createElement("div");
             empty.className = "traj-empty";
-            empty.textContent = "No lab trends available. Trajectories appear when a lab test has 3 or more results over time.";
+            empty.textContent = "No lab test has results in numbers and in one unit from three or more days yet.";
             content.appendChild(empty);
+            leftOut.forEach(function(text) {
+                var line = document.createElement("div");
+                line.className = "traj-empty";
+                line.textContent = text;
+                content.appendChild(line);
+            });
             overlay.appendChild(content);
             document.body.appendChild(overlay);
             return;
@@ -166,10 +178,10 @@ var Trajectories = {
 
                 var metaEl = document.createElement("div");
                 metaEl.className = "traj-item-meta";
-                var arrow = t.trend.direction === "rising" ? "\u2191" :
-                            t.trend.direction === "falling" ? "\u2193" : "\u2192";
+                var way = { rising: "\u2191 rising", falling: "\u2193 falling", stable: "\u2192 hardly changed",
+                    varying: "\u2195 up and down" }[t.trend.direction];
                 var last = t.data_points[t.data_points.length - 1];
-                metaEl.textContent = arrow + " " + t.trend.direction + ", now " + last.value
+                metaEl.textContent = way + ", now " + last.value
                     + (t.unit ? " " + t.unit : "")
                     + (t.warnings && t.warnings.length > 0 ? " \u26a0" : "");
                 item.appendChild(metaEl);
@@ -209,7 +221,8 @@ var Trajectories = {
 
         var body = document.createElement("div");
         body.className = "traj-partner-body";
-        body.textContent = "The dashed line goes on as if nothing changed. Values rarely do that, so it\u2019s arithmetic, not a forecast. It can still be worth asking about a value that\u2019s moving toward the end of its range.";
+        body.textContent = "The dashed line goes on as if nothing changed. Values rarely do that, so it\u2019s arithmetic, not a forecast. It can still be worth asking about a value that\u2019s moving toward the end of its range."
+            + leftOut.map(function(text) { return " " + text; }).join("");
         partnerNote.appendChild(body);
 
         overlay.appendChild(partnerNote);
@@ -286,20 +299,19 @@ var Trajectories = {
         }
 
         var points = trajectory.data_points;
-        var proj6 = trajectory.projection_6mo;
-        var proj12 = trajectory.projection_12mo;
+        // No farther ahead than the results reach back
+        var ahead = [trajectory.projection_6mo, trajectory.projection_12mo].filter(Boolean);
         var trendLine = trajectory.trend_line;
         var ref = trajectory.reference_range;
 
         // Parse dates
         var parseDate = d3.timeParse("%Y-%m-%d");
         var allDates = points.map(function(p) { return parseDate(p.date); });
-        if (proj12) allDates.push(parseDate(proj12.date));
         var allValues = points.map(function(p) { return p.value; });
-        if (proj12) {
-            allValues.push(proj12.ci_high);
-            allValues.push(proj12.ci_low);
-        }
+        ahead.forEach(function(p) {
+            allDates.push(parseDate(p.date));
+            allValues.push(p.ci_high, p.ci_low);
+        });
         if (ref) {
             if (ref.low != null) allValues.push(ref.low);
             if (ref.high != null) allValues.push(ref.high);
@@ -317,7 +329,7 @@ var Trajectories = {
 
         // Reference range bands
         if (ref) {
-            var whose = ref.from === "lab" ? "Your lab\u2019s range " : "Typical range ";
+            var whose = "Your lab\u2019s range ";
             if (ref.low != null && ref.high != null) {
                 g.append("rect")
                     .attr("x", 0)
@@ -350,17 +362,10 @@ var Trajectories = {
         }
 
         // Confidence interval area (projected region)
-        if (proj6 && proj12) {
+        if (ahead.length) {
             var lastPt = points[points.length - 1];
-            var lastDate = parseDate(lastPt.date);
-            var p6Date = parseDate(proj6.date);
-            var p12Date = parseDate(proj12.date);
-
-            var ciData = [
-                { date: lastDate, low: lastPt.value, high: lastPt.value },
-                { date: p6Date, low: proj6.ci_low, high: proj6.ci_high },
-                { date: p12Date, low: proj12.ci_low, high: proj12.ci_high },
-            ];
+            var ciData = [{ date: parseDate(lastPt.date), low: lastPt.value, high: lastPt.value }].concat(
+                ahead.map(function(p) { return { date: parseDate(p.date), low: p.ci_low, high: p.ci_high }; }));
 
             var area = d3.area()
                 .x(function(d) { return xScale(d.date); })
@@ -422,31 +427,21 @@ var Trajectories = {
             write(d.value, first ? x + 10 : x, yScale(d.value) + (first ? 18 : 24),
                 first ? "start" : "middle", "var(--text-primary)");
         });
-        [proj6, proj12].forEach(function(d) {
-            if (d) write("~" + d.value, xScale(parseDate(d.date)), yScale(d.value) - 14, "middle", "var(--text-secondary)");
+        ahead.forEach(function(d) {
+            write("~" + d.value, xScale(parseDate(d.date)), yScale(d.value) - 14, "middle", "var(--text-secondary)");
         });
 
         // Projection dots (hollow)
-        if (proj6) {
+        ahead.forEach(function(d) {
             g.append("circle")
-                .attr("cx", xScale(parseDate(proj6.date)))
-                .attr("cy", yScale(proj6.value))
+                .attr("cx", xScale(parseDate(d.date)))
+                .attr("cy", yScale(d.value))
                 .attr("r", 5)
                 .attr("fill", "none")
                 .attr("stroke", "#5a8ffc")
                 .attr("stroke-width", 2)
                 .attr("stroke-dasharray", "2,2");
-        }
-        if (proj12) {
-            g.append("circle")
-                .attr("cx", xScale(parseDate(proj12.date)))
-                .attr("cy", yScale(proj12.value))
-                .attr("r", 5)
-                .attr("fill", "none")
-                .attr("stroke", "#5a8ffc")
-                .attr("stroke-width", 2)
-                .attr("stroke-dasharray", "2,2");
-        }
+        });
 
         // Warning markers
         var warnings = trajectory.warnings || [];

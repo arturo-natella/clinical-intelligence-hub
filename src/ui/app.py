@@ -1084,6 +1084,7 @@ _SAMPLE_LINKED_SYMPTOMS = [
         ("2025-01-15", "low", "Slight stomach upset after meals"),
         ("2025-04-08", "high", "Much worse since the dose went up"),
         ("2025-05-05", "mid", "Getting a bit better"),
+        ("2025-06-10", "low", "Only after a big breakfast"),
         ("2025-07-15", "low", "Mostly gone")]),
     ("Diarrhea", "Metformin", [
         ("2025-04-14", "high", "Several times a day since the higher dose"),

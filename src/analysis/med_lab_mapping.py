@@ -5,9 +5,10 @@ The app's own list of which medicine acts on which lab test. The chart, the lab 
 and "Your medicines, before and now" use it.
 """
 
+import re
 from functools import lru_cache
 
-from src.standardization.record_categories import matches_test
+from src.standardization.record_categories import matches_test, number_text
 
 
 # ── Medication → Lab Test Mapping Table ──────────────────
@@ -70,7 +71,6 @@ MED_LAB_EFFECTS = {
     "furosemide":           {"potassium", "sodium", "creatinine", "egfr", "bun", "calcium"} | _BLOOD_PRESSURE,
     "spironolactone":       {"potassium", "sodium", "creatinine", "egfr"} | _BLOOD_PRESSURE,
     "warfarin":             {"inr"},
-    "clopidogrel":          {"platelets"},
 
     # ── Thyroid ──────────────────────────────────────────
     "levothyroxine":        {"tsh", "free t4", "free t3", "total cholesterol", "ldl"},
@@ -96,7 +96,7 @@ MED_LAB_EFFECTS = {
 
     # ── Immunosuppressants / Rheumatology ────────────────
     "methotrexate":         {"alt", "ast", "wbc", "rbc", "platelets", "creatinine", "albumin"},
-    "prednisone":           {"glucose", "fasting glucose", "wbc", "potassium", "calcium"} | _BLOOD_PRESSURE,
+    "prednisone":           {"hba1c", "hemoglobin a1c", "glucose", "fasting glucose", "wbc", "potassium", "calcium"} | _BLOOD_PRESSURE,
     "hydroxychloroquine":   {"crp", "esr", "wbc"},
 
     # ── Gout ─────────────────────────────────────────────
@@ -107,6 +107,35 @@ MED_LAB_EFFECTS = {
 
 # These don't change the kidney values: the kidney values decide how much of them is right.
 DOSED_BY_KIDNEYS = ("metformin", "gabapentin", "pregabalin", "apixaban", "rivaroxaban", "allopurinol")
+
+
+# Warfarin is dosed by the INR. The range a lab prints is for people who don't take it. The usual goals run from
+# 2 to 3, with some mechanical heart valves up to 3.5 (ACC/AHA 2020, ACCP 2012).
+_DOSED_BY_INR = re.compile(r"\b(?:warfarin|coumadin|jantoven|phenprocoumon|marcou?mar|acenocoumarol|sintrom)\b")
+_INR = re.compile(r"\binr\b|international normali[sz]ed ratio")
+INR_GOALS = (2, 3.5)
+
+
+def taken_on(medicine: dict, day) -> bool:
+    """Whether a medicine, as the chart reads it, was taken on that day. Without dates: whether it is taken now."""
+    if day and medicine["periods"]:
+        return any(start <= day and (end is None or day <= end) for start, end, _ in medicine["periods"])
+    return medicine["taken"]
+
+
+def dosed_by_inr(test: str, day, medicines) -> str:
+    """The medicine taken on that day whose dose the test decides, when the test is an INR."""
+    if not _INR.search(str(test or "").lower()):
+        return ""
+    return next((medicine["name"] for medicine in medicines if taken_on(medicine, day)
+                 and _DOSED_BY_INR.search(" ".join([medicine["name"].lower(), *medicine["known_as"]]))), "")
+
+
+def inr_words(medicine: str, value: float, lab_range: str) -> str:
+    low, high = INR_GOALS
+    where = "below" if value < low else "above" if value > high else "within"
+    return (f"The usual goal with {medicine} is {low} to 3, with some heart valves up to {number_text(high)}: the newest "
+            f"result is {where} that." + (f" The lab's range ({lab_range}) is for people who don't take it." if lab_range else ""))
 
 
 @lru_cache(maxsize=4096)

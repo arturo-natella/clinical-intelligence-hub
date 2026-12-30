@@ -212,7 +212,7 @@ def test_an_old_complaint_comes_after_what_is_out_of_range_now():
     nausea = _log("Nausea", ("2025-04-08", "high", "Much worse", None), medicine="Metformin")
     sugar = [_lab("HbA1c", 9.1, "2025-03-01"), _lab("HbA1c", 8.2, "2025-12-01")]
     assert _about([METFORMIN], sugar, [nausea])["Metformin"]["question"] == (
-        "My HbA1c is 8.2 %, outside its range. Is Metformin 1000mg still right for me, or should something change?")
+        "My HbA1c is 8.2 %, above the lab's range. Is that where we want it with Metformin 1000mg?")
     assert "Nausea" in _about([METFORMIN], [], [nausea])["Metformin"]["question"]
 
 

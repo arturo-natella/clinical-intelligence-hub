@@ -22,7 +22,7 @@ from src.analysis.med_lab_mapping import DOSED_BY_KIDNEYS, MED_LAB_EFFECTS, acts
 from src.analysis.diagnostic_engine.pharmacogenomics import gene_result_types
 from src.analysis.side_effect_scorer import COMMON_SIDE_EFFECTS, GENE_DRUG_RISK
 from src.models import is_negated_status
-from src.report.lab_charts import MIN_DAYS, _ticks as value_ticks, limits, measured_on, series
+from src.report.lab_charts import MIN_DAYS, _ticks as value_ticks, dated_ahead, in_no_one_unit, limits, measured_on, series
 from src.standardization.record_categories import matches_test, number_text
 
 logger = logging.getLogger("CIH-OneAxis")
@@ -55,7 +55,26 @@ _TRACKED = {"blood_pressure_sys": "Blood pressure, upper", "blood_pressure_dia":
             "heart_rate": "Heart rate", "blood_glucose": "Blood glucose", "weight": "Weight",
             "temperature": "Temperature", "oxygen_sat": "Oxygen", "a1c": "HbA1c"}
 # What people write in a symptom log, in the words of the lists of side effects
+_FACE, _LIMB, _SWOLLEN = r"(?:lips?|tongue|face|throat|eyelids?)", r"(?:ankles?|feet|foot|legs?|hands?|fingers?)", r"(?:swollen|swelling|puffy)"
 _PLAIN_WORDS = tuple((re.compile(rf"\b({words})\b"), meant) for words, meant in (
+    (rf"{_SWOLLEN} (?:of |in |up )?(?:my |the )?{_FACE}|{_FACE} (?:is |are |feels? )?{_SWOLLEN}", "angioedema"),
+    (rf"{_SWOLLEN} (?:of |in |up )?(?:my |the )?{_LIMB}|{_LIMB} (?:is |are |feels? )?{_SWOLLEN}|(?:water|fluid) retention", "edema"),
+    (r"(?:black|tarry|dark) (?:and tarry )?(?:stools?|poop|bowel movements?)|(?:stools?|poop) (?:is |are )?(?:black|tarry)",
+     "dark stools bleeding"),
+    (r"nose ?bleeds?|bloody (?:nose|stools?|urine)|blood in (?:my |the )?(?:stools?|urine|poop)|bleeds?|gums bleeding", "bleeding"),
+    (r"bruises?|bruised", "bruising"), (r"ringing(?: in (?:my |the )?ears?)?|ears? ringing", "tinnitus"),
+    (r"(?:slow|low) (?:heart ?beat|heart rate|pulse)|(?:heart ?beat|heart rate|pulse) (?:is |too )?(?:slow|low)", "bradycardia"),
+    (r"(?:racing|pounding|fast|rapid) (?:heart(?: ?beat| rate)?|pulse)|heart (?:is )?(?:racing|pounding|fluttering)", "palpitations"),
+    (r"high (?:blood )?sugar|(?:blood )?sugar (?:is |too )?high|hyperglycemia", "elevated blood sugar"),
+    (r"peeing (?:a lot|often|more)|(?:frequent|more) urination|urinating (?:a lot|often|more)|nocturia", "increased urination"),
+    (r"(?:leg|calf|foot|thigh|muscle) cramps?", "muscle pain"), (r"trembling|trembles?|tremors", "tremor"), (r"hives", "rash"),
+    (r"blurry(?: vision)?|vision (?:is )?blurry", "blurred vision"), (r"forgetful(?:ness)?|memory loss|bad memory", "memory problems"),
+    (r"gain(?:ed|ing) weight", "weight gain"), (r"los(?:t|ing) weight", "weight loss"), (r"low blood pressure", "hypotension"),
+    (r"los(?:t|ing) (?:my )?hair|hair (?:is )?(?:falling out|thinning)", "hair loss"), (r"(?:acid )?reflux", "heartburn"),
+    (r"cold (?:hands|feet|fingers|toes)", "cold extremities"), (r"stuffy nose", "nasal congestion"), (r"bloated", "bloating"),
+    (r"mood swings|moody|irritab(?:le|ility)", "mood changes"), (r"depressed|low mood", "depression"), (r"anxious", "anxiety"),
+    (r"always hungry|hungry all the time|more hungry", "increased appetite"), (r"constipated", "constipation"),
+    (r"weak muscles", "muscle weakness"), (r"mouth ulcers|sore mouth", "mouth sores"), (r"bladder infection|uti", "urinary tract infection"),
     (r"ache|aches|achy|aching|sore|soreness|cramps?|cramping|hurts?|hurting|pains|painful", "pain"),
     (r"myalgia|achy (legs|thighs|calves)", "muscle pain"), (r"shaky|shakiness|low (blood )?sugar|sugar low", "hypoglycemia"),
     (r"sleepy|sleepiness|drowsy|somnolence|sedation", "drowsiness"), (r"dizzy|lightheaded(ness)?|light-headed(ness)?", "dizziness"),
@@ -278,6 +297,12 @@ def _medicines(timeline, today) -> tuple:
     return found, undated, loose
 
 
+def medicines_of(timeline, today=None) -> list:
+    """Every medicine of the records, with and without dates."""
+    found, _, loose = _medicines(timeline or {}, today or date.today())
+    return [*found, *loose]
+
+
 def _words(text) -> str:
     return f" {' '.join(re.findall(r'[a-z0-9]+', str(text or '').lower()))} "
 
@@ -398,7 +423,8 @@ def _genes(timeline, med) -> list:
 def _checks(row, med, medicines, symptoms, genes) -> list:
     """The five things the doctor wanted looked at when a symptom is linked to a medicine.
 
-    Each says whether it fits a connection. How likely one is, nobody here can say.
+    Each says whether it fits a connection, or None when the records can't show it.
+    How likely one is, nobody here can say.
     What counts is every time the symptom was logged: also before the time shown, and
     also when nobody linked it to the medicine.
     """
@@ -411,30 +437,40 @@ def _checks(row, med, medicines, symptoms, genes) -> list:
         return any(_same_symptom(name, effect) for effect in _known(other, COMMON_SIDE_EFFECTS) or ())
 
     def add(fits, text, short):
-        found.append({"fits": bool(fits), "text": text, "short": short})
+        found.append({"fits": fits if fits is None else bool(fits), "text": text, "short": short})
 
     found, known, start = [], listed(med), med["periods"][0][0] if med["periods"] else None
-    add(known, f"{name} is {'' if known else 'not '}on the app's list of side effects of {medicine}", "yes" if known else "no")
-    if start:
-        add(first >= start, f"First logged after {medicine} was started ({_month(start)})" if first >= start
-            else f"First logged before {medicine} was started, as far as the records say ({_month(start)})",
-            f"taken since {_month(start)}")
+    add(known, f"{name} is on the app's list of side effects of {medicine}" if known
+        else f"{name} isn't on the app's short list of side effects of {medicine}", "yes" if known else "not on the short list")
+    days = [entry[0] for other in symptoms for entry in other["entries"]]
+
+    def logged_before(day, reach):  # an empty log isn't a time without the symptom
+        return any(day - reach <= one < day for one in days)
+
+    if not start:
+        add(None, f"The records don't say since when {medicine} is taken", "start not known")
+    elif first < start:
+        add(False, f"First logged before {medicine} was started, as far as the records say ({_month(start)})", f"taken since {_month(start)}")
+    elif not logged_before(start, timedelta(days=365)):
+        add(None, f"The symptom log holds nothing from the year before {medicine} was started ({_month(start)}), so it can't say "
+                  "which came first", "no log from before")
     else:
-        add(False, f"The records don't say since when {medicine} is taken", "start not known")
+        add(True, f"First logged after {medicine} was started ({_month(start)})", f"taken since {_month(start)}")
     ups = [day for day, _, short in med["changes"] if "↑" in short and day <= last]
-    began = min(entry[0] for other in symptoms for entry in other["entries"])
-    if ups and began > ups[-1] - timedelta(days=30):  # an empty log isn't a time without the symptom
-        add(False, f"The symptom log starts too late to compare with the time before the dose went up ({_when(ups[-1])})",
-            "log starts too late")
+    reach = min(timedelta(days=90), max(days) - ups[-1]) if ups else None  # as much time before it as there is after it
+    if ups and not logged_before(ups[-1], reach):
+        add(None, f"The symptom log holds nothing from shortly before the dose went up ({_when(ups[-1])})", "no log from before")
     elif ups:
-        reach = timedelta(days=90)
         before = [_STRENGTH.get(entry[1], (2,))[0] for entry in entries if ups[-1] - reach <= entry[0] < ups[-1]]
         after = [_STRENGTH.get(entry[1], (2,))[0] for entry in entries if ups[-1] <= entry[0] <= ups[-1] + reach]
         more = sum(after) > sum(before)
-        add(more, f"{'Stronger or more often' if more else 'Not stronger or more often'} after the dose went up ({_when(ups[-1])})",
-            f"dose up {_when(ups[-1])}")
+        if len(before) + len(after) < 4:
+            add(None, f"Too few entries around the day the dose went up to compare ({_when(ups[-1])})", "too few entries")
+        else:
+            add(more, f"{'Stronger or more often' if more else 'Not stronger or more often'} after the dose went up ({_when(ups[-1])})",
+                f"dose up {_when(ups[-1])}")
     else:
-        add(False, "No higher dose to compare with", "no higher dose")
+        add(None, "No higher dose to compare with", "no higher dose")
     mine = [gene["gene"] for gene in genes if gene["medicine"] == medicine]
     add(mine, f"A gene result matters for {medicine} ({', '.join(mine)})" if mine
         else f"None of your gene results is on the app's list for {medicine}", ", ".join(mine) or "none on the app's list")
@@ -450,10 +486,15 @@ def _checks(row, med, medicines, symptoms, genes) -> list:
     return found
 
 
+def _side(item, value) -> str:
+    """'below' or 'above' the range, or '' inside it."""
+    low, high = item["low"], item["high"]
+    return "below" if low is not None and value < low else "above" if high is not None and value > high else ""
+
+
 def _off(item, value) -> float:
     """How far a value lies outside the range."""
-    low, high = item["low"], item["high"]
-    return max(0 if low is None else low - value, 0 if high is None else value - high, 0)
+    return {"below": (item["low"] or 0) - value, "above": value - (item["high"] or 0)}.get(_side(item, value), 0)
 
 
 def _state(item):
@@ -465,6 +506,8 @@ def _state(item):
     if last:
         if not first:
             return {"text": "Moved out of the range", "kind": "bad"}
+        if (was := _side(item, values[0])) != (now := _side(item, values[-1])):
+            return {"text": f"From {was} to {now} the range", "kind": "bad"}
         if last <= 0.95 * first:
             return {"text": "Closer to the range", "kind": "good"}
         return {"text": "Farther from the range" if first <= 0.95 * last else "Outside the range", "kind": "bad"}
@@ -568,12 +611,12 @@ def _lab_words(item, mine) -> list:
     lab = [f"{item['name']} {moved} {number_text(last)}{unit} between {start:%b %Y} and {end:%b %Y}." if end > start
            else f"{item['name']} was {number_text(last)}{unit} on {_full(end)}."]
     if item["range"]:
-        side = "inside" if not _off(item, last) else "below" if item["low"] is not None and last < item["low"] else "above"
-        lab.append(f"The newest result is {side} the range ({item['range']}).")
+        lab.append(f"The newest result is {_side(item, last) or 'inside'} the range ({item['range']}).")
+    lab += item["notes"]
     turns = sorted(change for med in mine for change in med["changes"])
     for (since, before, _), (until, after, _) in reversed(list(zip(points, points[1:]))):
         between = [short for day, _, short in turns if since < day <= until]
-        if between and len(lab) < 5:
+        if between and len(lab) < 5 + len(item["notes"]):
             lab.append(f"From {number_text(before)} ({since:%b %Y}) to {number_text(after)} ({until:%b %Y}), "
                        f"with this in between: {', '.join(between)}.")
     return lab
@@ -626,13 +669,13 @@ def sheet(timeline, years=None, today=None, readings=()) -> dict:
     days = days or turns + [day for med in medicines for day, _ in med["seen"]]
     if not days:
         return {"cards": [], "medicines": [], "symptoms": [], "events": [], "years": 0,
-                "start": None, "end": None, "undated": undated, "earlier": [], "older": []}
+                "start": None, "end": None, "undated": undated, "earlier": [], "older": [], "mixed": [], "ahead": []}
     end = max(days + turns)
 
     def back(count):
         return end - timedelta(days=round(365.25 * count)) if count else date.min
 
-    courses = series(labs)
+    courses = series(labs, medicines=[*medicines, *loose])
 
     def inside_of(item, count):
         return [point for point in item["points"] if point[0] >= back(count)]
@@ -721,7 +764,8 @@ def sheet(timeline, years=None, today=None, readings=()) -> dict:
         ranged = item["low"] is not None or item["high"] is not None
         dosed = dosed_words(medicines, item["name"])
         cards.append({
-            "name": item["name"], "unit": item["unit"], "range": item["range"], "state": _state(item), "points": points,
+            "name": item["name"], "unit": item["unit"], "range": item["range"], "unfit": item["unfit"],
+            "state": _state(item), "points": points,
             "start": axis["start"].isoformat(), "end": end.isoformat(),
             "ticks": [{"date": day.isoformat(), "text": text} for day, text in _ticks(axis["start"], end)],
             "band": [bottom, top] if ranged and top > bottom else None,
@@ -733,7 +777,8 @@ def sheet(timeline, years=None, today=None, readings=()) -> dict:
         # No test was measured often enough for a course: medicines and symptoms still meet on one axis
         axis = [min(start, end - timedelta(days=60)), end]
         cards.append({
-            "name": "Medicines and symptoms", "unit": "", "range": "", "state": None, "points": [], "band": None, "scale": [],
+            "name": "Medicines and symptoms", "unit": "", "range": "", "unfit": "", "state": None, "points": [], "band": None,
+            "scale": [],
             "start": axis[0].isoformat(), "end": end.isoformat(),
             "ticks": [{"date": day.isoformat(), "text": text} for day, text in _ticks(*axis)],
             "medicines": [row[2] for row in shown], "genes": genes,
@@ -750,6 +795,7 @@ def sheet(timeline, years=None, today=None, readings=()) -> dict:
                     "source": event["source"]} for event in events],
         "years": years, "start": start.isoformat(), "end": end.isoformat(),
         "undated": undated, "earlier": earlier, "older": older,
+        "mixed": in_no_one_unit(labs), "ahead": dated_ahead(timeline.get("labs")),
     }
 
 
@@ -948,6 +994,8 @@ def left_out(data, cards=MAX_CARDS, names_each=MAX_NAMES) -> list:
         ("Medicines with no start date in the records", data["undated"]),
         ("Medicines stopped before this time", data["earlier"]),
         ("Tests not measured in this time", data["older"]),
+        ("Tests whose results aren't in one unit", data["mixed"]),
+        ("Results left out because their day is still to come", data["ahead"]),
     ):
         if names:
             more = f" and {len(names) - names_each} more" if len(names) > names_each else ""
@@ -1021,14 +1069,16 @@ def add_one_axis(doc, timeline, level=1, readings=()) -> list:
         for _, felt in rows_of(data, card, MAX_MEDICINES)[0]:
             linked.update({(symptom["name"], symptom["medicine"]): symptom for symptom in felt})
     if linked:
-        small("What fits (✓) and what doesn't (–). Whether one caused the other, only a doctor can say.",
+        small("What fits (✓), what doesn't (–), and what the records can't show (?). Whether one caused the other, only a "
+              "doctor can say.",
               "Symptoms that were linked to a medicine. ", after=4, together=True)
         table = doc.add_table(rows=0, cols=6)
         table.style = "Table Grid"
-        lines = [("Symptom and medicine", "On the app's list of side effects", "Began after the medicine",
+        lines = [("Symptom and medicine", "On the app's short list of side effects", "Began after the medicine",
                   "Stronger or more often after a higher dose", "Own gene result", "On no other medicine's list")]
-        lines += [(f"{name} and {medicine}, {sum(check['fits'] for check in symptom['checks'])} of 5",
-                   *(f"{'✓' if check['fits'] else '–'} {check['short']}" for check in symptom["checks"]))
+        mark = {True: "✓", False: "–", None: "?"}
+        lines += [(f"{name} and {medicine}, {sum(check['fits'] is True for check in symptom['checks'])} of 5",
+                   *(f"{mark[check['fits']]} {check['short']}" for check in symptom["checks"]))
                   for (name, medicine), symptom in linked.items()]
         for i, line in enumerate(lines):
             for cell, text, wide in zip(table.add_row().cells, line, (1.5, 0.85, 0.95, 1.0, 0.8, 0.9)):

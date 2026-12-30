@@ -160,39 +160,80 @@ def _fits(medicines, *symptoms, genetics=()):
     return next(row["checks"] for row in data["symptoms"] if row["medicine"])
 
 
-LOGGED_BEFORE = _symptom("Headache", "2026-01-05")
+LOGGED_BEFORE = _symptom("Headache", "2019-12-05", "2026-03-05")
 
 
 def test_everything_that_fits_is_said_and_so_is_everything_that_does_not():
-    checks = _fits(DOSES, _symptom("Upset stomach", "2026-05-25", "2026-06-02", medicine="Metformin"), LOGGED_BEFORE)
+    often = ("2026-05-10", "2026-05-25", "2026-06-02", "2026-06-20")
+    checks = _fits(DOSES, _symptom("Upset stomach", *often, medicine="Metformin"), LOGGED_BEFORE, _symptom("Rash", "2026-08-20"))
     assert [check["fits"] for check in checks] == [True, True, True, False, True]
     assert checks[1]["text"] == "First logged after Metformin was started (Apr 2020)"
     checks = _fits([_med("Metformin", "500 mg", "2026-06-01")], _symptom("Hair loss", "2026-03-01", medicine="Metformin"))
     assert not any(check["fits"] for check in checks[:4])
+    assert checks[0]["text"] == "Hair loss isn't on the app's short list of side effects of Metformin"
+
+
+def test_a_log_that_starts_after_the_medicine_cant_say_which_came_first():
+    """"Began after the medicine" was ticked for tablets taken since 2020, because the first entry ever was from 2026.
+    One lone entry from 2016 doesn't say that anybody was keeping a log in 2020."""
+    linked = _symptom("Nausea", "2026-05-25", medicine="Metformin")
+    for symptoms in ([linked], [linked, _symptom("Headache", "2016-05-10")]):
+        check = _fits(DOSES, *symptoms)[1]
+        assert check["fits"] is None and check["short"] == "no log from before"
+        assert check["text"] == ("The symptom log holds nothing from the year before Metformin was started (Apr 2020), "
+                                 "so it can't say which came first")
+
+
+@pytest.mark.parametrize("medicine, said", [
+    ("Lisinopril", "Swollen lips"), ("Lisinopril", "My face is swelling"), ("Warfarin", "Nosebleeds"), ("Warfarin", "Black stools"),
+    ("Warfarin", "Bruises on my arms"), ("Aspirin", "Bruise easily"), ("Aspirin", "Ringing in the ears"), ("Amlodipine", "Swollen ankles"),
+    ("Metoprolol", "Slow heartbeat"), ("Prednisone", "High blood sugar"), ("Atorvastatin", "Leg cramps"), ("Ferrous sulfate", "Black stools"),
+    ("Furosemide", "Peeing a lot"), ("Levothyroxine", "Racing heart"),
+])
+def test_everyday_words_are_found_on_the_list_of_side_effects(medicine, said):
+    checks = _fits([_med(medicine, start="2026-01-01")], _symptom(said, "2026-05-25", medicine=medicine))
+    assert checks[0]["fits"], checks[0]["text"]
 
 
 def test_the_first_time_a_symptom_was_logged_is_looked_for_in_the_whole_record():
     """Years before the time shown, and not linked to anything: it still was there before the medicine."""
-    medicine = [_med("Metformin", "500 mg", "2024-06-01")]
+    medicine = [_med("Metformin", "500 mg", "2020-06-01")]
     linked = _symptom("Nausea", "2026-05-25", medicine="Metformin")
-    assert _fits(medicine, linked)[1]["fits"]
+    assert _fits(medicine, linked, LOGGED_BEFORE)[1]["fits"]
     check = _fits(medicine, linked, _symptom("nausea", "2019-03-01"))[1]
     assert not check["fits"] and "before Metformin was started, as far as the records say" in check["text"]
 
 
 def test_more_after_a_higher_dose_counts_what_was_logged_before_it_too():
-    linked = _symptom("Nausea", "2026-05-25", medicine="Metformin")
-    assert _fits(DOSES, linked, LOGGED_BEFORE)[2]["fits"]
-    assert not _fits(DOSES, linked, LOGGED_BEFORE, _symptom("Nausea", "2026-04-02", "2026-04-20", "2026-05-01"))[2]["fits"]
+    linked, later = _symptom("Nausea", "2026-05-25", medicine="Metformin"), _symptom("Rash", "2026-08-20")
+    after = _symptom("Nausea", "2026-06-02", "2026-06-12", "2026-06-20")
+    assert _fits(DOSES, linked, LOGGED_BEFORE, later, after)[2]["fits"]
+    before = _symptom("Nausea", "2026-03-20", "2026-04-02", "2026-04-20", "2026-05-01")
+    assert _fits(DOSES, linked, LOGGED_BEFORE, later, before)[2]["fits"] is False
+
+
+def test_too_few_entries_say_nothing_about_a_higher_dose():
+    """One entry after it and none before was "Stronger or more often after the dose went up"."""
+    check = _fits(DOSES, _symptom("Nausea", "2026-05-25", medicine="Metformin"), LOGGED_BEFORE, _symptom("Rash", "2026-08-20"))[2]
+    assert check["fits"] is None and check["short"] == "too few entries"
+    assert check["text"] == "Too few entries around the day the dose went up to compare (May 20, 2026)"
+
+
+def test_the_time_after_a_higher_dose_is_compared_with_as_much_time_before_it():
+    """Twenty days after a higher dose, three months before it always held more entries: "Not stronger or more often"."""
+    before = _symptom("Nausea", "2026-03-01", "2026-03-10", "2026-03-20", "2026-04-02")
+    recent = _symptom("Headache", "2026-05-10")
+    after = _symptom("Nausea", "2026-05-22", "2026-05-28", "2026-06-02", "2026-06-09", medicine="Metformin")
+    assert _fits(DOSES, after, before, recent)[2]["fits"]
 
 
 def test_a_log_that_starts_after_the_higher_dose_shows_nothing_about_it():
     """An empty log isn't a time without the symptom."""
     linked = _symptom("Nausea", "2026-05-25", medicine="Metformin")
-    for symptoms in ([linked], [linked, _symptom("Headache", "2026-05-10")]):
+    for symptoms in ([linked], [linked, _symptom("Headache", "2026-05-21", "2025-05-10")]):
         check = _fits(DOSES, *symptoms)[2]
-        assert not check["fits"] and check["short"] == "log starts too late"
-        assert check["text"] == "The symptom log starts too late to compare with the time before the dose went up (May 20, 2026)"
+        assert check["fits"] is None and check["short"] == "no log from before"
+        assert check["text"] == "The symptom log holds nothing from shortly before the dose went up (May 20, 2026)"
 
 
 def test_no_gene_result_is_denied_that_the_records_may_hold():
@@ -267,7 +308,7 @@ def test_without_a_range_nothing_is_called_good_or_bad():
 RECORD = {
     "labs": A1C + _lab("LDL Cholesterol", ("2026-01-10", 150), ("2026-04-10", 160), ("2026-07-10", 171), high=100, unit="mg/dL"),
     "medications": [*DOSES, _med("Atorvastatin", "40 mg", "2026-03-15"), _med("Gabapentin", "300 mg", "2026-02-15"), _med("Sertraline")],
-    "symptoms": [_symptom("Nausea", "2026-05-25", "2026-06-10", medicine="Metformin", strength="high"),
+    "symptoms": [_symptom("Nausea", "2026-05-02", "2026-05-25", "2026-06-10", "2026-06-20", medicine="Metformin", strength="high"),
                  _symptom("Muscle aches", "2026-04-25", medicine="Atorvastatin"), _symptom("Fatigue", "2026-06-25")],
 }
 
@@ -279,7 +320,7 @@ def test_nothing_reads_as_a_cause_or_a_likelihood():
     said = "\n".join(printed + _strings(one_axis.sheet(RECORD, today=TODAY))).replace("Whether one caused the other, only a doctor can say", "")
     assert not re.search(r"\b(caus\w*|because|due to|likel\w*|probab\w*|confirm\w*|spike|forecast|project\w*)\b", said, re.I)
     assert "Things that happen at the same time don't have to be connected." in said
-    assert "Nausea and Metformin" in said and "3 of 5" in said
+    assert "Nausea and Metformin" in said and "2 of 5" in said and "? no log from before" in said
 
 
 def test_the_printout_names_what_it_does_not_draw():

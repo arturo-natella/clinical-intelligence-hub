@@ -26,23 +26,49 @@ def trend(*labs, **timeline):
 def test_unit_and_range_are_the_labs_own():
     """An HbA1c of 48 mmol/mol was shown as 48 % beside a range of 4 to 5.6 %."""
     hba1c = trend(*results("HbA1c", (44, 48, 53), "mmol/mol", 20, 42))
-    assert (hba1c["unit"], hba1c["reference_range"]) == ("mmol/mol", {"low": 20, "high": 42, "from": "lab"})
+    assert (hba1c["unit"], hba1c["reference_range"]) == ("mmol/mol", {"low": 20, "high": 42})
     # His lab draws the line at 1.3, the app's table at 1.2.
     creatinine = trend(*results("Creatinine", (0.9, 1.0, 1.1), "mg/dL", 0.7, 1.3))
     assert creatinine["reference_range"]["high"] == 1.3
     assert "(1.3 mg/dL)" in creatinine["warnings"][0]["message"]
 
 
-@pytest.mark.parametrize("name, unit, high", [
-    ("Creatinine", "mg/dL", 1.2), ("LDL Cholesterol", "mg/dL", 100), ("Creatinine", "umol/L", None),
-    ("VLDL Cholesterol", "mg/dL", None), ("Non-HDL Cholesterol", "mg/dL", None), ("Glucose, Urine", "mg/dL", None),
-    ("Iron Binding Capacity", "mcg/dL", None), ("Microalbumin, Urine", "mg/L", None),
-])
-def test_a_typical_range_is_only_for_exactly_this_test_in_this_unit(name, unit, high):
-    """VLDL got the range of LDL, and the iron binding capacity that of iron."""
-    found = trend(*results(name, (10, 20, 30), unit))
-    assert found["reference_range"] == ({"low": pytest.approx(found["reference_range"]["low"]), "high": high,
-                                         "from": "typical"} if high else None)
+def test_without_a_printed_range_there_is_none():
+    """A table of "typical" ranges stood in for it: hemoglobin from 12 for men too, CRP by the cut-off for the heart."""
+    for name in ("Creatinine", "LDL Cholesterol", "Hemoglobin", "CRP"):
+        found = trend(*results(name, (10, 20, 30)))
+        assert found["reference_range"] is None and found["warnings"] == [], name
+
+
+def test_one_test_is_one_line_however_its_name_and_its_unit_are_written():
+    """HbA1c under two names, "percent" beside "%", and the newest one without a unit: "no test has three results"."""
+    labs = results("HbA1c", (8.0, 7.6, 7.2, 6.9), "%", 4, 5.6)
+    labs[1].update(name="Hemoglobin A1c", loinc_code="4548-4")
+    for lab in (labs[0], labs[2], labs[3]):
+        lab["loinc_code"] = "4548-4"
+    labs[2]["unit"], labs[3]["unit"] = "percent", None
+    found = trend(*labs)
+    assert [point["value"] for point in found["data_points"]] == [8.0, 7.6, 7.2, 6.9]
+    assert found["about"].endswith("One result has no unit in the records and is read in percent, like the others.")
+
+
+def test_results_in_two_units_are_named_and_not_mixed():
+    labs = results("Glucose", (110, 115, 6.4, 6.6), "mg/dL")
+    labs[2]["unit"] = labs[3]["unit"] = "mmol/L"
+    # The newest one has no unit, and its size is that of the other unit.
+    vitamin = results("Vitamin D", (30, 32, 34, 80), "ng/mL")
+    vitamin[3]["unit"] = None
+    data = TrajectoryForecaster().analyze({"clinical_timeline": {"labs": labs + vitamin}})
+    assert data["trajectories"] == []
+    assert data["left_out"] == ["Tests whose results aren't in one unit: Glucose, Vitamin D."]
+
+
+def test_a_day_that_is_still_to_come_is_a_slip_and_named():
+    labs = results("HbA1c", (8.0, 7.6, 7.2, 6.9), "%", 4, 5.6)
+    labs[3]["test_date"] = "2062-06-10"
+    data = TrajectoryForecaster().analyze({"clinical_timeline": {"labs": labs}})
+    assert "(3 results)" in data["trajectories"][0]["about"]
+    assert data["left_out"] == ["Results left out because their day is still to come: HbA1c (Jun 10, 2062)."]
 
 
 def test_the_sentences_say_what_was_measured_and_that_the_rest_is_arithmetic():
@@ -67,15 +93,43 @@ def test_a_steady_value_is_not_called_fine():
 
 def test_results_that_go_up_and_down_get_no_line_ahead():
     found = trend(*results("Glucose", (100, 180, 95, 170, 118), "mg/dL", 70, 99))
-    assert "The results go up and down, so a line through them says little." in found["about"]
+    assert found["about"] == "Goes up and down between 95 and 180 mg/dL (5 results, January 2025 to December 2026)."
+    assert found["question"].startswith("My Glucose goes up and down between 95 and 180 mg/dL. ")
     assert found["ahead"] == "" and found["projection_6mo"] is None and found["warnings"] == []
     assert found["trend_line"][-1]["date"] == DAYS[-1]
+
+
+@pytest.mark.parametrize("name, unit, values, low, high, begins", [
+    ("Potassium", "mEq/L", (2.9, 5.9, 3.0, 5.8, 4.4), 3.5, 5.1, "Goes up and down between 2.9 and 5.9 mEq/L"),
+    ("PSA", "ng/mL", (0.02, 0.04, 0.06), 0, 4, "Rising from 0.02 to 0.06 ng/mL"),
+    ("Sodium", "mEq/L", (136, 141, 146), 136, 145, "Rising from 136 to 146 mEq/L"),
+    ("Sodium", "mEq/L", (139, 141, 140), 136, 145, "Hardly changed: 139 to 141 mEq/L"),
+    ("Creatinine", "mg/dL", (0.9, 1.0, 0.9), 0.7, 1.3, "Hardly changed: 0.9 to 1 mg/dL"),
+    ("Creatinine", "mg/dL", (1.5, 4.0, 3.0, 1.2, 2.4), 0.7, 1.3, "Goes up and down between 1.2 and 4 mg/dL"),
+])
+def test_the_words_say_what_the_numbers_do(name, unit, values, low, high, begins):
+    """Potassium between 2.9 and 5.9 had "hardly changed", and a creatinine was "falling from 1.5 to 2.4"."""
+    assert trend(*results(name, values, unit, low, high))["about"].startswith(begins)
+
+
+def test_a_line_goes_no_farther_ahead_than_the_results_reach_back():
+    """Three glucose values of one hospital week were drawn out to 12 months, down to minus 900."""
+    week = [{"name": "Glucose", "value": value, "unit": "mg/dL", "test_date": f"2026-03-0{day}"}
+            for value, day in ((260, 2), (220, 4), (190, 6))]
+    assert trend(*week)["ahead"] == "" and trend(*week)["projection_6mo"] is None
+    half_a_year = trend(*results("HbA1c", (8.0, 7.6), "%"), {"name": "HbA1c", "value": 7.2, "unit": "%", "test_date": "2025-08-20"})
+    assert half_a_year["ahead"].count("months") == 1 and half_a_year["projection_12mo"] is None
+    assert half_a_year["trend_line"][-1]["date"] == half_a_year["projection_6mo"]["date"]
+    # Ferritin would be below zero in a year, not in six months.
+    falling = trend(*results("Ferritin", (234, 167, 100), "ng/mL"))
+    assert falling["projection_6mo"]["value"] > 0 and falling["projection_12mo"] is None
 
 
 def test_a_newest_result_that_went_the_other_way_is_named():
     """An HbA1c of 9.4, 9.1, 8.5, 7.8 and then 8.2 was "falling", and nothing said that it had just risen."""
     turned = trend(*results("HbA1c", (9.4, 9.1, 8.5, 7.8, 8.2), "%", 4, 5.6))
     assert turned["about"].endswith("The newest result went the other way: from 7.8 to 8.2 %.")
+    assert turned["ahead"] == ""
     assert "the other way" not in trend(*results("HbA1c", (9.4, 9.1, 8.5, 7.8, 7.8), "%", 4, 5.6))["about"]
 
 
