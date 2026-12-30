@@ -471,7 +471,7 @@ class SymptomAnalytics:
             timeline.append({
                 "date": ep_date.isoformat() if ep_date else None,
                 "time_of_day": ep.get("time_of_day"),
-                "intensity": ep.get("intensity", "mid"),
+                "intensity": ep.get("intensity"),
                 "description": ep.get("description"),
                 "duration": ep.get("duration"),
                 "triggers": ep.get("triggers"),
@@ -681,7 +681,7 @@ class SymptomAnalytics:
             for ep in s.get("episodes", []):
                 desc = (ep.get("description") or "").strip()
                 trig = (ep.get("triggers") or "").strip()
-                sev = ep.get("intensity", "mid")
+                sev = ep.get("intensity") or "not rated"
                 if desc:
                     episodes_text.append(
                         f"[{name}|{sev}] {desc}"
@@ -848,7 +848,7 @@ class SymptomAnalytics:
                     "symptom_name": symptom_name,
                     "episode_date": ep_date,
                     "body_system": body_system,
-                    "intensity": ep.get("intensity", "mid"),
+                    "intensity": ep.get("intensity"),
                     "linked_medication": linked_med,
                     "description": ep.get("description"),
                 })

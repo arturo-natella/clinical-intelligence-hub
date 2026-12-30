@@ -40,7 +40,7 @@ def test_a_pair_of_medicines_shows_only_what_has_to_do_with_it(report):
         "Logged in that time: Shaky before meals (linked by you to Insulin Glargine); "
         "Dizziness on standing (your note names Metoprolol Succinate); ")
     asked = [line for line in pairs if line.startswith("Ask your doctor: I take ")]
-    assert len(asked) == len([line for line in pairs if line.startswith("Taken together since")]) == 5
+    assert len(asked) == len([line for line in pairs if line.startswith("Taken together since")]) == 4
     assert not [line for line in pairs if "should review whether" in line]
 
 

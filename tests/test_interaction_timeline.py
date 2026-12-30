@@ -132,10 +132,8 @@ def test_severity_normalization():
     assert _normalize_severity("significant") == "high"
     assert _normalize_severity("moderate") == "moderate"
     assert _normalize_severity("minor") == "low"
-    assert _normalize_severity("N/A") == "low"
-    assert _normalize_severity("unknown") == "low"
-    # Unknown values default to moderate
-    assert _normalize_severity("unusual_label") == "moderate"
+    # A rating nobody made is none
+    assert {_normalize_severity(label) for label in ("N/A", "unknown", "info", "unusual_label", "", None)} == {"unrated"}
 
 
 # ── Drug Name Matching Tests ──────────────────────────────────
@@ -290,7 +288,7 @@ def test_analyze_empty_medications():
 
 
 def test_analyze_medication_no_start_date():
-    """Medications without start dates should be skipped."""
+    """A medicine that is taken now counts without a start date. How long two were taken together stays open."""
     analyzer = InteractionTimelineAnalyzer()
 
     medications = [
@@ -305,7 +303,8 @@ def test_analyze_medication_no_start_date():
         genetics=[],
     )
 
-    assert len(result["overlap_zones"]) == 0
+    (zone,) = result["overlap_zones"]
+    assert zone["is_active"] and zone["overlap_start"] is zone["duration_days"] is None
 
 
 def test_analyze_no_end_date_treated_as_active():

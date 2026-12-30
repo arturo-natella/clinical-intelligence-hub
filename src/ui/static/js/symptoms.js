@@ -49,7 +49,7 @@ var Symptoms = {
             var f = this._activeFilter;
             filtered = active.filter(function(s) {
                 return s.episodes && s.episodes.some(function(ep) {
-                    return (ep.intensity || "mid") === f;
+                    return ep.intensity === f;
                 });
             });
         }
@@ -305,7 +305,7 @@ var Symptoms = {
         var intMap = {high: "badge-critical", mid: "badge-moderate", low: "badge-low"};
         var intSpan = document.createElement("span");
         intSpan.className = "badge " + (intMap[ep.intensity] || "badge-info");
-        intSpan.textContent = (ep.intensity || "mid").toUpperCase();
+        intSpan.textContent = ep.intensity ? ep.intensity.toUpperCase() : "Not rated";
         intCell.appendChild(intSpan);
         row.appendChild(intCell);
 
@@ -1226,7 +1226,7 @@ var Symptoms = {
         var body = {
             episode_date: currentDate,
             time_of_day: ($("ep-time") || {}).value || null,
-            intensity: ($("ep-intensity") || {}).value || "mid",
+            intensity: ($("ep-intensity") || {}).value || null,
             description: ($("ep-description") || {}).value || null,
             duration: ($("ep-duration") || {}).value || null,
             triggers: ($("ep-triggers") || {}).value || null,

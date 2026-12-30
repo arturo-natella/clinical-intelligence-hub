@@ -24,6 +24,7 @@ from src.analysis.side_effect_scorer import COMMON_SIDE_EFFECTS, GENE_DRUG_RISK
 from src.models import is_negated_status
 from src.report.lab_charts import MIN_DAYS, _ticks as value_ticks, dated_ahead, in_no_one_unit, limits, measured_on, series
 from src.standardization.record_categories import matches_test, number_text
+from src.standardization.rxnorm_db import generic_name
 
 logger = logging.getLogger("CIH-OneAxis")
 
@@ -239,7 +240,8 @@ def _medicines(timeline, today) -> tuple:
     found, undated = [], []
     for key, rows in groups.items():
         name, dated, stops, seen, unknown, running = rows[-1][0], [], [], {}, "", False
-        known_as = {key, *(_key(name) for name, _ in rows)} - {""}
+        known_as = {key, *(_key(name) for name, _ in rows)}
+        known_as = (known_as | {generic_name(name) for name in known_as}) - {""}
         for _, med in rows:
             dose = _dose(med)
             start, end = (day if day and day <= today else None

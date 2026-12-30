@@ -364,7 +364,7 @@ class SymptomEpisode(BaseModel):
     episode_id: str = Field(default_factory=lambda: str(uuid.uuid4()))
     episode_date: Optional[date] = None
     time_of_day: Optional[str] = None      # morning/afternoon/evening/night
-    intensity: SymptomIntensity = SymptomIntensity.MID
+    intensity: Optional[SymptomIntensity] = None  # None when nobody said how strong it was
     description: Optional[str] = None      # "Throbbing pain behind left eye, lasted 2 hours"
     duration: Optional[str] = None
     triggers: Optional[str] = None         # "after skipping lunch"

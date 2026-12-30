@@ -729,8 +729,20 @@ class ReportBuilder:
 
         if not analysis.drug_interactions and not analysis.flags:
             self._doc.add_paragraph(
-                "No significant patterns or flags were identified."
+                "The app's analysis has put nothing in this section. That is no all-clear: it may not have run, "
+                "and it can miss things."
+                + (" Section 7c names pairs of your medicines to ask about." if self._pairs(timeline, analysis) else "")
             )
+
+    def _pairs(self, timeline, analysis) -> list:
+        """The pairs of medicines section 7c names."""
+        try:
+            from src.analysis.interaction_timeline import medicine_pairs
+
+            return medicine_pairs(timeline.model_dump(mode="json"), analysis.model_dump(mode="json"))
+        except Exception as e:
+            logger.warning("Interaction timeline analysis failed for report (error_type=%s)", type(e).__name__)
+            return []
 
     # ── Section 7b: Symptom Landscape ──────────────────────────
 
@@ -856,7 +868,8 @@ class ReportBuilder:
             if question:
                 continue
             if everything:
-                question = f"Most of my symptoms came up between {when.replace(' to ', ' and ')}. What could have changed around then?"
+                around = f"between {when.replace(' to ', ' and ')}" if first != last else f"on {when}"
+                question = f"Most of my symptoms came up {around}. What could have changed around then?"
             else:
                 question = f"{_listing(list(rows))} came up around the same time ({when}). Could they belong together?"
         self._ask(question)
@@ -865,44 +878,11 @@ class ReportBuilder:
 
     def _section_7c_interaction_review(self, timeline, analysis):
         """Pairs of medicines with a known interaction, and what was logged that has to do with them."""
-        try:
-            from src.analysis.interaction_timeline import InteractionTimelineAnalyzer
-
-            medications = [{"name": m.name, "dosage": m.dosage or "",
-                            "start_date": str(m.start_date) if m.start_date else None,
-                            "end_date": str(m.end_date) if m.end_date else None,
-                            "status": m.status.value if m.status else "unknown"}
-                           for m in timeline.medications]
-
-            interactions = []
-            if hasattr(analysis, "drug_interactions") and analysis.drug_interactions:
-                for di in analysis.drug_interactions:
-                    interactions.append({
-                        "drug_a": di.drug_a if hasattr(di, "drug_a") else "",
-                        "drug_b": di.drug_b if hasattr(di, "drug_b") else "",
-                        "severity": di.severity if hasattr(di, "severity") else "moderate",
-                        "description": di.description if hasattr(di, "description") else "",
-                    })
-
-            symptoms_data = [{"symptom_name": s.symptom_name,
-                              "episodes": [ep.model_dump(mode="json") for ep in s.episodes]}
-                             for s in timeline.symptoms]
-
-            genetics_data = [{"gene": g.gene, "variant": g.variant, "phenotype": g.phenotype}
-                             for g in timeline.genetics]
-
-            analyzer = InteractionTimelineAnalyzer()
-            result = analyzer.analyze(medications, interactions, symptoms_data, genetics_data)
-        except Exception as e:
-            logger.warning(
-                "Interaction timeline analysis failed for report (error_type=%s)",
-                type(e).__name__,
-            )
-            return
-
-        zones = result.get("overlap_zones", [])
+        zones = self._pairs(timeline, analysis)
         if not zones:
             return
+
+        from src.analysis.interaction_timeline import question_for_pair
 
         self._doc.add_heading("7c. Medicines Taken Together", level=1)
         self._doc.add_paragraph(
@@ -910,14 +890,15 @@ class ReportBuilder:
             "What that means for you is a question for your doctor."
         )
         for zone in zones:
-            pair = f"{zone['med_a']} and {zone['med_b']}"
             interaction = zone["interaction"]
-            self._doc.add_heading(f"{zone['med_a']} + {zone['med_b']} ({interaction['severity']} severity)", level=2)
+            rated = "not rated" if interaction["severity"] == "unrated" else f"{interaction['severity']} severity"
+            self._doc.add_heading(f"{zone['med_a']} + {zone['med_b']} ({rated})", level=2)
             if interaction.get("description"):
                 self._doc.add_paragraph(interaction["description"])
-            start, end = (_when(date.fromisoformat(zone[day])) for day in ("overlap_start", "overlap_end"))
+            start, end = (_when(date.fromisoformat(zone[day])) if zone[day] else "" for day in ("overlap_start", "overlap_end"))
             self._doc.add_paragraph(
-                f"Taken together since {start}." if zone["is_active"] else f"Taken together from {start} to {end}.")
+                "Both are on your list of medicines. The records don't say since when you take them together." if not start
+                else f"Taken together since {start}." if zone["is_active"] else f"Taken together from {start} to {end}.")
 
             reasons = {}
             for symptom in zone["symptoms_during"]:
@@ -929,7 +910,10 @@ class ReportBuilder:
                 result = ", ".join(filter(None, (f"{flag['gene']} {flag['variant'] or ''}".strip(), flag["phenotype"])))
                 self._doc.add_paragraph(f"A gene result on file that matters for {flag['drug']}: {result}.")
             if zone["is_active"]:
-                self._ask(f"I take {pair} together. Is there anything we should watch for?")
+                if interaction["severity"] == "critical":
+                    self._doc.add_paragraph(
+                        "Ask your doctor or pharmacist about this pair soon. Don't stop a medicine on your own.")
+                self._ask(question_for_pair(zone))
 
     # ── Section 8: Cross-Disciplinary ─────────────────────────
 
@@ -1310,12 +1294,8 @@ class ReportBuilder:
 
     def _section_9_questions(self, analysis: AnalysisResults):
         """Generated questions to discuss with providers."""
+        elsewhere = any(paragraph.text.lstrip().startswith("Ask your doctor: ") for paragraph in self._doc.paragraphs)
         self._doc.add_heading("9. Questions for Your Doctor", level=1)
-
-        self._doc.add_paragraph(
-            "Based on the analysis of your medical records, these questions "
-            "may be worth discussing at your next appointment:"
-        )
 
         questions = [
             q.question if isinstance(q, DoctorQuestion) else q
@@ -1333,11 +1313,18 @@ class ReportBuilder:
                 questions.append(flag.question_for_doctor)
 
         if questions:
+            self._doc.add_paragraph(
+                "Based on the analysis of your medical records, these questions "
+                "may be worth discussing at your next appointment:"
+            )
             for i, question in enumerate(questions, 1):
                 p = self._doc.add_paragraph()
                 p.add_run(f"{i}. ").bold = True
                 p.add_run(question)
-        else:
+        if elsewhere:
+            self._doc.add_paragraph(
+                f"{'More' if questions else 'The'} questions stand with the findings above, each after “Ask your doctor”.")
+        elif not questions:
             self._doc.add_paragraph(
                 "The app has no question from these records. That doesn't mean there is nothing to ask."
             )
@@ -1369,7 +1356,8 @@ class ReportBuilder:
         # Methodology
         self._doc.add_heading("Methodology", level=2)
         self._doc.add_paragraph(
-            "This report was generated using a 6-pass analysis pipeline:"
+            "The app reads and checks records in these steps. Which of them ran depends on the computer, the internet "
+            "connection and the settings."
         )
         methods = [
             "Pass 0: File classification, OCR (Apple Vision/Tesseract), deduplication",
@@ -1396,7 +1384,7 @@ class ReportBuilder:
             ("Documents Processed", str(file_count or len(profile.processed_files))),
             ("Report Generated", datetime.now().strftime("%Y-%m-%d %H:%M")),
             ("Pipeline Version", profile.pipeline_version),
-            ("Medications Found", str(len(profile.clinical_timeline.medications))),
+            ("Medications Found", str(len(medicines_of(profile.clinical_timeline.model_dump(mode="json"))))),
             ("Lab Results Found", str(sum(map(lab_has_result, profile.clinical_timeline.labs)))),
             *([("Tests Listed Without a Result", str(listed_count))] if listed_count else []),
             ("Diagnoses Found", str(len(profile.clinical_timeline.diagnoses))),
@@ -1404,7 +1392,7 @@ class ReportBuilder:
             ("Genetic Variants", str(len(profile.clinical_timeline.genetics))),
             ("Drug Interactions Flagged", str(len(profile.analysis.drug_interactions))),
             ("Clinical Flags", str(len(profile.analysis.flags))),
-            ("Cross-Disciplinary Connections", str(len(profile.analysis.cross_disciplinary))),
+            ("Cross-Disciplinary Connections", str(len(self._merged_cross_disciplinary(profile.analysis)))),
             ("Literature Citations", str(len(profile.analysis.literature))),
         ]
 
@@ -1417,9 +1405,8 @@ class ReportBuilder:
         if redaction_summary:
             self._doc.add_heading("Privacy Protection (PII Redaction)", level=2)
             self._doc.add_paragraph(
-                "All patient-identifying information was removed before any "
-                "data was sent to cloud services. The following PII types were detected "
-                "and redacted:"
+                "Before text goes to a cloud service, the app looks for names, dates and numbers that show whose "
+                "records these are, and takes out what it finds. It can miss some. Found and taken out:"
             )
             table = self._doc.add_table(rows=1, cols=2)
             table.style = "Light Grid Accent 1"

@@ -1584,7 +1584,7 @@ class SnowballEngine:
             for ep in episodes:
                 desc = (ep.get("description") or "").strip()
                 if len(desc) > 10:
-                    add(desc, "symptom_detail", sev_map.get(ep.get("intensity", "mid"), "moderate"),
+                    add(desc, "symptom_detail", sev_map.get(ep.get("intensity"), "info"),
                         entry=entry, title=name)
 
             # What a doctor said is behind the symptom, and whether the ratings speak against it

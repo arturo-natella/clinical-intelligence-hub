@@ -6,9 +6,14 @@ An INR of 6.8 was "expected with Warfarin", a glucose that had fallen from 260 t
 
 from datetime import date
 
+import docx
 import pytest
 
 from src.analysis.biomarker_cascades import BiomarkerCascadeEngine
+from src.analysis.interaction_timeline import InteractionTimelineAnalyzer
+from src.analysis.visit_prep import VisitPrepGenerator
+from src.models import PatientProfile
+from src.report.builder import ReportBuilder
 from src.report.one_axis import medicines_of, sheet
 from src.report.treatment_response import compare
 
@@ -125,3 +130,120 @@ def test_a_treated_value_out_of_range_is_asked_about_as_a_goal():
     metformin = {"name": "Metformin", "dosage": "1000mg", "start_date": "2026-03-01", "status": "active"}
     assert before_and_now([metformin], labs)["question"] == (
         "My HbA1c is 7 %, above the lab's range. Is that where we want it with Metformin 1000mg?")
+
+
+# ── Two medicines that shouldn't meet ───────────────────────
+
+def pairs(*meds, saved=(), genes=()):
+    return InteractionTimelineAnalyzer().analyze(list(meds), list(saved), [], list(genes))["overlap_zones"]
+
+
+def med(name, start=None, end=None, status="active", **more):
+    return {"name": name, "start_date": start, "end_date": end, "status": status, **more}
+
+
+@pytest.mark.parametrize("first, other", [
+    (med("Warfarin", "2025-01-01"), med("Ibuprofen")), (med("Warfarin"), med("Ibuprofen")),
+    (med("Warfarin"), med("Ibuprofen", status="prn")), (med("Warfarin", "2027-01-01"), med("Ibuprofen", "2026-01-01")),
+    (med("Coumadin 5 mg"), med("Advil 200 mg tablets", "2026-01-01")),
+    (med("Blood thinner", generic_name="warfarin"), med("Ibuprofen")),
+])
+def test_two_medicines_on_the_list_are_named_together_without_their_dates(first, other):
+    (pair,) = pairs(first, other)
+    assert (pair["med_a"], pair["med_b"]) == (first["name"], other["name"])
+    assert pair["is_active"] and pair["overlap_start"] is None and "bleeding" in pair["interaction"]["description"]
+
+
+def test_a_medicine_stopped_on_an_unknown_day_isnt_said_to_be_taken_with_another():
+    assert pairs(med("Warfarin", status="discontinued"), med("Ibuprofen", "2026-01-01")) == []
+    assert pairs(med("Warfarin", None, "2025-01-01", "discontinued"), med("Ibuprofen")) == []
+
+
+def test_a_pair_is_named_once_however_often_the_records_list_it():
+    assert len(pairs(med("Warfarin"), med("Warfarin", "2025-01-01"), med("Ibuprofen"), med("Ibuprofen"))) == 1
+
+
+def test_iron_is_no_spironolactone():
+    """"iron" stands inside "spironolactone": a warning about potassium for everybody who takes iron with lisinopril."""
+    assert pairs(med("Lisinopril", "2025-01-01"), med("Iron", "2025-01-01")) == []
+    assert len(pairs(med("Lisinopril", "2025-01-01"), med("Spironolactone 25 mg", "2025-01-01"))) == 1
+
+
+@pytest.mark.parametrize("label", ["info", "unknown", "N/A", "", None, "see pharmacist"])
+def test_a_pair_nobody_rated_gets_no_rating(label):
+    (pair,) = pairs(med("Omeprazole", "2025-01-01"), med("Vitamin B12", "2025-01-01"), saved=[
+        {"drug_a": "Omeprazole", "drug_b": "Vitamin B12", "severity": label, "description": "Long use can lower B12."}])
+    assert pair["interaction"]["severity"] == "unrated"
+
+
+# ── What the printout says when there is little to say ──────
+
+PAGE = {"source_file": "list.pdf", "source_page": 1}
+
+
+@pytest.fixture
+def printed(tmp_path):
+    def lines(analysis=None, **timeline):
+        for field in ("medications", "labs", "diagnoses", "imaging", "genetics"):
+            timeline[field] = [{"provenance": PAGE, **entry} for entry in timeline.get(field, [])]
+        path = tmp_path / "report.docx"
+        ReportBuilder().generate(PatientProfile.model_validate(
+            {"clinical_timeline": timeline, "analysis": analysis or {}}), path)
+        return [paragraph.text for paragraph in docx.Document(path).paragraphs]
+    return lines
+
+
+BOTH = [med("Warfarin 5 mg", "2025-01-01"), med("Ibuprofen 400 mg")]
+
+
+def test_the_printout_names_a_pair_whose_dates_are_missing(printed):
+    said = printed(medications=BOTH)
+    at = said.index("Warfarin 5 mg + Ibuprofen 400 mg (critical severity)")
+    assert "Both are on your list of medicines. The records don't say since when you take them together." in said[at:at + 5]
+    assert ("Ask your doctor: Warfarin 5 mg and Ibuprofen 400 mg are both on my list of medicines. Should I take them "
+            "together, and is there anything we should watch for?") in said[at:at + 6]
+    assert "Ask your doctor or pharmacist about this pair soon. Don't stop a medicine on your own." in said[at:at + 6]
+
+
+def test_a_list_without_flags_is_no_all_clear(printed):
+    for medicines, more in ((BOTH, True), ([], False)):
+        said = printed(medications=medicines)
+        assert not [line for line in said if "No significant patterns or flags" in line]
+        (line,) = [line for line in said if line.startswith("The app's analysis has put nothing in this section.")]
+        assert "That is no all-clear: it may not have run, and it can miss things." in line
+        assert ("Section 7c names pairs of your medicines to ask about." in line) is more
+
+
+def test_a_report_with_questions_doesnt_say_it_has_none(printed):
+    said = printed(medications=BOTH)
+    last = said[said.index("9. Questions for Your Doctor") + 1]
+    assert last == "The questions stand with the findings above, each after “Ask your doctor”."
+    said = printed()
+    last = said[said.index("9. Questions for Your Doctor") + 1]
+    assert last == "The app has no question from these records. That doesn't mean there is nothing to ask."
+
+
+def test_the_methods_dont_claim_that_every_step_ran(printed):
+    said = "\n".join(printed())
+    assert "was generated using a 6-pass analysis pipeline" not in said
+    assert "Which of them ran depends on the computer, the internet connection and the settings." in said
+
+
+def test_a_symptom_nobody_rated_isnt_moderate(printed):
+    said = printed(symptoms=[{"symptom_name": "Cough", "episodes": [{"episode_date": "2026-12-01"}]}])
+    assert "Cough (Other): once, Dec 1, 2026" in said
+
+
+def test_visit_prep_asks_about_a_pair_taken_now_and_not_about_one_from_the_past(monkeypatch):
+    prep = VisitPrepGenerator()
+    timeline = {"medications": BOTH}
+    (asked,) = [row["question"] for row in prep._questions_to_ask({}, timeline) if row["source"] == "interaction"]
+    assert asked.startswith("Warfarin 5 mg and Ibuprofen 400 mg are both on my list of medicines.")
+    listed = prep._medication_review(timeline, {})
+    assert [row["interactions"][0]["drugs"] for row in listed] == ["Warfarin 5 mg + Ibuprofen 400 mg"] * 2
+    past = {"medications": [med("Warfarin", "2015-01-01", "2016-01-01", "discontinued"), med("Ibuprofen", "2015-02-01")]}
+    saved = {"drug_interactions": [{"drug_a": "Warfarin", "drug_b": "Ibuprofen", "severity": "high", "description": "x"}]}
+    assert not [row for row in prep._questions_to_ask(saved, past) if row["source"] == "interaction"]
+    gene = {"drug_interactions": [{"drug_a": "Warfarin", "gene": "CYP2C9", "severity": "high", "description": "Lower dose"}]}
+    (asked,) = [row["question"] for row in prep._questions_to_ask(gene, {"medications": BOTH[:1]}) if row["source"] == "interaction"]
+    assert asked == "I take Warfarin, and my records hold a CYP2C9 gene result. Is it still the right medicine and dose for me?"

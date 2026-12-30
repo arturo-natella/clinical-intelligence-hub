@@ -1531,8 +1531,6 @@ def _build_demo_profile():
                  "detail": "NSAIDs/aspirin may reduce antihypertensive effect of ACE inhibitors. Low-dose aspirin 81mg has minimal impact."},
                 {"drug_a": "Metoprolol", "drug_b": "Insulin Glargine", "source": "Sample data", "severity": "moderate",
                  "detail": "Beta-blockers may mask hypoglycemia symptoms (tachycardia, tremor). Patient should rely on other cues like sweating, hunger."},
-                {"drug_a": "Gabapentin", "drug_b": "Metformin", "source": "Sample data", "severity": "low",
-                 "detail": "Both renally cleared. With declining eGFR, monitor for gabapentin accumulation. Dose adjustment may be needed if eGFR drops below 60."},
             ],
             "cross_disciplinary": [
                 {"title": "Diabetes, heart and kidneys", "severity": "high",
@@ -4639,7 +4637,7 @@ def add_episode(symptom_id):
         "episode_id": str(_uuid.uuid4()),
         "episode_date": data.get("episode_date"),
         "time_of_day": data.get("time_of_day"),
-        "intensity": data.get("intensity", "mid"),
+        "intensity": data.get("intensity") or None,
         "description": data.get("description"),
         "duration": data.get("duration"),
         "triggers": data.get("triggers"),
@@ -4884,7 +4882,7 @@ def symptom_landscape():
                     episodes.append({
                         "episode_id": ep.get("episode_id", ""),
                         "episode_date": str(ep.get("episode_date", "")) if ep.get("episode_date") else None,
-                        "intensity": ep.get("intensity", "mid"),
+                        "intensity": ep.get("intensity"),
                         "description": ep.get("description"),
                         "time_of_day": ep.get("time_of_day"),
                         "duration": ep.get("duration"),

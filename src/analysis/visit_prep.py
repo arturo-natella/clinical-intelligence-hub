@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Optional
 
 from src.analysis.flag_questions import gaps_by_test, question_for_flag, question_for_gap
+from src.analysis.interaction_timeline import medicine_pairs, question_for_pair
 from src.analysis.symptom_analytics import STRENGTHS, part_of_day, standout, strength_over_time
 from src.local_llm import call_local_text_model
 from src.standardization.record_categories import (
@@ -181,17 +182,17 @@ class VisitPrepGenerator:
         for q in analysis.get("questions_for_doctor", []):
             questions.append({"source": "analysis", "question": q})
 
-        # From flagged interactions
-        for ix in analysis.get("drug_interactions", []):
-            sev = ix.get("severity", "").lower()
-            if sev in ("high", "critical", "serious"):
-                drug_a = ix.get("drug_a", "?")
-                drug_b = ix.get("drug_b") or ix.get("gene", "?")
+        # From pairs of medicines taken now, and from a gene result that matters for one
+        for pair in medicine_pairs(timeline, analysis):
+            if pair["is_active"] and pair["interaction"]["severity"] in ("critical", "high"):
+                questions.append({"source": "interaction", "question": question_for_pair(pair)})
+        for ix in self._gene_interactions(analysis):
+            if str(ix.get("severity") or "").lower() in ("high", "critical", "serious"):
                 questions.append({
                     "source": "interaction",
                     "question": (
-                        f"I'm taking {drug_a} and {drug_b} together — "
-                        f"are there concerns about this combination?"
+                        f"I take {ix.get('drug_a') or 'a medicine'}, and my records hold a {ix['gene']} gene result. "
+                        f"Is it still the right medicine and dose for me?"
                     ),
                 })
 
@@ -253,23 +254,31 @@ class VisitPrepGenerator:
 
     # ── Section 5: Medication Review ─────────────────────
 
+    @staticmethod
+    def _gene_interactions(analysis: dict) -> list:
+        """Saved entries about a gene result and a medicine, and not about two medicines."""
+        return [ix for ix in analysis.get("drug_interactions") or [] if ix.get("gene") and not ix.get("drug_b")]
+
     def _medication_review(self, timeline: dict, analysis: dict) -> list:
         """Current meds with any flagged interactions."""
         meds = timeline.get("medications", [])
-        interactions = analysis.get("drug_interactions", [])
 
         # Build interaction lookup
         ix_map = {}
-        for ix in interactions:
-            for drug in [ix.get("drug_a", ""), ix.get("drug_b", "")]:
-                drug_lower = drug.lower()
-                if drug_lower not in ix_map:
-                    ix_map[drug_lower] = []
-                ix_map[drug_lower].append({
-                    "drugs": " + ".join(d for d in (ix.get("drug_a"), ix.get("drug_b") or ix.get("gene")) if d),
-                    "severity": ix.get("severity"),
-                    "description": ix.get("description"),
-                })
+        for ix in self._gene_interactions(analysis):
+            ix_map.setdefault(str(ix.get("drug_a") or "").lower(), []).append({
+                "drugs": " + ".join(d for d in (ix.get("drug_a"), ix["gene"]) if d),
+                "severity": ix.get("severity"),
+                "description": ix.get("description"),
+            })
+        for pair in medicine_pairs(timeline, analysis):
+            if pair["is_active"]:
+                for drug in (pair["med_a"], pair["med_b"]):
+                    ix_map.setdefault(drug.lower(), []).append({
+                        "drugs": f"{pair['med_a']} + {pair['med_b']}",
+                        "severity": pair["interaction"]["severity"],
+                        "description": pair["interaction"]["description"],
+                    })
 
         result = []
         for med in meds:

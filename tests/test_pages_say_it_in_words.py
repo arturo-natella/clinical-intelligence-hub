@@ -95,5 +95,5 @@ def test_a_warning_about_two_medicines_names_both(sample):
         console.log(JSON.stringify(page._vpMeds({json.dumps(medicines)}).shown));"""],
                             capture_output=True, text=True, check=True)
     names = [warning.split(":")[0].removeprefix("\u26a0 ") for warning in json.loads(answer.stdout)]
-    assert sorted(names) == ["Gabapentin + Metformin", "Lisinopril + Aspirin",
-                             "Metformin + Insulin Glargine", "Metoprolol + Insulin Glargine"]
+    assert sorted(names) == ["Lisinopril + Aspirin", "Metformin + Insulin Glargine", "Metformin + Lisinopril",
+                             "Metoprolol Succinate + Insulin Glargine"]

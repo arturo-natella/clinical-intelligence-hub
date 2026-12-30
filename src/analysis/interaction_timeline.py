@@ -1,8 +1,8 @@
 """
 Clinical Intelligence Hub — Drug-Drug Interaction Timeline Analyzer
 
-For each pair of medications with overlapping time periods:
-  1. Calculate overlap window (start_date, end_date)
+For each pair of medications with overlapping time periods, or on the list now without a start date:
+  1. Calculate overlap window (start_date, end_date), if the records give both starts
   2. Map overlap against known drug interactions (pipeline results + static fallback)
   3. Correlate symptoms that occurred during the overlap period
   4. Integrate pharmacogenomic flags for the interacting medications
@@ -13,10 +13,13 @@ for rendering on the treatment bar timeline and in the clinical report.
 
 import itertools
 import logging
+import re
 from datetime import date, timedelta
 from typing import Optional
 
+from src.report.one_axis import _key
 from src.report.treatment_response import logged_with
+from src.standardization.rxnorm_db import generic_name
 
 logger = logging.getLogger("CIH-InteractionTimeline")
 
@@ -269,14 +272,12 @@ _SEVERITY_NORMALIZE = {
     "moderate": "moderate",
     "minor": "low",
     "low": "low",
-    "n/a": "low",
-    "unknown": "low",
 }
 
 
 def _normalize_severity(raw: str) -> str:
-    """Map external severity labels to our 4-tier system."""
-    return _SEVERITY_NORMALIZE.get(raw.lower().strip(), "moderate")
+    """Map external severity labels to our 4-tier system. What nobody rated stays unrated."""
+    return _SEVERITY_NORMALIZE.get(str(raw or "").lower().strip(), "unrated")
 
 
 def _drug_name_key(name: str) -> str:
@@ -285,10 +286,15 @@ def _drug_name_key(name: str) -> str:
 
 
 def _drug_matches(name_a: str, name_b: str) -> bool:
-    """Check if two drug names refer to the same medication (substring match)."""
-    a = _drug_name_key(name_a)
-    b = _drug_name_key(name_b)
-    return a == b or a in b or b in a
+    """Whether two names mean the same medicine: one holds the other as a whole word.
+
+    A long name may stand inside a word too, like "omeprazole" in "esomeprazole".
+    A short one may not: "iron" is in "spironolactone".
+    """
+    short, long = sorted((_drug_name_key(name_a), _drug_name_key(name_b)), key=len)
+    if not short:
+        return False
+    return (len(short) >= 8 and short in long) or bool(re.search(rf"(?<![a-z0-9]){re.escape(short)}(?![a-z0-9])", long))
 
 
 # ── Static Fallback Lookup ────────────────────────────────────
@@ -316,6 +322,20 @@ def _static_lookup(drug_a: str, drug_b: str) -> Optional[dict]:
             }
 
     return None
+
+
+def medicine_pairs(timeline: dict, analysis: dict) -> list:
+    """The pairs of medicines with something known about taking them together, for the printout and Visit Prep."""
+    return InteractionTimelineAnalyzer().analyze(
+        timeline.get("medications") or [], analysis.get("drug_interactions") or [],
+        timeline.get("symptoms") or [], timeline.get("genetics") or [])["overlap_zones"]
+
+
+def question_for_pair(pair: dict) -> str:
+    both = f"{pair['med_a']} and {pair['med_b']}"
+    if pair["overlap_start"]:
+        return f"I take {both} together. Is there anything we should watch for?"
+    return f"{both} are both on my list of medicines. Should I take them together, and is there anything we should watch for?"
 
 
 class InteractionTimelineAnalyzer:
@@ -379,26 +399,33 @@ class InteractionTimelineAnalyzer:
         all_pgx_flags = []
 
         for med_a, med_b in itertools.combinations(parsed_meds, 2):
-            # Calculate overlap
-            overlap = self._calculate_overlap(med_a, med_b)
-            if overlap is None:
+            if med_a["start"] and med_b["start"]:
+                # Calculate overlap
+                overlap = self._calculate_overlap(med_a, med_b)
+                if overlap is None:
+                    continue
+
+                overlap_start, overlap_end = overlap
+                duration_days = (overlap_end - overlap_start).days
+                if duration_days < 1:
+                    continue
+            elif min(med_a["end"], med_b["end"]) >= today:
+                # Both are on the list now. Since when they are taken together, nobody wrote down.
+                overlap_start, overlap_end, duration_days = None, today, None
+            else:
                 continue
 
-            overlap_start, overlap_end = overlap
-            duration_days = (overlap_end - overlap_start).days
-            if duration_days < 1:
-                continue
-
-            # Look up interaction
-            interaction = self._find_interaction(
-                med_a["name"], med_b["name"], precomputed
-            )
+            # Look up interaction, under every name of the two medicines
+            interaction = next(filter(None, (
+                self._find_interaction(one, other, precomputed)
+                for one in med_a["names"] for other in med_b["names"]
+            )), None)
             if interaction is None:
                 continue
 
             symptoms_during = logged_with(
                 symptoms, (med_a["display_name"], med_b["display_name"]), overlap_start, overlap_end
-            )
+            ) if overlap_start else []
 
             # Check PGx flags for both medications
             pgx_flags = self._check_pgx(med_a["name"], med_b["name"], pgx_map)
@@ -407,11 +434,11 @@ class InteractionTimelineAnalyzer:
             overlap_zones.append({
                 "med_a": med_a["display_name"],
                 "med_b": med_b["display_name"],
-                "med_a_start": str(med_a["start"]),
+                "med_a_start": med_a["start"] and str(med_a["start"]),
                 "med_a_end": str(med_a["end"]),
-                "med_b_start": str(med_b["start"]),
+                "med_b_start": med_b["start"] and str(med_b["start"]),
                 "med_b_end": str(med_b["end"]),
-                "overlap_start": str(overlap_start),
+                "overlap_start": overlap_start and str(overlap_start),
                 "overlap_end": str(overlap_end),
                 "duration_days": duration_days,
                 "is_active": overlap_end >= today,
@@ -424,7 +451,7 @@ class InteractionTimelineAnalyzer:
         severity_rank = {"critical": 0, "high": 1, "moderate": 2, "low": 3}
         overlap_zones.sort(key=lambda z: (
             severity_rank.get(z["interaction"]["severity"], 4),
-            -z["duration_days"],
+            -(z["duration_days"] or 0),
         ))
 
         # Deduplicate pgx flags
@@ -456,21 +483,26 @@ class InteractionTimelineAnalyzer:
     # ── Medication Parsing ────────────────────────────────────
 
     def _parse_medications(self, medications: list[dict], today: date) -> list[dict]:
-        """Parse medications into a normalized form with date objects."""
+        """Parse medications into a normalized form with date objects.
+
+        "start" is None for a medicine that is on the list now without a start date.
+        """
         parsed = []
         for med in medications:
             name = (med.get("name") or "").strip()
             if not name:
                 continue
 
-            # Skip discontinued medications without dates (no overlap possible)
             status = (med.get("status") or "").lower()
 
             start = self._parse_date(med.get("start_date"))
             end = self._parse_date(med.get("end_date"))
 
-            # If no start_date, we cannot position this on a timeline
-            if start is None:
+            # A start that is still to come says nothing about now
+            if start and start > today:
+                start = None
+            # Without a start, only a medicine that is still taken can stand beside another
+            if start is None and end and end < today:
                 continue
 
             # Stopped on a day nobody wrote down: how long it was taken with others is not known
@@ -481,10 +513,13 @@ class InteractionTimelineAnalyzer:
             if end is None:
                 end = today
 
+            names = [name, str(med.get("generic_name") or "").strip()]
+            names += [generic_name(_key(one)) for one in names]
             parsed.append({
                 "name": name,
                 "display_name": name,
-                "name_key": _drug_name_key(name),
+                "names": list(dict.fromkeys(filter(None, names))),
+                "name_key": names[3] or names[2] or _key(names[1]) or _key(name) or _drug_name_key(name),
                 "start": start,
                 "end": end,
                 "status": status,
@@ -493,14 +528,20 @@ class InteractionTimelineAnalyzer:
         # A changed dose is stored as a course of its own. The medicine was taken all the while,
         # so courses that follow each other without a gap are one here.
         joined = {}
-        for med in sorted(parsed, key=lambda m: m["start"]):
+        for med in sorted((med for med in parsed if med["start"]), key=lambda m: m["start"]):
             courses = joined.setdefault(med["name_key"], [])
             if courses and (med["start"] - courses[-1]["end"]).days <= 1:
                 if med["end"] >= courses[-1]["end"]:
                     courses[-1].update(end=med["end"], status=med["status"])
             else:
                 courses.append(med)
-        return [med for med in parsed if any(med is course for course in joined[med["name_key"]])]
+        # A second mention without a date adds nothing to a course that still runs, or to another such mention
+        running = {key for key, courses in joined.items() if courses[-1]["end"] >= today}
+        for med in parsed:
+            if not med["start"] and med["name_key"] not in running:
+                running.add(med["name_key"])
+                joined.setdefault(med["name_key"], []).append(med)
+        return [med for med in parsed if any(med is course for course in joined.get(med["name_key"], ()))]
 
     @staticmethod
     def _parse_date(value) -> Optional[date]:
