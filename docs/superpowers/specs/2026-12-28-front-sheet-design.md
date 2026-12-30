@@ -89,8 +89,8 @@ whatever its day. A test with no result since the starting day does not appear.
 4. **Medicines.** Every medicine whose `start_date` or `end_date` is on or after the starting day,
    as "started" or "stopped", with dose, prescriber and reason as the record gives them. If there
    is none: "No medicine started or stopped since <day> in the records uploaded." Then always: how
-   many are active, from how many prescribers, and the newest start or stop on file. Then the
-   fixed line that dose changes are not recorded.
+   many are active, from how many prescribers, and the newest start or stop on file. Then a
+   fixed line about changes of dose (reworded while building, see "As built").
 5. **What the person wrote down.** For each symptom with an entry on or after the starting day:
    the number of entries, the strength of the first and the last (low, mid, high print as mild,
    medium, strong), and "new" when its first entry ever is on or after the starting day. Then the
@@ -123,8 +123,8 @@ Diabetes 2026, read on PubMed Central on 2026-12-28:
 | Diabetes with peripheral neuropathy on file | Nerve or foot check | 12 months | Section 12, recommendation 12.17, PMC12690177 |
 | Metformin | Vitamin B12 result | any on file | Section 9, "suggesting periodic testing", PMC12690185 |
 
-A line prints the fact and the source, nothing else: "A vitamin B12 result. None on file;
-metformin since April 1, 2019." More entries are added only with a source someone opened.
+A line prints the fact and the source, nothing else (the wording is under "As built"). More
+entries are added only with a source someone opened.
 
 ## Constraints
 
@@ -155,3 +155,73 @@ metformin since April 1, 2019." More entries are added only with a source someon
   inside-range marks differ by shape (filled, hollow), not only by color.
 - How the day control is drawn.
 - Whether "No range printed" is a section of its own or a line under section 3.
+
+## As built (2026-12-30)
+
+The sheet was built from this design on 2026-12-30. Where building showed the text above to be
+wrong or silent, the session that built it decided, and each decision is listed here. Arturo
+approved the design above; he has not reviewed these.
+
+**Starting day and dates**
+
+- Records dated after today are left out everywhere on the sheet.
+- The control's first option is "The suggested day", which clears the choice. Then the visits, then
+  "Another day…". A typed day is applied with a "Show this day" button, not while typing.
+
+**Lab lines**
+
+- Results are compared day to day, never within one day, because a record does not say which of
+  two same-day values came later. A day is stood for by its result furthest outside its range, and
+  the line adds the others: "Also that day: 80."
+- The same result stored twice on one day counts once.
+- "First result on file" prints only when the test has no other result at all. When another result
+  is on file in another unit or with no day, the line says: "Another result is on file in another
+  unit or with no day, so the two are not compared."
+- When the earlier result has no number or no printed range, the line says the two are not
+  compared and prints no arrow.
+- A line with no printed range prints its unit.
+
+**Medicines**
+
+- The fixed line "Changes of dose are not recorded" was no longer true: the records now keep each
+  course of a medicine. A course that ended the day another of the same name began, at a different
+  dose, prints as one line, "dose changed", with both doses. The fixed line is now: "A change of
+  dose is listed only when the records give the day it changed."
+- The same change stored twice lists once, and the count of active medicines counts each name and
+  dose once. The count can differ from the Medications page when a medicine is stored twice.
+- When some active medicines name no prescriber: "N active medicines, M of them from P prescribers."
+
+**Not found**
+
+- The lines read: "A vitamin B12 result. None on file. The records list Metformin since April 1,
+  2020." and "A dilated eye exam newer than the one on June 20, 2024. The records list
+  Non-proliferative Diabetic Retinopathy." The source follows each line.
+- A matching record with no day prints "One is on file with no day given." in place of "None on
+  file".
+- Lab and procedure names match with hyphens and slashes read as spaces, and more spellings are
+  listed for each check. Urine albumin matches when a name has one word from each of two lists, in
+  any order.
+- A condition does not start a check when a negation word is among the three words before it
+  ("without diabetic retinopathy"), or when the entry is about family history, screening or risk.
+  Nothing stored is changed.
+
+**Questions, closing and failure**
+
+- "Three things to ask" prints Visit Prep's questions unchanged, so a question Visit Prep already
+  words with "caused by" can appear on the sheet. The rule against causal words binds the sheet's
+  own wording only.
+- The Word file prints the closing sentence once, in its title block, right above the sheet. The
+  screen prints it at the end of the sheet.
+- If the sheet cannot be put together, Visit Prep still opens. The screen says: "The front sheet
+  could not be put together this time. The rest of Visit Prep is below." The Word file leaves the
+  sheet out. The log records the kind of error only, never record text.
+
+**Length**
+
+- "One page" holds for a short stretch of records. A long history or an early starting day runs
+  onto a second page in Word.
+
+**Building**
+
+- Built on `main` at `890442b` (merged into the branch as `ef1db32`), not on `c0b34ff`.
+- Tests were run with the project's own Python. The `no_model` plugin is not in the repository.

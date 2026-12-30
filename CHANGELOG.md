@@ -18,6 +18,15 @@ monitors, and addendum generation were unreachable except by hand.
 
 ### Added
 
+#### Visit Prep opens with a front sheet
+Visit Prep, on screen and in its Word download, now starts with what changed
+since the last visit on file: results that moved against the range printed in
+the record, medicines started, stopped or changed in dose, what the person
+wrote down, checks looked for and not found (each with a source), and three
+questions. The app suggests the starting day and the person can change it.
+- It prints measured facts only: no cause, no rating, no diagnosis.
+- Nothing leaves the machine and no model is called.
+
 #### Deep Analysis dashboard card
 Saved analyses (biomarker cascades, gene–medication collisions, lab
 trajectories, differential diagnosis) persist in the encrypted profile, but

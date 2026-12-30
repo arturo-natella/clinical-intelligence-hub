@@ -10,6 +10,11 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-28-front-sheet-design.md`
 
+> **Built 2026-12-30.** Building changed some of what follows: signatures gained an optional
+> `today`, lab and medicine lines gained keys, several printed sentences were reworded, and the
+> day control gained two parts. The design's "As built" section lists every change. Where this
+> plan and that section differ, that section and the code are right.
+
 ## Global Constraints
 
 - Everything runs on the machine: no cloud call, no model call, no new dependency.
