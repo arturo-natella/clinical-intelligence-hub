@@ -149,6 +149,16 @@ def test_a_finding_about_a1c_gets_no_question_about_hemoglobin():
     assert question_for_flag(finding("Hemoglobin A1c above goal"), {"labs": labs}).startswith("My Hemoglobin A1c result was 8.2 %")
 
 
+@pytest.mark.parametrize("title", ["Elevated hs-CRP — inflammatory marker", "Elevated high-sensitivity CRP", "CRP (hs) above 3"])
+def test_a_longer_name_of_the_same_test_is_the_same_test(title):
+    """The record writes "CRP (hs)", the finding "hs-CRP"."""
+    labs = [read_from_a_page("CRP (hs)", 3.8, "2026-12-01", "mg/L", "H")]
+    assert question_for_flag(finding(title, description="hs-CRP 3.8 mg/L"), {"labs": labs}).startswith("My CRP (hs) result was 3.8 mg/L")
+    assert titles(labs, [finding(title, description="hs-CRP 3.8 mg/L")]) == []
+    glucose = [read_from_a_page("Glucose", 156, "2026-12-01", "mg/dL", "H")]
+    assert titles(glucose, [finding("Fasting glucose at 156 mg/dL")]) == [] != titles(glucose, [finding("Urine glucose at 156 mg/dL")])
+
+
 # ── An INR on warfarin ────────────────────────────────────
 
 def inr(value, mark=""):

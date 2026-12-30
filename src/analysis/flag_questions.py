@@ -66,6 +66,10 @@ def _newest_by_test(timeline) -> list:
     return [found for found in map(newest_results, groups.values()) if found]
 
 
+def _one_test(lab, other) -> bool:
+    return matches_test(lab, lab_name(other)) or matches_test(other, lab_name(lab))
+
+
 def _is_about(flag, lab) -> bool:
     """Whether a lab finding speaks of this test: by its name, or its first word and value.
     "Hemoglobin A1c" speaks of another test than hemoglobin."""
@@ -77,7 +81,8 @@ def _is_about(flag, lab) -> bool:
     def named(way) -> bool:
         text = f" {' '.join(re.findall(r'[a-z0-9]+|[<>]', said.lower()))} "
         for longer in longer_names(way):
-            text = text.replace(f" {longer} ", " ")
+            if not _one_test(lab, {"name": longer}):  # "hs-CRP" is the "CRP (hs)" of the record
+                text = text.replace(f" {longer} ", " ")
         return mentions(text, way)
 
     written = [re.sub(r"\([^)]*\)", " ", name).strip(), *re.findall(r"\(([^)]*)\)", name)]
@@ -159,10 +164,6 @@ def outside_words(timeline) -> dict:
             if found := _outside(lab, borrowed, timeline, medicines):
                 words[id(lab)] = f"{found['side'].capitalize()} {found['short']}"
     return words
-
-
-def _one_test(lab, other) -> bool:
-    return matches_test(lab, lab_name(other)) or matches_test(other, lab_name(lab))
 
 
 def unmarked_outside(timeline, known=()) -> list:
