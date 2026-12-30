@@ -1697,10 +1697,12 @@ var App = {
             var groups = App._groupLabsByName(normalizedLabs);
 
             // Sort: groups whose latest reading is flagged or outside its range first, then by latest date.
+            var place = function(group) {  // what can't wait first, then what is off
+                if (App._rowNotes(group).length) return 0;
+                return App._isFlaggedLab(group.latest.flag) || group.latest.outside ? 1 : 2;
+            };
             groups.sort(function(a, b) {
-                var aFlag = App._isFlaggedLab(a.latest.flag) || a.latest.outside ? 0 : 1;
-                var bFlag = App._isFlaggedLab(b.latest.flag) || b.latest.outside ? 0 : 1;
-                if (aFlag !== bFlag) return aFlag - bFlag;
+                if (place(a) !== place(b)) return place(a) - place(b);
                 return (b.latest.test_date || "").localeCompare(a.latest.test_date || "");
             });
 
@@ -1727,7 +1729,8 @@ var App = {
             reference_high: true,
             typical_range: true,
             outside: true,
-            critical_note: true,
+            newest: true,
+            row_note: true,
             ordering_provider: true,
             provider: true,
             lab_facility: true,
@@ -1761,7 +1764,8 @@ var App = {
             reference_high: lab.reference_high,
             typical_range: lab.typical_range,
             outside: lab.outside || "",
-            critical_note: lab.critical_note || "",
+            newest: lab.newest,
+            row_note: lab.row_note || "",
             provider: lab.ordering_provider || lab.provider || "",
             facility: lab.lab_facility || lab.facility || "",
             loinc_code: lab.loinc_code || "",
@@ -1820,6 +1824,13 @@ var App = {
             out.push(g);
         }
         return out;
+    },
+
+    // The entries of a test that have something to say below its row, the newest first
+    _rowNotes: function(group) {
+        return group.entries.filter(function(entry) { return entry.row_note; }).sort(function(a, b) {
+            return (b === group.latest) - (a === group.latest);
+        });
     },
 
     _appendGroupedLabRow: function(tbody, group, allLabs) {
@@ -1938,14 +1949,14 @@ var App = {
         });
 
         tbody.appendChild(mainRow);
-        if (lab.critical_note) {
+        App._rowNotes(group).forEach(function(entry) {
             var noteRow = document.createElement("tr"), noteCell = document.createElement("td");
             noteCell.colSpan = 6;
-            noteCell.className = "visit-prep-warning";
-            noteCell.textContent = "\u26a0 " + lab.critical_note;
+            noteCell.className = LabResults.isCritical(entry.flag) ? "critical-note" : "visit-prep-warning";
+            noteCell.textContent = "\u26a0 " + entry.row_note;
             noteRow.appendChild(noteCell);
             tbody.appendChild(noteRow);
-        }
+        });
         tbody.appendChild(detailRow);
     },
 
@@ -2217,20 +2228,22 @@ var App = {
     _buildLabFlagBadge: function(flag, hasResult, outside) {
         var wrapper = document.createElement("span");
         var text = LabResults.flagText(flag, hasResult);
-        if (text === "Not flagged" && outside) text = outside;
+        // An INR on warfarin can be "Normal" for people without it, and below its goal
+        if ((text === "Not flagged" || text === "Normal") && outside) text = outside;
         if (!text) return wrapper;  // no result and no flag: nothing to badge
 
+        var flagged = LabResults.isFlagged(flag);
         if (LabResults.isCritical(flag)) {
             wrapper.className = "badge badge-critical";
-        } else if (text === "HIGH") {
+        } else if (flagged && /\bhigh\b/i.test(text)) {  // also "High (H*)"
             wrapper.className = "badge badge-high";
-        } else if (text === "LOW" || text === outside) {
+        } else if (text === outside || flagged && /\blow\b/i.test(text)) {
             wrapper.className = "badge badge-moderate";
         } else if (text === "Normal") {
             wrapper.className = "badge badge-active";
         } else if (text === "Not flagged") {
             wrapper.className = "badge badge-info";
-        } else if (!LabResults.isFlagged(flag)) {
+        } else if (!flagged) {
             wrapper.className = "badge badge-active";  // "Not detected", "Non-reactive"
         } else {
             wrapper.className = "badge badge-warning";
@@ -3709,15 +3722,15 @@ var App = {
             labs.map(function(l) { return [l.name, l.result || LabResults.resultText(l, true), App._normalizedFlagLabel(l.flag), l.trend, formatDate(l.test_date)]; }));
         this._vpWarnings(card, labs.map(function(lab) {
             return lab.note && labs.filter(function(l) { return l.note === lab.note; }).map(function(l) { return l.name; }).join(", ") + ": " + lab.note;
-        }));
+        }), "critical-note");
         return card;
     },
 
     // Each one once, however many rows it belongs to
-    _vpWarnings: function(card, texts) {
+    _vpWarnings: function(card, texts, look) {
         new Set(texts.filter(Boolean)).forEach(function(text) {
             var w = document.createElement("div");
-            w.className = "visit-prep-warning";
+            w.className = look || "visit-prep-warning";
             w.textContent = "\u26a0 " + text;
             card.appendChild(w);
         });

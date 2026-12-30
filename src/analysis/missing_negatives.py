@@ -231,9 +231,8 @@ class MissingNegativeDetector:
             return []
 
         # Build lab history: test_name (lowered) → most recent date
-        lab_history = self._build_lab_history(labs)
-        for panel, day in self._panel_days(labs).items():
-            lab_history[panel] = max(day, lab_history.get(panel, day))
+        lab_history = self._lab_history(labs)
+        misread_history = self._lab_history(labs, misread=True)
 
         # Also check medication list for condition hints
         # (e.g., "levothyroxine" implies hypothyroidism even if not in diagnoses)
@@ -260,6 +259,8 @@ class MissingNegativeDetector:
 
                 # Look up in lab history
                 last_date = self._find_test_in_history(test_name, lab_history)
+                misread = self._find_test_in_history(test_name, misread_history)
+                wrong_day = misread and f"dated {misread:%B} {misread.day}, {misread.year}, which can't be right."
 
                 if last_date is None:
                     # Never tested
@@ -270,10 +271,11 @@ class MissingNegativeDetector:
                         "status": "never_tested",
                         "last_tested": None,
                         "months_overdue": None,
+                        "misread": misread and misread.isoformat(),
                         "recommendation": (
                             f"{test_name} is typically checked {frequency} "
                             f"for {cond_label.lower()} monitoring. "
-                            f"No record of this test was found."
+                            + (f"The records hold one {wrong_day}" if misread else "No record of this test was found.")
                         ),
                         "severity": "moderate",
                     })
@@ -290,10 +292,12 @@ class MissingNegativeDetector:
                             "status": "overdue",
                             "last_tested": last_date.isoformat(),
                             "months_overdue": months_over,
+                            "misread": misread and misread.isoformat(),
                             "recommendation": (
                                 f"{test_name} was last done {months_since} months ago. "
                                 f"For {cond_label.lower()}, it's typically checked "
                                 f"{frequency}."
+                                + (f" The records also hold one {wrong_day}" if misread else "")
                             ),
                             "severity": "moderate",
                         })
@@ -314,7 +318,14 @@ class MissingNegativeDetector:
 
     # ── Helpers ──────────────────────────────────────────
 
-    def _build_lab_history(self, labs: list) -> dict:
+    def _lab_history(self, labs: list, misread: bool = False) -> dict:
+        """Test or panel → its most recent date. misread: only the days still to come, which can't be right."""
+        history = self._build_lab_history(labs, misread)
+        for panel, day in self._panel_days(labs, misread).items():
+            history[panel] = max(day, history.get(panel, day))
+        return history
+
+    def _build_lab_history(self, labs: list, misread: bool = False) -> dict:
         """Build lookup: lowered test name → most recent date."""
         history = {}
         for lab in labs:
@@ -331,14 +342,14 @@ class MissingNegativeDetector:
             except (ValueError, TypeError):
                 continue
 
-            if test_date > date.today():  # misread: it can't have been done
+            if (test_date > date.today()) is not misread:  # on a day still to come it can't have been done
                 continue
             if name not in history or test_date > history[name]:
                 history[name] = test_date
 
         return history
 
-    def _panel_days(self, labs: list) -> dict:
+    def _panel_days(self, labs: list, misread: bool = False) -> dict:
         """The newest day most values of a panel were measured on.
 
         Records list a lipid panel as LDL, HDL and so on, seldom by the panel's name.
@@ -347,7 +358,7 @@ class MissingNegativeDetector:
         for lab in labs:
             name = (lab.get("name") or "").lower()
             if not re.search(r"urine|ratio|a1c", name):
-                for day in self._build_lab_history([lab]).values():
+                for day in self._build_lab_history([lab], misread).values():
                     by_day.setdefault(day, []).append(name)
         days = {}
         for panel, (needed, parts) in _PANEL_PARTS.items():

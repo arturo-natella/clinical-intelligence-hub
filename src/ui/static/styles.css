@@ -2853,6 +2853,15 @@ div.map-item.is-lit { background: var(--accent-primary-12); }
     margin-top: 4px;
 }
 
+/* What can't wait until the next visit */
+.critical-note {
+    color: var(--accent-crimson);
+    font-size: 16px;
+    font-weight: 600;
+    line-height: 1.5;
+    padding: 8px 12px 12px;
+}
+
 /* Questions */
 .visit-prep-questions {
     padding-left: 20px;

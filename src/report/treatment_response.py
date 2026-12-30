@@ -13,14 +13,16 @@ import re
 from datetime import date, timedelta
 
 from src.analysis.side_effect_scorer import COMMON_SIDE_EFFECTS
-from src.analysis.flag_questions import lab_name
-from src.report.lab_charts import beside_the_mark, how_off, in_words, measured_on, newest_in_words, outside_now, series
+from src.analysis.flag_questions import critical_note, lab_name, on_day
+from src.report.lab_charts import (
+    beside_the_mark, how_off, in_words, measured_on, newest_in_words, outside_now, series, without_a_day,
+)
 from src.report.one_axis import (
     _STRENGTH, _acts_on, _count, _day, _full, _key, _known, _linked, _listing, _off, _plain, _same_symptom, _side, _span,
     _unit, _when, _words, dosed_by_kidneys, is_egfr, is_kidney_value, medicines_of,
 )
 from src.standardization.record_categories import (
-    against, flag_direction, is_flagged, lab_flag, lab_result_text, number_text, plain_number,
+    against, flag_direction, is_flagged, lab_flag, lab_result_text, mark_text, newest_results, number_text, plain_number,
 )
 from src.standardization.rxnorm_db import generic_name
 
@@ -77,14 +79,12 @@ def _direction(item, before, now) -> str:
 def _course(item, med) -> str:
     """A test before the medicine or its dose began, and now."""
     (before, since), newer = _sides(item, med), item["newer"]
-    if newer and newer["day"] <= _begun(med):
-        return f"{_newest(item)} before. The records hold no result since then."
+    if newer and newer["day"] <= _begun(med) or not newer and not since:
+        return " ".join([f"{_newest(item)} before{how_off(item)}. The records hold no result since then.", *item["notes"]])
     if newer:
         between = [number_text(point[1]) for point in since]
         return " ".join([f"{_said(item, before)} before{f', in between {_listing(between)}' if between else ''}.",
                          newer["says"], *item["notes"]])
-    if not since:
-        return f"{_said(item, before)} before. The records hold no result since then."
     between = [number_text(point[1]) for point in since[:-1]]
     return (f"{_said(item, before)} before, {_said(item, since[-1])} now"
             + (f", in between {_listing(between)}." if between else ".") + _direction(item, before, since[-1])
@@ -135,13 +135,15 @@ def _last(item) -> dict:
             "reference_low": item["low"], "reference_high": item["high"]}
 
 
-def _kidneys(med, label, courses, labs) -> tuple:
-    """For a medicine dosed by the kidney values: what they are, and a question if they moved or are missing.
+def _kidneys(med, label, courses, labs, dayless) -> tuple:
+    """For a medicine dosed by the kidney values: what they are, a question if they moved, one if they are missing,
+    and what else has to be said about them.
 
     The newest value counts, and of one day the eGFR: an eGFR of 2019 says nothing beside a creatinine of today.
+    Another one of that day is named when it is off. dayless: the results without a usable day.
     """
     if not dosed_by_kidneys(med):
-        return "", "", ""
+        return "", "", "", []
     values = [(item["points"][-1][0], is_egfr(item["name"]), item)
               for item in courses if is_kidney_value(item["name"])]
     day, egfr_first, item = max(values, key=lambda value: value[:2], default=(date.min, False, None))
@@ -150,40 +152,45 @@ def _kidneys(med, label, courses, labs) -> tuple:
     for lab in newest_in_words(labs).values():
         if is_kidney_value(name := lab_name(lab)):
             said = in_words(lab)
-            worded.append((said["day"], _failing(lab), is_egfr(name), name, said))
-    when, off, egfr, name, said = max(worded, key=lambda value: value[:3], default=(date.min, False, False, "", None))
-    lead, ask = "Its dose depends on the kidneys.", ""
+            worded.append((said["day"], _failing(lab), is_egfr(name), name, said, critical_note(lab)))
+    when, off, egfr, name, said, urgent = max(worded, key=lambda value: value[:3], default=(date.min, False, False, "", None, ""))
+    lead, right, ask, notes = "Its dose depends on the kidneys.", f"Is {label} still the right dose for me?", "", []
     if said and ((when, egfr) > (day, egfr_first) or off and when == day):
-        lead += f" {name}: {said['result']} ({_full(when)})."
+        lead += f" {name}: {said['result']} ({_full(when)}){said['mark'] if off else ''}."
+        notes = next((other["notes"] for _, _, other in values if other["newer"] == said), [urgent] if urgent else [])
         if off:
-            ask = f"My {name} {said['was']} ({_full(when)}){said['mark']}. Is {label} still the right dose for me?"
+            ask = f"My {name} {said['was']} ({_full(when)}){said['mark']}. {right}"
         if when > day and (egfr_first or not egfr or not item or item["newer"] or off):
-            return lead, ask, ""
+            return lead, ask, "", notes
     if not item:
+        if lab := max((lab for lab in dayless if is_kidney_value(lab_name(lab))), key=_failing, default=None):
+            result = f"{lab_result_text(lab)}{on_day(lab)}" + (f", marked {mark_text(lab)}" if is_flagged(lab_flag(lab)) else "")
+            return (f"{lead} {lab_name(lab)}: {result}.", f"My {lab_name(lab)} was {result}. {right}" if _failing(lab) else "",
+                    f"My records hold no kidney value with a date to go by. Should my kidneys be checked for {label}?",
+                    [critical_note(lab)] if critical_note(lab) else [])
         return (f"{lead} The records hold no eGFR or creatinine.", "",
-                f"I don't see a kidney value in my records. Should my kidneys be checked for {label}?")
-    earlier = _sides(item, med)[0]
+                f"I don't see a kidney value in my records. Should my kidneys be checked for {label}?", [])
+    earlier, failing = _sides(item, med)[0], _failing(_last(item))
     before, now = earlier or item["points"][0], item["points"][-1]
-    first, last = before[1], now[1]
+    first, last, beyond = before[1], now[1], how_off({**item, "newer": None}) if failing else ""
     text = f"{lead} {item['name']}: "
     if before == now or not med["periods"]:
-        text += f"{_said(item, now)}."
+        text += f"{_said(item, now)}{beyond}."
     elif earlier:
-        text += f"{_said(item, before)} before, {_said(item, now)} now."
+        text += f"{_said(item, before)} before, {_said(item, now)} now{beyond}."
     else:
-        text += f"{_said(item, before)} first, {_said(item, now)} now. The records hold none from before you started it."
-    fell = last <= 0.9 * first if egfr_first else last >= 1.1 * first
-    if fell and before != now:
-        return text, (f"My {item['name']} went from {number_text(first)} to {number_text(last)}{_unit(item)}. "
-                      f"Is {label} still the right dose for me?"), ""
-    if _failing(_last(item)):
-        return text, f"My {item['name']} was {_said(item, now)}{how_off(item)}. Is {label} still the right dose for me?", ""
-    for when, _, other in values:  # of the same day; the app's own range alone doesn't outweigh a fine eGFR
-        if (not ask and when == day and other is not item and not other["newer"] and _failing(_last(other))
-                and (other["flag"] or not other["typical"])):
-            text += f" {other['name']}: {_newest(other)}."
-            ask = f"My {other['name']} was {_newest(other)}{how_off(other)}. Is {label} still the right dose for me?"
-    return text, ask, ""
+        text += f"{_said(item, before)} first, {_said(item, now)} now{beyond}. The records hold none from before you started it."
+    others = [other for when, _, other in values
+              if when == day and other is not item and not other["newer"] and _failing(_last(other))]
+    text += "".join(f" {other['name']}: {_newest(other)}{how_off(other)}." for other in others)
+    if (last <= 0.9 * first if egfr_first else last >= 1.1 * first) and before != now:
+        ask = f"My {item['name']} went from {number_text(first)} to {number_text(last)}{_unit(item)}. {right}"
+    elif failing:
+        ask = f"My {item['name']} was {_said(item, now)}{beyond}. {right}"
+    elif not ask:  # the app's own range alone doesn't outweigh a fine eGFR
+        ask = next((f"My {other['name']} was {_newest(other)}{how_off(other)}. {right}"
+                    for other in others if other["flag"] or not other["typical"]), "")
+    return text, ask, "", [*notes, *(note for shown in (item, *others) for note in shown["notes"])]
 
 
 def _names(note, med) -> bool:
@@ -301,7 +308,8 @@ def compare(timeline, today=None) -> dict:
     timeline, today = timeline or {}, today or date.today()
     medicines = medicines_of(timeline, today)
     labs = [lab for lab in timeline.get("labs") or [] if (day := measured_on(lab)) and day <= today]
-    courses = series(labs, 1, medicines)
+    dayless = newest_results(without_a_day(timeline.get("labs")))
+    courses = series([*labs, *dayless], 1, medicines)
     rows, nothing, undated = [], [], []
     for med in medicines:
         dose = med["periods"][-1][2] if med["periods"] else str(med["record"].get("dosage") or med["record"].get("dose") or "")
@@ -312,19 +320,24 @@ def compare(timeline, today=None) -> dict:
             mine = []  # without a start there is no before and now
             undated.append(label)
         alone = [item for item in mine if not _sides(item, med)[0]]
-        named = _listing([f"{item['name']} {_newest(item)}" for item in alone]) if alone else ""
-        kidneys, moved, missing = _kidneys(med, label, courses, labs) if med["taken"] else ("", "", "")
+        named = [f"{item['name']} {_newest(item)}{how_off(item)}" for item in alone]
+        kidneys, moved, missing, notes = _kidneys(med, label, courses, labs, dayless) if med["taken"] else ("", "", "", [])
         if not (felt or mine or kidneys):
             nothing += [label] if med["taken"] and label not in undated else []
             continue
         undated = [name for name in undated if name != label]
         source = med["record"].get("provenance") or {}
+        tests = [{"name": item["name"], "text": _course(item, med), "also": _also(item, med, medicines),
+                  "source": _source(item, med)} for item in mine if item not in alone]
+        first = " ".join([f"{'; '.join(named) if any(map(how_off, alone)) else _listing(named)}. The records hold no result "
+                          f"from before {_full(_begun(med))} to compare with.",
+                          *dict.fromkeys(note for item in alone for note in item["notes"])]) if alone else ""
+        told = " ".join([first, *(test["text"] for test in tests)])
         rows.append({
             "name": med["name"], "dose": dose, "since": _since(med),
-            "tests": [{"name": item["name"], "text": _course(item, med), "also": _also(item, med, medicines),
-                       "source": _source(item, med)} for item in mine if item not in alone],
-            "alone": named and f"{named}. The records hold no result from before {_full(_begun(med))} to compare with.",
-            "kidneys": kidneys, "felt": [{"name": row[2], "text": row[4]} for row in felt],
+            "tests": tests, "alone": first,
+            "kidneys": " ".join([kidneys, *(note for note in dict.fromkeys(notes) if note not in told)]),
+            "felt": [{"name": row[2], "text": row[4]} for row in felt],
             "question": _question(med["name"], label, felt if med["taken"] else [], moved,
                                   mine, missing, today),
             "provenance": {key: source[key] for key in _PUBLIC if source.get(key) is not None},

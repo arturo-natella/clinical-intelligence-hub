@@ -271,7 +271,7 @@ def test_an_older_creatinine_doesnt_hide_a_newer_egfr_below_measure():
     old = [read_from_a_page("Creatinine", 1.0, day, "mg/dL") for day in ("2025-01-10", "2025-09-10")]
     egfr = {**read_from_a_page("eGFR", None, "2026-12-01", "mL/min", "Low"), "value_text": "<15"}
     (row,) = everything_said([*old, egfr])["before and now"]["medicines"]
-    assert row["kidneys"] == "Its dose depends on the kidneys. eGFR: <15 mL/min (Dec 1, 2026)."
+    assert row["kidneys"] == "Its dose depends on the kidneys. eGFR: <15 mL/min (Dec 1, 2026), marked Low in the records."
     assert row["question"] == ("My eGFR was <15 mL/min (Dec 1, 2026), marked Low in the records. "
                                "Is Metformin 1000mg still the right dose for me?")
     # Of one day both are named, and the one that moved is asked about
@@ -290,7 +290,7 @@ def test_of_one_day_the_kidney_value_that_is_off_is_asked_about(beside):
     creatinine = {**read_from_a_page("Creatinine", None, "2026-12-01", "mg/dL", "Critical High"), "value_text": ">2.4"}
     egfr = {**read_from_a_page("eGFR", None, "2026-12-01", "mL/min"), **beside}
     (row,) = everything_said([read_from_a_page("Creatinine", 0.9, "2025-06-10", "mg/dL"), creatinine, egfr])["before and now"]["medicines"]
-    assert "Creatinine: >2.4 mg/dL (Dec 1, 2026)." in row["kidneys"]
+    assert "Creatinine: >2.4 mg/dL (Dec 1, 2026), marked Critical High in the records." in row["kidneys"]
     assert row["question"] == ("My Creatinine was >2.4 mg/dL (Dec 1, 2026), marked Critical High in the records. "
                                "Is Metformin 1000mg still the right dose for me?")
 
@@ -310,7 +310,8 @@ def test_a_mark_that_points_the_other_way_counts():
 def test_a_creatinine_marked_on_the_day_of_a_fine_egfr_is_asked_about():
     labs = [read_from_a_page("Creatinine", 1.28, "2026-12-01", "mg/dL", "H"), read_from_a_page("eGFR", 66, "2026-12-01", "mL/min/1.73")]
     (row,) = everything_said(labs)["before and now"]["medicines"]
-    assert row["kidneys"] == ("Its dose depends on the kidneys. eGFR: 66 mL/min/1.73 (Dec 1, 2026). Creatinine: 1.28 mg/dL (Dec 1, 2026).")
+    assert row["kidneys"] == ("Its dose depends on the kidneys. eGFR: 66 mL/min/1.73 (Dec 1, 2026). "
+                              "Creatinine: 1.28 mg/dL (Dec 1, 2026), above the typical range.")
     assert row["question"] == ("My Creatinine was 1.28 mg/dL (Dec 1, 2026), above the typical range. "
                                "Is Metformin 1000mg still the right dose for me?")
 
@@ -411,7 +412,7 @@ def test_the_trend_of_a_result_that_is_off_asks_what_to_do():
     ("Creatinine", "mg/dL", (0.8, 0.95, 1.1), "High", None, " The records mark the newest result High.",
      "↑ rising, now 1.1 mg/dL, marked High in the records"),
     ("Creatinine", "mg/dL", (0.8, 0.95, 1.1), "", None, " The results lie close to one line.",
-     "↑ rising, now 1.1 mg/dL, moving toward the end of its range"),
+     "↑ rising, now 1.1 mg/dL, moving toward the end of the typical range"),
     ("Hemoglobin A1c", "%", (9.4, 7.8, 7.9), "", None, " from 7.8 to 7.9 %. It is above the typical range.",
      "↓ falling, now 7.9 %, above the typical range"),
 ])

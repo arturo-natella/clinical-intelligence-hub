@@ -218,8 +218,13 @@ _PLACEHOLDER_FLAGS = frozenset({
     "unflagged", "none flagged",
 })
 _DASHES = frozenset({"-", "--", "---", "\u2013", "\u2014", ".", "..", "...", "?", "??"})
-_HIGH_FLAGS = frozenset({"high", "h", "hh", "critical high", "high critical", "elevated", "\u2191", "\u25b2"})
-_LOW_FLAGS = frozenset({"low", "l", "ll", "critical low", "low critical", "\u2193", "\u25bc"})
+# Labs write a critical result as "HH", "CH", "Crit H", "Alert high" or with two arrows.
+_CRITICAL_HIGH = ("hh", "high critical", "crit high", "high crit", "crit h", "ch", "alert high", "high alert",
+                  "\u2191\u2191", "\u21c8", "\u25b2\u25b2")
+_CRITICAL_LOW = ("ll", "low critical", "crit low", "low crit", "crit l", "cl", "alert low", "low alert",
+                 "\u2193\u2193", "\u21ca", "\u25bc\u25bc")
+_HIGH_FLAGS = frozenset({"high", "h", "critical high", "panic high", "elevated", "hu", "\u2191", "\u25b2", *_CRITICAL_HIGH})
+_LOW_FLAGS = frozenset({"low", "l", "critical low", "panic low", "lu", "\u2193", "\u25bc", *_CRITICAL_LOW})
 # Flags that say a result is abnormal without saying which way.
 _ABNORMAL_FLAGS = frozenset({
     "abnormal", "abn", "a", "aa", "critical", "crit", "c", "positive", "pos", "reactive",
@@ -228,8 +233,9 @@ _ABNORMAL_FLAGS = frozenset({
 _SHORT_FLAGS = {
     **dict.fromkeys(("a", "abn", "*", "**", "!", "!!"), "Abnormal"), "aa": "Critically Abnormal",
     "c": "Critical", "crit": "Critical", "n": "Normal", "nl": "Normal", "wnl": "Normal",
-    **dict.fromkeys(("h", "elevated", "\u2191", "\u25b2"), "High"), "hh": "Critical High", "high critical": "Critical High",
-    **dict.fromkeys(("l", "\u2193", "\u25bc"), "Low"), "ll": "Critical Low", "low critical": "Critical Low",
+    **dict.fromkeys(("h", "elevated", "\u2191", "\u25b2"), "High"), **dict.fromkeys(_CRITICAL_HIGH, "Critical High"),
+    **dict.fromkeys(("l", "\u2193", "\u25bc"), "Low"), **dict.fromkeys(_CRITICAL_LOW, "Critical Low"),
+    "hu": "Significantly High", "lu": "Significantly Low",
 }
 _BLANK_TEXTS = frozenset({"null", "na", "n a", "not applicable", "unknown", "tbd"})
 
@@ -351,13 +357,22 @@ def mark_differs(lab, low, high) -> bool:
         side in ("within", "") or {"high": "above", "low": "below"}.get(flag_direction(lab), side) != side)
 
 
+def _another_c(lab) -> bool:
+    """Whether a bare "C" stands beside a result inside its range: at some labs it means corrected, or a comment."""
+    return (flag_key(_field(lab, "flag")) == "c"
+            and against(lab, _field(lab, "reference_low"), _field(lab, "reference_high")) == "within")
+
+
 def mark_text(lab) -> str:
-    """The entry's flag in words: "High" for "H", "Critical Low" for "LL", any other as written."""
-    return _SHORT_FLAGS.get(flag_key(_field(lab, "flag")), lab_flag(lab))
+    """The entry's flag in words: "High" for "H", "Critical Low" for "LL", any other as written.
+    "H*" and "!!" may say more at that lab than High and Abnormal, so the sign itself stays."""
+    flag = lab_flag(lab)
+    text = flag if _another_c(lab) else _SHORT_FLAGS.get(flag_key(flag), flag)
+    return f"{text} ({flag})" if text != flag and len(flag) > 1 and re.search(r"[*!]", flag) else text
 
 
 def marked_critical(lab) -> bool:
-    """Whether the records mark a result as critical, in any of the ways labs write it: "HH", "C", "Panic low"."""
+    """Whether the records mark a result as critical, in any of the ways labs write it: "HH", "CL", "Panic low"."""
     words = flag_key(mark_text(lab)).split()
     return is_flagged(lab_flag(lab)) and bool({"critical", "critically", "panic"} & set(words)) and not {"not", "non"} & set(words)
 
@@ -546,6 +561,18 @@ def against(lab, low, high) -> str:
     return "below" if low is not None and value < low else "above" if high is not None and value > high else "within"
 
 
+def beyond(lab, low, high) -> float:
+    """How far a result lies outside a range, as a share of the edge it passed: 0 inside it or when it doesn't tell,
+    and for ">8.0" a hair more than for 8.0."""
+    side = against(lab, low, high)
+    if side not in ("below", "above"):
+        return 0
+    value, edge = plain_number(lab), low if side == "below" else high
+    if value is None:
+        value = float(re.search(r"\d[\d,]*(?:\.\d+)?", _own_text(lab))[0].replace(",", ""))
+    return abs(value - edge) / (abs(edge) or 1) + (plain_number(lab) is None) * 1e-9
+
+
 def unit_key(lab) -> str:
     """The entry's unit for comparing two results: case, spaces and the micro sign ignored."""
     return re.sub(r"\s+", "", _text(_field(lab, "unit")).lower()).replace("µ", "u").replace("μ", "u").replace("percent", "%")
@@ -595,29 +622,38 @@ def result_day(lab, today=None) -> str:
     return "" if day[:10] > (today or date.today().isoformat()) else day
 
 
-def _lies_outside(lab) -> bool:
-    try:
-        return against(lab, _field(lab, "reference_low"), _field(lab, "reference_high")) in ("below", "above")
-    except TypeError:  # a range saved as text
-        return False
+def misdated(lab) -> bool:
+    """Whether the day of a result is still to come: somebody misread it."""
+    day = _date_key(lab)
+    return bool(re.match(r"\d{4}", day)) and not result_day(lab)
 
 
-def newest_results(labs) -> list:
+def rank(lab, standing=None, today=None) -> tuple:
+    """What puts results in order, the highest first. standing: see newest_results."""
+    said = (standing or {}).get(id(lab))
+    if said is None:
+        try:
+            outside = beyond(lab, _field(lab, "reference_low"), _field(lab, "reference_high"))
+        except TypeError:  # a range saved as text
+            outside = 0
+        said = marked_critical(lab), is_flagged(lab_flag(lab)), outside
+    return result_day(lab, today), lab_has_result(lab, include_outcome=False), *said
+
+
+def newest_results(labs, standing=None) -> list:
     """Entries with a result, newest first.
 
     On one day an entry with a result of its own comes before one listed with
     procedures, one marked critical before any other, a flagged one before an
-    unflagged one, and one outside its range before one inside it, since nothing
-    says which came later; otherwise stored order is kept. Undated entries come
-    last, and those dated ahead with them.
+    unflagged one, and the farthest outside its range before the others, since
+    nothing says which came later; otherwise stored order is kept. Undated
+    entries come last, and those dated ahead with them.
+
+    standing: id(entry) -> what counts instead of its own mark and range, for
+    those that need the rest of the record (flag_questions.in_order).
     """
-    resulted, today = [lab for lab in labs if lab_has_result(lab)], date.today().isoformat()
-    return sorted(
-        resulted,
-        key=lambda lab: (result_day(lab, today), lab_has_result(lab, include_outcome=False),
-                         marked_critical(lab), is_flagged(lab_flag(lab)), _lies_outside(lab)),
-        reverse=True,
-    )
+    today = date.today().isoformat()
+    return sorted((lab for lab in labs if lab_has_result(lab)), key=lambda lab: rank(lab, standing, today), reverse=True)
 
 
 def latest_results(labs) -> list:

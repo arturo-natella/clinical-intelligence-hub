@@ -25,7 +25,7 @@ from src.analysis.text_match import stated, tells_of_family_or_past
 from src.models import is_negated_status
 from src.report.lab_charts import (
     TYPICAL, MIN_DAYS, _ticks as value_ticks, beside_the_mark, dated_ahead, in_no_one_unit, limits, measured_on, outside_now,
-    series,
+    series, without_a_day,
 )
 from src.standardization.record_categories import is_flagged, matches_test, number_text
 from src.standardization.rxnorm_db import generic_name
@@ -534,6 +534,8 @@ def _off(item, value) -> float:
 
 def _state(item):
     """Where the newest result stands against the oldest one shown: words, and whether they are good news."""
+    if item.get("aside") and not outside_now(item) and not is_flagged(item["mark"]):  # nothing is well while that one is unclear
+        return {"text": f"A{item['aside'][1:]}", "kind": "bad"}
     if item["newer"]:
         return {"text": f"Newest: {item['newer']['result']}", "kind": item["newer"]["kind"]}
     if item["mark"]:  # the records say something else than the range
@@ -724,7 +726,7 @@ def sheet(timeline, years=None, today=None, readings=()) -> dict:
     def back(count):
         return end - timedelta(days=round(365.25 * count)) if count else date.min
 
-    courses = series(labs, medicines=[*medicines, *loose])
+    courses = series([*labs, *without_a_day(timeline.get("labs"))], medicines=[*medicines, *loose])
 
     def inside_of(item, count):
         return [point for point in item["points"] if point[0] >= back(count)]

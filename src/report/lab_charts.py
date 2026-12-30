@@ -11,12 +11,12 @@ import logging
 import math
 from datetime import date
 
-from src.analysis.flag_questions import TYPICAL, critical_note, lab_name, range_text
+from src.analysis.flag_questions import TYPICAL, beside_the_newest, critical_note, in_order, lab_name, range_text
 from src.analysis.med_lab_mapping import BEYOND_BOTH, dosed_by_inr, inr_goals, inr_words, raised_by_dose
 from src.standardization.loinc import is_typical_range
 from src.standardization.record_categories import (
     FLAG_ONLY_TEXT, against, is_flagged, lab_flag, lab_result_text, lab_test_key, mark_differs, mark_text, marked_critical,
-    newest_results, number_text, plain_number, unit_key,
+    newest_results, number_text, plain_number, rank, result_day, unit_key,
 )
 
 logger = logging.getLogger("CIH-LabCharts")
@@ -43,21 +43,16 @@ def _is_outside(lab, value, ranged) -> bool:
     return is_flagged(lab_flag(lab)) or (low is not None and value < low) or (high is not None and value > high)
 
 
-def _in_numbers(labs) -> list:
-    """Each test's results in numbers up to today, newest first: (entry, value, day)."""
-    groups = {}
-    for lab in labs or []:
-        groups.setdefault(lab_test_key(lab), []).append(lab)
-    found = [[(lab, float(value), day) for lab in newest_results(entries)
-              if (value := plain_number(lab)) is not None and (day := measured_on(lab)) and day <= date.today()]
-             for entries in groups.values()]
-    return [dated for dated in found if dated]
+def _in_numbers(results) -> list:
+    """A test's results in numbers up to today, in the order given: (entry, value, day)."""
+    return [(lab, float(value), day) for lab in results
+            if (value := plain_number(lab)) is not None and (day := measured_on(lab)) and day <= date.today()]
 
 
-def newest_in_words(labs) -> dict:
+def newest_in_words(labs, standing=None) -> dict:
     """test -> its newest result up to today that is no plain number: ">8.0", "Trace", or only a mark."""
     found = {}
-    for lab in newest_results(labs or []):
+    for lab in newest_results(labs or [], standing):
         if plain_number(lab) is None and (day := measured_on(lab)) and day <= date.today():
             found.setdefault(lab_test_key(lab), lab)
     return found
@@ -126,8 +121,13 @@ def borrowed_ranges(results) -> dict:
 
 def in_no_one_unit(labs, days=MIN_DAYS) -> list:
     """The tests with enough results, but not in one unit: no line can hold them."""
-    return [lab_name(dated[0][0]) for dated in _in_numbers(labs)
+    return [lab_name(dated[0][0]) for dated in map(_in_numbers, in_order({"labs": labs}, []).tests)
             if len({day for _, _, day in dated}) >= days > len({day for _, _, day in _in_one_unit(dated)})]
+
+
+def without_a_day(labs) -> list:
+    """Results with no day, or one still to come. series draws none of them, and says which are off."""
+    return [lab for lab in labs or [] if not result_day(lab)]
 
 
 def dated_ahead(labs) -> list:
@@ -163,22 +163,27 @@ def series(labs, days=MIN_DAYS, medicines=()) -> list:
     when warfarin was taken: "unfit" says so, and "notes" hold what else a reader has to know.
     newer: a newest result that is no plain number, like ">8.0". The last point is not the newest then.
     typical: the range may be the app's own (loinc.is_typical_range), and every text about it says so.
-    points: by day, and of one day the one that counts as the newest last (record_categories.newest_results).
+    points: by day, and of one day the one that counts as the newest last (flag_questions.in_order).
+    aside: "also 7.5 mmol/L, date unclear" when a result is off that no day puts in order. None is drawn, "notes" say each.
     mark: what the records call the newest point when its range says something else: "High" inside or below the
     range or without one, "Normal" outside a typical one. A critical mark always, for no range says as much.
     flag: the mark of the last point, whatever its range says.
     by_dose: some of the results were raised on purpose by a dose of warfarin, so a line through them foretells nothing.
     """
-    found, worded = [], newest_in_words(labs)
+    found, order = [], in_order({"labs": labs}, medicines)
 
     def beyond_goal(lab, value, day, ranged):
         return inr_goals(lab) in BEYOND_BOTH if dosed_by_inr(lab, day, medicines) else _is_outside(lab, value, ranged)
 
-    for dated in map(_in_one_unit, _in_numbers(labs)):
-        ranged = next((lab for lab, _, _ in dated if range_text(lab)), {})
-        points = list(dict.fromkeys((day, value, beyond_goal(lab, value, day, ranged)) for lab, value, day in reversed(dated)))
-        if len({day for day, _, _ in points}) < days:
+    for results in order.tests:
+        dated = _in_numbers(results)
+        dated = _in_one_unit(dated) if dated else []
+        if len({day for _, _, day in dated}) < days:
             continue
+        ranged, places = next((lab for lab, _, _ in dated if range_text(lab)), {}), {}
+        for lab, value, day in dated:  # the same value twice on one day is one point, where the one that counts stands
+            places.setdefault((day, value), beyond_goal(lab, value, day, ranged))
+        points = [(day, value, outside) for (day, value), outside in reversed(places.items())]
         unit = next((lab["unit"] for lab, _, _ in dated if unit_key(lab)), "")
         item = {
             "name": lab_name(dated[0][0]), "unit": unit, "points": points,
@@ -187,11 +192,9 @@ def series(labs, days=MIN_DAYS, medicines=()) -> list:
             "by_dose": any(raised_by_dose(lab, day, medicines) for lab, _, day in dated),
             "sources": {(day, value): lab.get("provenance") or {} for lab, value, day in reversed(dated)},
         }
-        newest, last = dated[0][0], worded.get(lab_test_key(dated[0][0]))
-        if last:
-            newer = in_words(last, bool(dosed_by_inr(last, measured_on(last), medicines)))
-            if (newer["day"], newer["outside"]) > (points[-1][0], points[-1][2]):
-                newest, item["newer"] = last, newer
+        newest, last = dated[0][0], next(iter(newest_in_words(results, order.standing).values()), None)
+        if last and rank(last, order.standing) > rank(newest, order.standing):
+            newest, item["newer"] = last, in_words(last, bool(dosed_by_inr(last, measured_on(last), medicines)))
         at_the_end = [lab for lab, value, day in dated if (day, value) == points[-1][:2]]
         item["flag"] = next((mark_text(lab) for lab in at_the_end if is_flagged(lab_flag(lab))), "")
         item["mark"] = "" if item["newer"] else _other_mark(item, at_the_end)
@@ -199,8 +202,11 @@ def series(labs, days=MIN_DAYS, medicines=()) -> list:
             item.update(low=None, high=None, range="", typical=False, mark="",
                         unfit=f"The range doesn't fit with {thinner['name']}",
                         notes=[inr_words(thinner, newest, range_text(newest) or item["range"])])
-        if urgent := critical_note(newest):
-            item["notes"].insert(0, (f"The records mark the newest result {mark_text(newest)}. " if thinner else "") + urgent)
+        beside = [lab for lab in order.alone if lab_test_key(lab) == lab_test_key(newest)]
+        item["aside"] = f"also {' and '.join(map(lab_result_text, beside))}, date unclear" if beside else ""
+        urgent = critical_note(newest)
+        item["notes"] = [*([(f"The records mark the newest result {mark_text(newest)}. " if thinner else "") + urgent] if urgent else []),
+                         *(beside_the_newest(lab, order) for lab in beside), *item["notes"]]
         bare = sum(1 for lab, _, _ in dated if unit and not unit_key(lab))
         if bare:
             item["notes"].append(f"{'One result has' if bare == 1 else f'{bare} results have'} no unit in the records and "

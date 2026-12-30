@@ -335,7 +335,7 @@ def test_of_one_day_the_egfr_counts():
 def test_a_new_creatinine_beyond_measure_counts_before_an_older_number():
     row = before_and_now([METFORMIN], [lab("Creatinine", 1.1, "2019-03-01", "mg/dL", 0.6, 1.3),
                                        {**lab("Creatinine", None, "2026-12-01", "mg/dL", 0.6, 1.3, "Critical High"), "value_text": ">15.0"}])
-    assert row["kidneys"].endswith("Creatinine: >15.0 mg/dL (Dec 1, 2026).")
+    assert "Creatinine: >15.0 mg/dL (Dec 1, 2026), marked Critical High in the records." in row["kidneys"]
     assert "in the records" in row["question"] and "still the right dose" in row["question"]
 
 

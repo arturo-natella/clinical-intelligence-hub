@@ -39,7 +39,7 @@ if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
 
 from src.analysis.flag_questions import (
-    critical_notes, gaps_by_test, lab_flags, outside_words, own_goal, question_for_flag, question_for_gap,
+    gaps_by_test, in_order, lab_flags, lab_notes, outside_words, own_goal, question_for_flag, question_for_gap,
     with_critical_notes,
 )
 from src.models import is_negated_status
@@ -49,11 +49,11 @@ from src.standardization.record_categories import (
     lab_flag,
     lab_has_result,
     lab_result_text,
-    latest_results,
     mark_text,
     newest_results,
     normalize_lab_procedures,
     plain_number,
+    rank as result_rank,
     result_day,
     unit_key,
 )
@@ -2193,9 +2193,11 @@ def get_labs():
     if not _profile_data:
         return jsonify([])
     timeline = normalize_lab_procedures(_profile_data.get("clinical_timeline", {}))
-    outside, notes = outside_words(timeline), critical_notes(timeline)
-    return jsonify([{**lab, "typical_range": is_typical_range(lab), "outside": outside.get(id(lab), ""),
-                     "critical_note": notes.get(id(lab), "")} for lab in timeline.get("labs", [])])
+    outside, notes = outside_words(timeline), lab_notes(timeline)
+    newest = {id(results[0]) for results in in_order(timeline).tests}
+    return jsonify([{**lab, "flag": mark_text(lab) or lab.get("flag"), "typical_range": is_typical_range(lab),
+                     "outside": outside.get(id(lab), ""), "newest": id(lab) in newest, "row_note": notes.get(id(lab), "")}
+                    for lab in timeline.get("labs", [])])
 
 
 @app.route("/api/one-axis")
@@ -2450,8 +2452,8 @@ def _all_flags():
             if detector.names_same_test(gap["missing_test"], told):
                 continue
             status_label = (
-                "Not found in your records" if gap["status"] == "never_tested"
-                else f"Overdue by ~{gap.get('months_overdue', '?')} months"
+                f"Overdue by ~{gap.get('months_overdue', '?')} months" if gap["status"] != "never_tested"
+                else "Only with a date that can't be right" if gap["misread"] else "Not found in your records"
             )
             flags.append({
                 "severity": gap["severity"],
@@ -2571,12 +2573,11 @@ def _get_latest_labs(labs, medications=()):
     older payload is not ordered as if it were undated. "outside" says what an unmarked
     result is outside of; the range says nothing about one with a goal of its own.
     """
-    from src.report.one_axis import medicines_of
-
     timeline = {"labs": labs, "medications": medications}
-    outside, medicines = outside_words(timeline), medicines_of(timeline)
-    return [{**lab, "outside": outside.get(id(lab), ""), "own_goal": bool(own_goal(lab, timeline, medicines))}
-            for lab in latest_results(labs)]
+    order, outside = in_order(timeline), outside_words(timeline)
+    return [{**lab, "flag": mark_text(lab) or lab.get("flag"), "outside": outside.get(id(lab), ""),
+             "own_goal": bool(own_goal(lab, timeline, order.medicines))}
+            for lab in newest_results([results[0] for results in order.tests], order.standing)]
 
 
 def _normalize_lab_name(raw: str) -> str:
@@ -2601,14 +2602,15 @@ def _lab_display_name(raw: str) -> str:
     return name.title() if plain else name
 
 
-def _get_lab_trends(labs):
+def _get_lab_trends(labs, medications=()):
     """Return labs that have 3+ data points, suitable for sparkline rendering."""
     from collections import defaultdict
-    by_name, worded = defaultdict(list), {}
+    by_name, worded, newest = defaultdict(list), {}, {}
     # Map normalized keys -> display name (use first occurrence as canonical)
     display_names = {}
     # The oldest first, and of one day the one that counts as the newest last
-    for lab in reversed(newest_results(labs)):
+    standing = in_order({"labs": labs, "medications": medications}).standing
+    for lab in reversed(newest_results(labs, standing)):
         raw_name = lab.get("test_name") or lab.get("name") or "Unknown"
         norm = _normalize_lab_name(raw_name)
         if norm not in display_names:
@@ -2623,6 +2625,7 @@ def _get_lab_trends(labs):
         # A value printed with "<" or beside other text is not a point on a line.
         numeric_val = plain_number(lab)
         if numeric_val is not None:
+            newest[norm] = result_rank(lab, standing)
             by_name[norm].append({
                 "date": date,
                 "value": numeric_val,
@@ -2633,8 +2636,8 @@ def _get_lab_trends(labs):
                 "typical": is_typical_range(lab),
                 "marked": mark_text(lab) if is_flagged(lab_flag(lab)) else "",
             })
-        elif date >= worded.get(norm, {"date": ""})["date"]:
-            worded[norm] = {"text": lab_result_text(lab), "date": date}
+        else:
+            worded[norm] = {"text": lab_result_text(lab), "date": date, "rank": result_rank(lab, standing)}
     # Only return tests with 3+ data points in the newest point's unit, by date:
     # one axis cannot hold 7.5 % and 58 mmol/mol.
     trends = {}
@@ -2643,7 +2646,7 @@ def _get_lab_trends(labs):
         points = [p for p in points if p.pop("_unit_key") == unit]
         if len(points) >= 3:
             # The last point is not the newest result then, and the page says so
-            if norm in worded and points[-1]["date"] < worded[norm]["date"]:
+            if norm in worded and newest[norm] < worded[norm].pop("rank"):
                 points[-1]["newer"] = worded[norm]
             trends[display_names[norm]] = points
     return trends
@@ -2748,7 +2751,7 @@ def get_dashboard():
     latest_labs = _get_latest_labs(labs, clinical.get("medications", []))
 
     # Labs with 3+ data points for sparklines
-    lab_trends = _get_lab_trends(labs)
+    lab_trends = _get_lab_trends(labs, clinical.get("medications", []))
 
     # Active medications — list for donut breakdown
     meds = clinical.get("medications", [])
@@ -3545,19 +3548,17 @@ def get_timeline():
     for lab in timeline.get("labs", []):
         lab_date = _iso_date(_first_value(lab.get("test_date"), lab.get("date")))
         if lab_date:
-            flag_text = lab_flag(lab)
-            flag_text = {"H": "High", "L": "Low"}.get(flag_text.upper(), flag_text)
             provider = _first_value(lab.get("ordering_provider"), lab.get("provider"))
             events.append({
                 "date": lab_date,
                 "type": "lab",
                 "title": _first_value(lab.get("name"), lab.get("test_name"), "Lab result"),
-                "detail": " ".join(part for part in [lab_result_text(lab), flag_text] if part),
+                "detail": " ".join(part for part in [lab_result_text(lab), mark_text(lab)] if part),
                 "name": _first_value(lab.get("name"), lab.get("test_name")),
                 "value": lab.get("value"),
                 "value_text": lab.get("value_text"),
                 "unit": lab.get("unit"),
-                "flag": lab.get("flag"),
+                "flag": mark_text(lab) or lab.get("flag"),
                 "reference_low": lab.get("reference_low"),
                 "reference_high": lab.get("reference_high"),
                 "typical_range": is_typical_range(lab),
@@ -5186,10 +5187,12 @@ def _latest_unique_records(records, *, name_keys: tuple[str, ...], limit: int) -
     return selected
 
 
-def _current_flagged_labs(labs, limit: int) -> list[dict]:
-    """The newest result of each test, kept only when that result is flagged."""
-    records = [record for record in map(_coerce_record, labs or []) if record]
-    return [record for record in latest_results(records) if is_flagged(lab_flag(record))][:limit]
+def _current_flagged_labs(labs, limit: int, medications=()) -> list[dict]:
+    """The rows of the visit prep: each test's newest result that is marked or outside its range, what can't wait first."""
+    from src.analysis.visit_prep import VisitPrepGenerator
+
+    records = [[record for record in map(_coerce_record, entries or []) if record] for entries in (labs, medications)]
+    return VisitPrepGenerator()._flagged_labs(dict(zip(("labs", "medications"), records)))[:limit]
 
 
 def _call_local_assistant_model(
@@ -5308,20 +5311,11 @@ def _build_chat_profile_context(profile: dict) -> str:
     if meds:
         lines.append("Active medications: " + "; ".join(meds[:8]))
 
-    flagged_labs = _current_flagged_labs(timeline.get("labs", []), limit=8)
+    flagged_labs = _current_flagged_labs(timeline.get("labs", []), 8, timeline.get("medications"))
     if flagged_labs:
-        lab_bits = []
-        for item in flagged_labs:
-            name = _record_name(item, "test_name", "name")
-            flag = item.get("flag")
-            item_date = _record_date(item)
-            detail = f"{name} {lab_result_text(item)}".strip()
-            qualifiers = [part for part in (flag, item_date) if part]
-            if qualifiers:
-                detail = f"{detail} ({', '.join(str(part) for part in qualifiers)})"
-            lab_bits.append(detail)
-        if lab_bits:
-            lines.append("Flagged labs: " + "; ".join(lab_bits))
+        lines.append("Flagged labs: " + "; ".join(
+            f"{row['name']} {row['result']} ({', '.join(str(part) for part in (row['flag'], row['test_date']) if part)})"
+            for row in flagged_labs))
 
     symptoms = []
     for item in timeline.get("symptoms", []):
@@ -5436,18 +5430,17 @@ def _simple_chat_response(message: str) -> str:
 
     if "lab" in msg_lower or "test" in msg_lower:
         labs = timeline.get("labs", [])
-        flagged = _current_flagged_labs(labs, limit=5)
+        flagged = _current_flagged_labs(labs, 5, timeline.get("medications"))
         if flagged:
-            lab_list = ", ".join(
-                f"{l.get('test_name') or l.get('name', 'Unknown')} ({l.get('flag', '')})"
-                for l in flagged
-            )
-            return f"Your flagged lab results include: {lab_list}. Would you like to know more about any of these?"
+            lab_list = "; ".join(f"{row['name']} {row['result']} ({row['flag']})" for row in flagged)
+            urgent = next((f" {row['note']}" for row in flagged if row["note"]), "")
+            return (f"These newest lab results are marked in your records or outside a usual range: {lab_list}.{urgent} "
+                    "Would you like to know more about any of these?")
         # A missing flag is not a normal result: say only what the record says.
         if any(lab_has_result(_coerce_record(l)) for l in labs):
             return (
-                "None of your most recent lab results are marked high or low in your "
-                "records. Your doctor can tell you what they mean for you."
+                "None of your most recent lab results are marked high or low in your records, "
+                "or outside the range beside them. Your doctor can tell you what they mean for you."
             )
         return "I couldn't find lab results with recorded values in your records."
 

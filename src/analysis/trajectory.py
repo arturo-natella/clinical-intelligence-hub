@@ -323,7 +323,7 @@ class TrajectoryForecaster:
                 "fit": fit,
             },
             "newest": newer["result"] if newer else said(ys[-1]),
-            "off": off,
+            "off": off or (f", {item['aside']}" if item.get("aside") else ""),
             "about": " ".join([about, *item["notes"]]),
             "ahead": "If it went on in a straight line: " + ", ".join(
                 f"{said(point['value'])} in {months} months" for months, point in ((6, in_6), (12, in_12)) if point) + "."

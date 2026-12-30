@@ -21,7 +21,8 @@ from pathlib import Path
 from typing import Optional
 
 from src.analysis.flag_questions import (
-    critical_note, gaps_by_test, lab_flags, question_for_flag, question_for_gap, unmarked_outside, with_critical_notes,
+    asks_about, critical_note, gaps_by_test, in_order, lab_flags, lab_name, question_for_flag, question_for_gap,
+    unmarked_outside, with_critical_notes,
 )
 from src.analysis.interaction_timeline import medicine_pairs, question_for_pair
 from src.analysis.symptom_analytics import STRENGTHS, claim_ratings, part_of_day, standout, strength_over_time
@@ -30,9 +31,8 @@ from src.standardization.record_categories import (
     is_flagged,
     lab_flag,
     lab_result_text,
-    lab_test_key,
     mark_text,
-    newest_results,
+    misdated,
     plain_number,
     result_day,
     unit_key,
@@ -135,24 +135,13 @@ class VisitPrepGenerator:
 
     def _flagged_labs(self, timeline: dict) -> list:
         """Results marked in the records, or outside their range without a mark, and whether they rose or fell."""
-        labs = timeline.get("labs", [])
         flagged = []
-        unmarked = {lab_test_key(entry["results"][0]): entry for entry in unmarked_outside(timeline)}
+        unmarked = {id(entry["results"][0]): entry for entry in unmarked_outside(timeline)}
 
-        # One group per test, however its name is written.
-        lab_groups = {}
-        for lab in labs:
-            lab_groups.setdefault(lab_test_key(lab), []).append(lab)
-
-        for entries in lab_groups.values():
-            # Newest first, among entries with a result: a test listed without
-            # one never stands in for the latest measured result.
-            entries = newest_results(entries)
-            if not entries:
-                continue
-
+        # One row per test, however its name is written, and one for each result that no day puts in order.
+        for entries in in_order(timeline).to_judge():
             latest = entries[0]
-            outside = unmarked.get(lab_test_key(latest))
+            outside = unmarked.get(id(latest))
             if outside or is_flagged(lab_flag(latest)):
                 # Unknown unless two plain numbers in one unit, from two known days, compare.
                 trend = "—"
@@ -167,7 +156,8 @@ class VisitPrepGenerator:
                     "value": latest.get("value"),
                     "unit": latest.get("unit") or "",
                     "result": lab_result_text(latest),
-                    "flag": f"{outside['side']} {outside['of']}, not marked" if outside else mark_text(latest),
+                    "flag": (f"{outside['side']} {outside['of']}, {'marked ' + outside['mark'] if outside['mark'] else 'not marked'}"
+                             if outside else mark_text(latest)) + ", its date can't be right" * misdated(latest),
                     "note": critical_note(latest),
                     "reference_range": latest.get("reference_range", ""),
                     "test_date": latest.get("test_date"),
@@ -223,15 +213,24 @@ class VisitPrepGenerator:
                 questions.append({"source": "flag", "question": question_for_flag(flag, timeline)})
 
         # One question for the results nothing above asks about. Each has its own on the Flags page
-        above = {q.get("question") if isinstance(q, dict) else q for q in saved}
-        names = [name for flag in own if flag["severity"] != "critical" and flag["question_for_doctor"] not in above
-                 for name in flag["tests"]]
+        above, names, newest = {q.get("question") if isinstance(q, dict) else q for q in saved}, [], {}
+        for results in in_order(timeline).to_judge():
+            newest.setdefault(lab_name(results[0]), []).append(results[0])
+        asking = [flag for flag in known if flag.get("question_for_doctor") or str(flag.get("severity")).lower() in ("high", "critical")]
+        for flag in own:
+            if flag["severity"] == "critical" or flag["question_for_doctor"] in above:
+                continue
+            if flag.get("own_goal"):  # an INR on warfarin: the question is whether it is where it should be
+                questions.append({"source": "flag", "question": flag["question_for_doctor"]})
+            else:
+                names += [name for name in dict.fromkeys(flag["tests"]) if name not in names and not all(
+                    any(asks_about(found, lab) for found in asking) for lab in newest[name])]
         if names:
             listed = names[:5] + [f"{len(names) - 5} more"] * (len(names) > 5)
             questions.append({"source": "flag", "question": (
-                f"One of my lab results is marked or outside its range: {names[0]}. "
+                f"One of my lab results is marked or outside a usual range: {names[0]}. "
                 "Does it need a closer look, and what could be behind it?" if len(names) == 1 else
-                f"Some of my lab results are marked or outside their range: {', '.join(listed[:-1])} and {listed[-1]}. "
+                f"Some of my lab results are marked or outside a usual range: {', '.join(listed[:-1])} and {listed[-1]}. "
                 "Which of them need a closer look, and what could be behind them?")})
 
         # From what the doctor said about a symptom, and what was rated when it was logged

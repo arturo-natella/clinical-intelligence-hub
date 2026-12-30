@@ -24,7 +24,8 @@ from pathlib import Path
 from typing import Optional
 
 from src.analysis.flag_questions import (
-    TYPICAL, critical_note, outside_words, own_goal, question_for_flag, range_text, unmarked_outside,
+    TYPICAL, critical_note, in_order, lab_question, newer_one, outside_words, own_goal, question_for_flag, range_text,
+    unmarked_outside,
 )
 from src.models import (
     AlertSeverity,
@@ -44,10 +45,9 @@ from src.standardization.record_categories import (
     lab_has_result,
     lab_result_text,
     lab_result_token,
-    lab_test_key,
     mark_text,
     marked_critical,
-    newest_results,
+    misdated,
     number_text,
     plain_number,
     procedure_outcome,
@@ -405,18 +405,16 @@ class ReportBuilder:
         # Newest first, as on the Labs page: on one day an entry's own result
         # comes before one listed with procedures, and undated entries come last.
         newest_first = sorted(timeline.labs, key=lambda l: l.test_date or date.min, reverse=True)
-        lab_groups: dict[str, list] = {lab_test_key(lab): [] for lab in timeline.labs}
-        for lab in newest_first:
-            lab_groups[lab_test_key(lab)].append(lab)
 
         # A test is flagged by an entry with a result: one listed without a
         # result never stands in for it.
         entries = timeline.model_dump(mode="json")
         words = outside_words(entries)
         beside = {id(lab): words.get(id(entry), "") for entry, lab in zip(entries["labs"], timeline.labs)}
+        as_read = {id(entry): lab for entry, lab in zip(entries["labs"], timeline.labs)}
         flagged_labs = []
-        for group in lab_groups.values():
-            resulted = newest_results(group)
+        for results in in_order(entries).to_judge():
+            resulted = [as_read[id(entry)] for entry in results]
             marked = [l for l in resulted if self._is_flagged(l)]
             if marked:
                 flagged_labs.append((marked[0], resulted))
@@ -439,6 +437,7 @@ class ReportBuilder:
                 latest = resulted[0]
                 if urgent := critical_note(latest):
                     self._doc.add_paragraph().add_run(f"    {urgent}").bold = True
+                    self._ask(lab_question(latest.model_dump(mode="json"), entries))
                 if latest is not flagged:
                     label = self._flag_label(latest, beside)
                     self._doc.add_paragraph(
@@ -452,21 +451,25 @@ class ReportBuilder:
                     self._doc.add_paragraph(f"    Trend: {trend}")
             if typical:
                 self._doc.add_paragraph(TYPICAL)
-            self._ask("Does this result need a closer look, and what could be behind it?" if len(flagged_labs) == 1 else
-                      "Which of these results need a closer look, and what could be behind them?")
+            asked = sum(1 for _, resulted in flagged_labs if critical_note(resulted[0]))
+            if asked < len(flagged_labs):
+                self._ask("Does this result need a closer look, and what could be behind it?" if len(flagged_labs) == 1 else
+                          f"Which of {'the other' if asked else 'these'} results need a closer look, and what could be behind them?")
 
         if unmarked := unmarked_outside(entries):
             self._doc.add_heading("Not Marked in the Records, but Outside a Range", level=2)
-            as_read = {id(entry): lab for entry, lab in zip(entries["labs"], timeline.labs)}
             for entry in unmarked:
                 lab = as_read[id(entry["results"][0])]
                 held = entry["of"] if entry["goal"] else f"{'the typical' if entry['typical'] else 'its reference'} range, {entry['range']}"
                 p = self._doc.add_paragraph()
                 p.add_run(f"{lab.name}: ").bold = True
-                p.add_run(f"{lab_result_text(lab)} on {self._lab_date(lab)} ({entry['side']} {held})"
+                marked = f", marked {entry['mark']}" if entry["mark"] else ""
+                p.add_run(f"{lab_result_text(lab)} on {self._lab_date(lab)} ({entry['side']} {held}{marked})"
                           f"  [{self._format_provenance(lab.provenance)}]")
                 if entry["goal"]:
                     self._doc.add_paragraph(f"    {entry['goal']['says']}")
+                if entry["later"]:
+                    self._doc.add_paragraph(f"   {newer_one(entry)}")
             if any(entry["typical"] for entry in unmarked):
                 self._doc.add_paragraph(TYPICAL)
             self._ask("Nothing in my records marks this result. Does it need a closer look?" if len(unmarked) == 1 else
@@ -552,7 +555,7 @@ class ReportBuilder:
         An outcome copied from a procedure list never carried a flag, so no
         claim is made about one.
         """
-        return (mark_text(lab) or beside.get(id(lab))
+        return (beside.get(id(lab)) or mark_text(lab)
                 or ("Not flagged" if lab_has_result(lab, include_outcome=False) else ""))
 
     @staticmethod
@@ -567,7 +570,7 @@ class ReportBuilder:
 
     @staticmethod
     def _lab_date(lab) -> str:
-        return str(lab.test_date) if lab.test_date else "date not recorded"
+        return f"{lab.test_date}" + ", a date that can't be right" * misdated(lab) if lab.test_date else "date not recorded"
 
     @staticmethod
     def _lab_trend(resulted) -> str:

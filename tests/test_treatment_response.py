@@ -82,10 +82,12 @@ def test_without_a_range_nothing_is_said_about_the_direction():
 def test_a_missing_before_or_after_is_named_once_for_all_tests():
     after = _about([METFORMIN], [_lab("HbA1c", 8.2, "2025-12-01"), _lab("Glucose", 156, "2025-12-01", "mg/dL", 70, 100)])["Metformin"]
     assert after["tests"] == []
-    assert after["alone"] == ("Glucose 156 mg/dL (Dec 1, 2025) and HbA1c 8.2 % (Dec 1, 2025). "
+    assert after["alone"] == ("Glucose 156 mg/dL (Dec 1, 2025), above the typical range; HbA1c 8.2 % (Dec 1, 2025), above the typical range. "
                               "The records hold no result from before Apr 1, 2025 to compare with.")
+    inside = _about([METFORMIN], [_lab("HbA1c", 5.2, "2025-12-01"), _lab("Glucose", 90, "2025-12-01", "mg/dL", 70, 100)])["Metformin"]
+    assert inside["alone"].startswith("Glucose 90 mg/dL (Dec 1, 2025) and HbA1c 5.2 % (Dec 1, 2025). The records hold no result")
     before = _about([METFORMIN], [_lab("HbA1c", 9.1, "2025-03-01")])["Metformin"]
-    assert before["tests"][0]["text"] == "9.1 % (Mar 1, 2025) before. The records hold no result since then."
+    assert before["tests"][0]["text"] == "9.1 % (Mar 1, 2025) before, above the typical range. The records hold no result since then."
 
 
 def test_a_medicine_without_a_start_has_no_before():
@@ -95,7 +97,7 @@ def test_a_medicine_without_a_start_has_no_before():
     assert (found["medicines"], found["undated"], found["nothing"]) == ([], ["Glipizide 5mg"], [])
     row = _about([_med("Metformin")], [*sugar, _egfr(78, "2025-12-01")])["Metformin"]
     assert row["since"] == "The records don't say since when it's taken." and row["tests"] == [] and row["alone"] == ""
-    assert row["kidneys"] == "Its dose depends on the kidneys. eGFR: 78 mL/min (Dec 1, 2025)."
+    assert row["kidneys"] == "Its dose depends on the kidneys. eGFR: 78 mL/min (Dec 1, 2025), below its range."
 
 
 def test_a_changed_dose_is_compared_with_the_time_before_the_change():
@@ -146,7 +148,7 @@ def test_a_medicine_isnt_blamed_for_kidney_values_it_doesnt_change(name):
     assert not {"creatinine", "egfr"} & MED_LAB_EFFECTS.get(name, set())
     row = _about([_med(name.title(), "2024-01-15", dose="300mg")], [_egfr(92, "2024-01-01"), _egfr(78, "2025-12-01")])[name.title()]
     assert row["tests"] == []
-    assert row["kidneys"] == "Its dose depends on the kidneys. eGFR: 92 mL/min (Jan 1, 2024) before, 78 mL/min (Dec 1, 2025) now."
+    assert row["kidneys"] == "Its dose depends on the kidneys. eGFR: 92 mL/min (Jan 1, 2024) before, 78 mL/min (Dec 1, 2025) now, below its range."
     assert row["question"] == f"My eGFR went from 92 to 78 mL/min. Is {name.title()} 300mg still the right dose for me?"
 
 
@@ -175,14 +177,15 @@ def test_a_kidney_value_printed_as_more_than_sixty_is_not_overlooked():
     # An eGFR in words doesn't hide a creatinine that is marked.
     creatinine = _lab("Creatinine", 1.4, "2025-11-20", unit="mg/dL", low=0.6, high=1.3, flag="High")
     row = _about([_med("Gabapentin", "2024-01-15", dose="300mg")], [printed, creatinine])["Gabapentin"]
-    assert row["kidneys"] == ("Its dose depends on the kidneys. eGFR: >60 mL/min (Nov 20, 2025). Creatinine: 1.4 mg/dL (Nov 20, 2025).")
+    assert row["kidneys"] == ("Its dose depends on the kidneys. eGFR: >60 mL/min (Nov 20, 2025). "
+                              "Creatinine: 1.4 mg/dL (Nov 20, 2025), above its range.")
     assert row["question"] == ("My Creatinine was 1.4 mg/dL (Nov 20, 2025), above its range. "
                                "Is Gabapentin 300mg still the right dose for me?")
 
 
 def test_a_first_result_after_the_start_is_not_called_before():
     row = _about([_med("Gabapentin", "2024-01-15")], [_egfr(98, "2024-06-01"), _egfr(82, "2025-12-01")])["Gabapentin"]
-    assert row["kidneys"] == ("Its dose depends on the kidneys. eGFR: 98 mL/min (Jun 1, 2024) first, 82 mL/min (Dec 1, 2025) now. "
+    assert row["kidneys"] == ("Its dose depends on the kidneys. eGFR: 98 mL/min (Jun 1, 2024) first, 82 mL/min (Dec 1, 2025) now, below its range. "
                               "The records hold none from before you started it.")
     assert "went from 98 to 82" in row["question"]
 

@@ -26,7 +26,8 @@ var Trajectories = {
     _inShort: function(t) {
         var way = { rising: "\u2191 rising", falling: "\u2193 falling", stable: "\u2192 hardly changed",
             varying: "\u2195 up and down" }[t.trend.direction];
-        return way + ", now " + t.newest + (t.off || (t.warnings.length ? ", moving toward the end of its range" : ""));
+        return way + ", now " + t.newest + (t.off ||
+            (t.warnings.length ? ", moving toward the end of " + (t.typical_range ? "the typical" : "its") + " range" : ""));
     },
 
     /** Escape HTML entities for safe text insertion. */

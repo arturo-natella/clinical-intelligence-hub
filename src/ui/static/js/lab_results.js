@@ -121,7 +121,7 @@ var LabResults = {
     _CRITICAL_FLAGS: {
         "hh": "CRITICAL HIGH", "critical high": "CRITICAL HIGH", "high critical": "CRITICAL HIGH",
         "ll": "CRITICAL LOW", "critical low": "CRITICAL LOW", "low critical": "CRITICAL LOW",
-        "c": "CRITICAL", "crit": "CRITICAL", "critical": "CRITICAL", "aa": "CRITICALLY ABNORMAL"
+        "crit": "CRITICAL", "critical": "CRITICAL", "aa": "CRITICALLY ABNORMAL"
     },
     _BLANK_TEXTS: ["null", "na", "n a", "not applicable", "unknown", "tbd"],
 
@@ -310,7 +310,8 @@ var LabResults = {
         return day.slice(0, 10) > today ? "" : day;
     },
 
-    // Entries sorted newest first; the newest with a result, else the newest.
+    // The one the server calls the newest: it knows the medicines, and whose range stands in for a missing one.
+    // Without its word, entries sorted newest first: the newest with a result, else the newest.
     // On one day an entry's own result comes before one listed with
     // procedures, one marked critical before any other, a flagged one before an
     // unflagged one, and one outside its range before one inside it.
@@ -318,6 +319,10 @@ var LabResults = {
         var best = null, bestRank = -1;
         for (var i = 0; i < entries.length; i++) {
             var lab = entries[i];
+            if (lab.newest) return lab;
+        }
+        for (i = 0; i < entries.length; i++) {
+            lab = entries[i];
             if (!LabResults.hasResult(lab)) continue;
             if (best && LabResults.resultDay(lab) !== LabResults.resultDay(best)) break;
             var number = LabResults.trendNumber(lab), flag = LabResults.labFlag(lab);
@@ -364,8 +369,8 @@ var LabResults = {
         return shown;
     },
 
-    // Whether the record marks a result as critical, however the lab writes it:
-    // "HH", "C", "Panic low".
+    // Whether the record marks a result as critical: "HH", "Critical", "Panic low". The server writes out the
+    // other ways labs have, like "CL" and "Alert high", and leaves a "C" that means something else.
     isCritical: function(flag) {
         return LabResults.isFlagged(flag) && /\b(critical|critically|panic)\b/i.test(LabResults.flagText(flag, false))
             && !/\b(not|non)\b/i.test(flag);
