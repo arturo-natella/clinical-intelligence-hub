@@ -10,7 +10,7 @@ Then an entry without a rating counted as moderate, two entries made a symptom
 import json
 import shutil
 import subprocess
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
@@ -113,6 +113,26 @@ def test_recent_entries_are_counted_by_strength():
     assert said("high") == "1 entry, strong"
     assert said("mid", "high", "mid") == "3 entries: 1 strong, 2 moderate"
     assert said("low", None) == "2 entries: 1 mild, 1 without a rating"
+
+
+@pytest.mark.parametrize("days_ago, recent", [(0, True), (27, True), (28, False), (29, False), (-400, False)])
+def test_all_pages_mean_the_same_four_weeks(days_ago, recent):
+    """"1 entry in the last 30 days" and "none in the last 4 weeks", about one entry on one page."""
+    from src.analysis.symptom_monitor import SymptomPatternMonitor
+
+    symptoms = [_symptom(((date.today() - timedelta(days=days_ago)).isoformat(), None, "mid"))]
+    prep = VisitPrepGenerator()
+    assert bool(prep._recent_symptoms({"symptoms": symptoms})) is recent
+    assert prep._symptom_patterns({"symptoms": symptoms})[0]["last_four_weeks"] == ("1 entry" if recent else "none logged")
+    assert SymptomPatternMonitor().analyze(symptoms)["per_symptom"][0]["lately"] == int(recent)
+
+
+def test_an_arrow_beside_a_result_says_what_it_compares():
+    """HbA1c 9.4, 9.1, 8.5, 7.8, 8.2: "Trend ↑" in Visit Prep, "falling" on the page of trends."""
+    root = Path(__file__).parent.parent / "src"
+    for page in ("ui/static/app.js", "analysis/visit_prep.py"):
+        text = (root / page).read_text(encoding="utf-8")
+        assert '"Since last time"' in text and '"Trend"' not in text and "Last 30 Days" not in text, page
 
 
 def test_the_strongest_recent_symptom_comes_first():

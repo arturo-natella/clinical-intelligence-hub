@@ -3615,7 +3615,7 @@ var App = {
         var labs = data.flagged_labs || [];
         if (labs.length > 0) {
             container.appendChild(
-                self._vpTable("Flagged Lab Results", ["Test", "Value", "Flag", "Trend", "Date"],
+                self._vpTable("Flagged Lab Results", ["Test", "Value", "Flag", "Since last time", "Date"],
                     labs.map(function(l) { return [l.name, l.result || LabResults.resultText(l, true), App._normalizedFlagLabel(l.flag), l.trend, formatDate(l.test_date)]; }))
             );
         }
@@ -3668,7 +3668,7 @@ var App = {
         var card = document.createElement("div");
         card.className = "visit-prep-section";
         var t = document.createElement("h3");
-        t.textContent = "Recent Symptoms (Last 30 Days)";
+        t.textContent = "Recent Symptoms (Last 4 Weeks)";
         card.appendChild(t);
         for (var i = 0; i < symptoms.length; i++) {
             var s = symptoms[i];

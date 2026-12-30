@@ -88,20 +88,21 @@ class VisitPrepGenerator:
 
     # ── Section 2: Recent Symptoms ───────────────────────
 
-    def _recent_symptoms(self, timeline: dict, days: int = 30) -> list:
-        """Symptoms from the last N days with the strength of their entries, the strongest first."""
+    @staticmethod
+    def _of_the_last_four_weeks(episode: dict) -> bool:
+        """The same four weeks as on the symptoms page (symptom_monitor)."""
+        today, day = date.today(), str(episode.get("episode_date") or episode.get("date_logged") or "")[:10]
+        return (today - timedelta(days=28)).isoformat() < day <= today.isoformat()
+
+    def _recent_symptoms(self, timeline: dict) -> list:
+        """Symptoms of the last four weeks with the strength of their entries, the strongest first."""
         symptoms = timeline.get("symptoms", [])
-        cutoff = (date.today() - timedelta(days=days)).isoformat()
         result = []
 
         strengths = ("high", "strong"), ("mid", "moderate"), ("low", "mild"), (None, "without a rating")
 
         for sym in symptoms:
-            recent_episodes = []
-            for ep in sym.get("episodes", []):
-                ep_date = ep.get("episode_date") or ep.get("date_logged", "")
-                if isinstance(ep_date, str) and ep_date >= cutoff:
-                    recent_episodes.append(ep)
+            recent_episodes = [ep for ep in sym.get("episodes", []) if self._of_the_last_four_weeks(ep)]
 
             if recent_episodes:
                 rated = Counter(ep.get("intensity") if ep.get("intensity") in STRENGTHS else None
@@ -309,8 +310,7 @@ class VisitPrepGenerator:
                 continue
 
             # Counted, not turned into a rate: one entry is no "0.2 a week"
-            four_weeks_ago = (date.today() - timedelta(days=28)).isoformat()
-            recent = len([e for e in episodes if (e.get("episode_date") or "") >= four_weeks_ago])
+            recent = sum(map(self._of_the_last_four_weeks, episodes))
 
             # Time-of-day clustering
             tod_counts = {}
@@ -415,7 +415,7 @@ class VisitPrepGenerator:
         # Section 2: Recent Symptoms
         symptoms = sections.get("recent_symptoms", [])
         if symptoms:
-            doc.add_heading("Recent Symptoms (Last 30 Days)", level=1)
+            doc.add_heading("Recent Symptoms (Last 4 Weeks)", level=1)
             for sym in symptoms:
                 p = doc.add_paragraph()
                 run = p.add_run(
@@ -438,7 +438,7 @@ class VisitPrepGenerator:
             hdr[0].text = "Test"
             hdr[1].text = "Value"
             hdr[2].text = "Flag"
-            hdr[3].text = "Trend"
+            hdr[3].text = "Since last time"
             hdr[4].text = "Date"
             for lab in flagged:
                 row = table.add_row().cells
