@@ -205,6 +205,27 @@ here. Arturo approved the design above; he has not reviewed these.
   plain number ("<0.3"), with their range when one is stored.
 - A run of results ("Four results in a row") ends at a day measured in another unit.
 
+**Results the records mark as critical (added 2026-12-30, Arturo: "Fix it")**
+
+- The sheet opens with "Marked critical in the records" whenever the records mark a result
+  critical. A listed test whose newest result is marked critical moves there with its measured
+  values, its mark and its day: "Potassium: 7.6 (marked Critical) → 7, range 3.5 to 5.1 mmol/L.
+  Marked Critical in the records. Result dated December 1, 2026. Three results in a row, each
+  lower: 8, 7.6, 7." It stands in no other section.
+- The section also holds every result the rest of Visit Prep gives its "call your doctor today"
+  note: the newest result of a test, marked critical, from the last year or with no known day,
+  even when it is older than the starting day. One test gives the same records to the sheet and
+  to the printout and compares them.
+- Under the section stands that note, word for word as on the other pages, and drawn like it:
+  bold and red on screen, bold with "⚠" in Word. A section whose critical results are all older
+  than a year has no note.
+- An earlier value the records mark critical says so beside it ("7.5 (marked Critical) → 5.4")
+  and stays in its section. So does a critical value under "Also that day".
+- An INR of somebody on warfarin prints in that section without the range for people who do not
+  take it. INR lines elsewhere on the sheet are not changed.
+- Not marked: the values inside "Three results in a row", and a critical value of an earlier day
+  when another value of that day is shown.
+
 **Medicines**
 
 - The fixed line "Changes of dose are not recorded" was no longer true: the records now keep each
@@ -278,6 +299,10 @@ The reviews found these. Each prints only for a particular shape of record, and 
 sample patient. The four that could print a false sentence about medicines or about an earlier
 result were fixed on 2026-12-30, at Arturo's word ("Fix the four"), and are described above.
 
+- One result stored twice on a day, once without its unit and marked Critical and once with its
+  unit and another mark: as the newest result, its line keeps the mark and the note but loses the
+  range and the earlier value; as the earlier value, it loses its mark. No critical result that
+  the printout notes is hidden.
 - A medicine marked discontinued whose only stop day is still to come (a record that contradicts
   itself) leaves "No medicine started or stopped since <day>" standing. It needs a sentence of
   its own.
