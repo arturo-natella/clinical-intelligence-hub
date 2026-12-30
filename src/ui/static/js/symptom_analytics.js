@@ -406,16 +406,13 @@ var SymptomAnalytics = {
     // ── Trigger Chart ───────────────────────────────────
 
     _renderTriggerChart: function(parent) {
-        // "None identified" and "unknown" say that there was no trigger
-        var triggers = (this._data.trigger_analysis || []).filter(function(t) {
-            return !/^(none|no|unknown|unclear|n\/?a|not sure)\b/i.test(t.trigger);
-        });
+        var triggers = this._data.trigger_analysis || [];
         if (triggers.length === 0) return;
 
         var card = this._makeCard("Top Triggers", parent);
         var sub = document.createElement("div");
         sub.style.cssText = "font-size:13px; color:var(--text-muted); margin-bottom:16px;";
-        sub.textContent = "Most frequently reported triggers across all episodes";
+        sub.textContent = "What you noted as a trigger, across all entries";
         card.appendChild(sub);
 
         var maxCount = triggers[0] ? triggers[0].count : 1;

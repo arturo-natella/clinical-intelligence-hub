@@ -396,7 +396,7 @@ class SymptomAnalytics:
     # ── 5. Trigger Analysis ───────────────────────────────────
 
     def _trigger_analysis(self, symptoms: list) -> list:
-        """Most common triggers across all episodes, ranked by frequency."""
+        """What was noted as a trigger, the most often noted first. "None identified" is no trigger."""
         trigger_counts = Counter()
 
         for s in symptoms:
@@ -407,7 +407,7 @@ class SymptomAnalytics:
                     parts = re.split(r'[,;]|\band\b', triggers)
                     for part in parts:
                         clean = part.strip().lower()
-                        if clean and len(clean) > 2:
+                        if len(clean) > 2 and not re.match(r"(none|no|unknown|unclear|n/a|not sure)\b", clean):
                             trigger_counts[clean] += 1
 
         return [

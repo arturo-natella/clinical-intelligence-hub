@@ -121,3 +121,11 @@ def test_the_strongest_recent_symptom_comes_first():
                 for name, levels in (("Mild twice", ("low", "low")), ("Unrated", (None,)), ("Strong once", ("mid", "high")))]
     order = [row["name"] for row in VisitPrepGenerator()._recent_symptoms({"symptoms": symptoms})]
     assert order == ["Strong once", "Mild twice", "Unrated"]
+
+
+def test_no_trigger_is_not_listed_as_a_trigger():
+    """The History dialog listed "none identified" beside the triggers somebody had noted."""
+    symptom = {"symptom_name": "Tingling", "episodes": [
+        {"triggers": said} for said in ("None identified", "Unknown", "n/a", "Not sure", "Spicy food, late meal", "late meal", "Noise", None)]}
+    found = SymptomAnalytics()._trigger_analysis([symptom])
+    assert found == [{"trigger": "late meal", "count": 2}, {"trigger": "spicy food", "count": 1}, {"trigger": "noise", "count": 1}]

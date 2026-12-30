@@ -1383,7 +1383,7 @@ var Symptoms = {
         if (triggers.length) {
             var trigTitle = document.createElement("div");
             trigTitle.style.cssText = "font-size:13px; font-weight:600; color:var(--text-secondary); margin-bottom:6px;";
-            trigTitle.textContent = "Most-noted triggers";
+            trigTitle.textContent = "Triggers you noted";
             container.appendChild(trigTitle);
             var trigList = document.createElement("div");
             trigList.style.cssText = "margin-bottom:18px; font-size:14px; color:var(--text-primary);";
