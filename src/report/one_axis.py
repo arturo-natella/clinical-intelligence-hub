@@ -328,6 +328,11 @@ def _same_symptom(one, other) -> bool:
     return _within(*both)
 
 
+def _linked(name) -> str:
+    """The medicine an entry was linked to, by the name the lists share: "Zestril" is lisinopril."""
+    return generic_name(_key(name)) or _key(name)
+
+
 def _known(med, table):
     """The table's entry for this medicine, under any name the records use for it."""
     return next((table[key] for key in table if any(_within(name, key) for name in med["known_as"])), None)
@@ -362,7 +367,7 @@ def _symptoms(entries, medicines, today) -> list:
             if not name or not day or day > today:
                 continue
             if linked:
-                linked = next((med["name"] for med in medicines if _key(linked) in med["known_as"]), linked)
+                linked = next((med["name"] for med in medicines if _linked(linked) in med["known_as"]), linked)
             row = rows.setdefault((name.lower(), linked.lower()), {"name": name, "medicine": linked, "entries": []})
             row["entries"].append((day, str(episode.get("intensity") or "").lower(),
                                    str(episode.get("description") or "").strip()))

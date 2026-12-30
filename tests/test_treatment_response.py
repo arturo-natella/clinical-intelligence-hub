@@ -161,6 +161,26 @@ def test_a_missing_kidney_value_is_worth_asking_for():
     assert "kidney" in row["question"] and row["question"].endswith("?")
 
 
+def test_a_kidney_value_printed_as_more_than_sixty_is_not_overlooked():
+    """Many labs print an eGFR of 60 and more as ">60": the page said "The records hold no eGFR or creatinine"."""
+    printed = {**_egfr(None, "2025-11-20"), "value_text": ">60"}
+    row = _about([_med("Gabapentin", "2024-01-15")], [printed])["Gabapentin"]
+    assert row["kidneys"] == "Its dose depends on the kidneys. eGFR: >60 mL/min (Nov 20, 2025)." and row["question"] == ""
+    # Beside older numbers, the newest result is the one that counts.
+    row = _about([_med("Gabapentin", "2024-01-15")], [_egfr(98, "2024-01-01"), _egfr(82, "2024-06-01"), printed])["Gabapentin"]
+    assert row["kidneys"].endswith("eGFR: >60 mL/min (Nov 20, 2025).") and row["question"] == ""
+    low = {**_egfr(None, "2025-11-20"), "value_text": "<15", "flag": "Low"}
+    asked = _about([_med("Gabapentin", "2024-01-15", dose="300mg")], [low])["Gabapentin"]["question"]
+    assert asked == "My eGFR is <15 mL/min, which the lab marked. Is Gabapentin 300mg still the right dose for me?"
+
+
+def test_a_first_result_after_the_start_is_not_called_before():
+    row = _about([_med("Gabapentin", "2024-01-15")], [_egfr(98, "2024-06-01"), _egfr(82, "2025-12-01")])["Gabapentin"]
+    assert row["kidneys"] == ("Its dose depends on the kidneys. eGFR: 98 mL/min (Jun 1, 2024) first, 82 mL/min (Dec 1, 2025) now. "
+                              "The records hold none from before you started it.")
+    assert "went from 98 to 82" in row["question"]
+
+
 # ── What the person logged ────────────────────────────────────
 
 ACHES = _log("Muscle aches", ("2024-08-02", "low", "Legs feel heavy", None), ("2025-08-30", "high", "Can't do stairs like I used to", None),
@@ -193,6 +213,39 @@ def test_a_note_that_names_the_medicine_is_told_although_nobody_linked_it():
     assert row["Metoprolol Succinate"]["felt"] == [{"name": "Dizziness on standing", "text":
         "your note names it: Dec 11, 2025, moderate. “Lightheaded, had to grab wall. possible orthostatic from metoprolol”"}]
     assert "Lisinopril" not in row
+
+
+@pytest.mark.parametrize("on_the_list, linked", [("Lisinopril", "Zestril"), ("Zestril 20 mg", "Lisinopril"), ("Zestril", "zestril")])
+def test_a_link_counts_under_either_name_of_the_medicine(on_the_list, linked):
+    row = _about([_med(on_the_list, "2024-01-15")], symptoms=[_log("Dizziness", ("2025-10-03", "mid", "", None), medicine=linked)])
+    assert [felt["name"] for felt in row[ui_name(on_the_list)]["felt"]] == ["Dizziness"]
+
+
+def ui_name(name):
+    return re.sub(r" \d.*", "", name)
+
+
+def test_a_link_to_a_medicine_that_is_not_on_the_list_is_named():
+    timeline = {"medications": [METFORMIN], "symptoms": [
+        _log("Dizziness", ("2025-10-03", "mid", "", None), ("2025-10-10", "high", "", None), medicine="Prednisone 10 mg")]}
+    assert compare(timeline, TODAY)["not_listed"] == ["“Dizziness” to Prednisone"]
+
+
+@pytest.mark.parametrize("medicine, note", [
+    ("Regular Insulin", "Not my regular self"), ("Allergy Relief", "Worse in allergy season"),
+    ("Children's Aspirin", "After the children's school play"), ("Vitamin D3", "Took a vitamin"),
+])
+def test_an_everyday_word_names_no_medicine(medicine, note):
+    assert medicine not in _about([_med(medicine, "2024-01-15")], symptoms=[_log("Tired", ("2025-10-03", "mid", note, None))])
+
+
+@pytest.mark.parametrize("medicine, note", [
+    ("Regular Insulin", "Right after my insulin"), ("Children's Aspirin", "Took aspirin before"), ("Warfarin", "Forgot the Coumadin"),
+    ("Coumadin", "Forgot the warfarin"), ("Insulin Glargine", "After insulin adjustment"), ("Diclofenac Gel", "Used diclofenac gel"),
+])
+def test_a_note_names_a_medicine_the_way_people_write_it(medicine, note):
+    row = _about([_med(medicine, "2024-01-15")], symptoms=[_log("Tired", ("2025-10-03", "mid", note, None))])
+    assert row[medicine]["felt"][0]["text"].startswith("your note names it: ")
 
 
 def test_an_entry_nobody_connected_with_the_medicine_isnt_counted_against_it():

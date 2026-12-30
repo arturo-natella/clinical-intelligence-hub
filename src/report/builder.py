@@ -575,7 +575,7 @@ class ReportBuilder:
         except Exception as e:
             logger.warning("Medicine comparison failed for report (error_type=%s)", type(e).__name__)
             return
-        if not found["medicines"]:
+        if not found["medicines"] and not found["not_listed"]:
             return
 
         self._doc.add_heading("4b. Your Medicines, Before and Now", level=1)
@@ -596,7 +596,8 @@ class ReportBuilder:
             if row["question"]:
                 self._ask(row["question"])
         for said, names in (("The records don't say since when these are taken, so there is no before and now", found["undated"]),
-                            ("No result or entry to set beside", found["nothing"])):
+                            ("No result or entry to set beside", found["nothing"]),
+                            ("You linked these to a medicine that isn't on your list of medicines", found["not_listed"])):
             if names:
                 self._doc.add_paragraph(f"{said}: {', '.join(names)}.")
 

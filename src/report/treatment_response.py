@@ -13,18 +13,22 @@ import re
 from datetime import date, timedelta
 
 from src.analysis.side_effect_scorer import COMMON_SIDE_EFFECTS
+from src.analysis.flag_questions import lab_name
 from src.report.lab_charts import measured_on, series
 from src.report.one_axis import (
-    _STRENGTH, _acts_on, _count, _day, _full, _key, _known, _listing, _off, _same_symptom, _side, _span, _unit, _when,
-    _words, dosed_by_kidneys, is_kidney_value, medicines_of,
+    _STRENGTH, _acts_on, _count, _day, _full, _key, _known, _linked, _listing, _off, _plain, _same_symptom, _side, _span,
+    _unit, _when, _words, dosed_by_kidneys, is_kidney_value, medicines_of,
 )
-from src.standardization.record_categories import matches_test, number_text
+from src.standardization.record_categories import (
+    is_flagged, lab_flag, lab_has_result, lab_result_text, matches_test, number_text, plain_number,
+)
+from src.standardization.rxnorm_db import generic_name
 
 ABOUT = ("For each medicine you take: the results of the tests it acts on, before you started it or before its "
          "last change of dose, and now, and what you logged with it. That things happen at the same time doesn't "
          "mean one led to the other. What it means is a question for your doctor.")
 _LATELY = timedelta(days=183)
-_COMMON = {"vitamin", "calcium", "sodium", "potassium"}  # first words that many products share
+_SUBSTANCES = {"insulin", "magnesium"}  # the list of medicines has them only with a second word
 _PUBLIC = ("source_file", "source_page", "date_extracted", "extraction_model", "confidence")
 
 
@@ -95,22 +99,40 @@ def _source(item, med) -> str:
     return "; ".join(dict.fromkeys(pages))
 
 
-def _kidneys(med, label, courses) -> tuple:
+def _in_words(labs, since):
+    """(test, result, day, worth a question) of the newest kidney value that isn't a plain number, like ">60", or None."""
+    rows = [(measured_on(lab), matches_test(lab, "egfr"), lab_name(lab), lab_result_text(lab), is_flagged(lab_flag(lab)))
+            for lab in labs if is_kidney_value(lab_name(lab)) and plain_number(lab) is None and lab_has_result(lab)]
+    newest = max(rows, key=lambda row: row[:2], default=None)
+    if not newest or newest[0] < since:
+        return None
+    day, egfr, name, words, marked = newest
+    return name, words, day, ", which the lab marked" if marked else "" if egfr and words.startswith("<") else None
+
+
+def _kidneys(med, label, courses, labs) -> tuple:
     """For a medicine dosed by the kidney values: what they are, and a question if they moved or are missing."""
     if not dosed_by_kidneys(med):
         return "", "", ""
     values = [item for item in courses if is_kidney_value(item["name"])]
     item = min(values, key=lambda item: not matches_test({"name": item["name"]}, "egfr"), default=None)
+    if printed := _in_words(labs, item["points"][-1][0] if item else date.min):
+        name, words, day, worth_asking = printed
+        return (f"Its dose depends on the kidneys. {name}: {words} ({_full(day)}).",
+                "" if worth_asking is None else f"My {name} is {words}{worth_asking}. Is {label} still the right dose for me?", "")
     if not item:
         return ("Its dose depends on the kidneys. The records hold no eGFR or creatinine.", "",
                 f"I don't see a kidney value in my records. Should my kidneys be checked for {label}?")
-    before, now = _sides(item, med)[0] or item["points"][0], item["points"][-1]
+    earlier = _sides(item, med)[0]
+    before, now = earlier or item["points"][0], item["points"][-1]
     first, last = before[1], now[1]
     text = f"Its dose depends on the kidneys. {item['name']}: "
     if before == now or not med["periods"]:
         text += f"{_said(item, now)}."
-    else:
+    elif earlier:
         text += f"{_said(item, before)} before, {_said(item, now)} now."
+    else:
+        text += f"{_said(item, before)} first, {_said(item, now)} now. The records hold none from before you started it."
     fell = last <= 0.9 * first if matches_test({"name": item["name"]}, "egfr") else last >= 1.1 * first
     if fell and before != now:
         return text, (f"My {item['name']} went from {number_text(first)} to {number_text(last)}{_unit(item)}. "
@@ -121,12 +143,15 @@ def _kidneys(med, label, courses) -> tuple:
 
 
 def _names(note, med) -> bool:
-    """Whether a note names the medicine: in full, or by its first word as people write it ("metoprolol")."""
-    for name in med["known_as"]:
-        first = name.split()[0] if name else ""
-        if _words(name) in _words(note) or (len(first) > 5 and first not in _COMMON and _words(first) in _words(note)):
-            return True
-    return False
+    """Whether a note names the medicine: in full, or by a word the app's list knows as a medicine.
+
+    "Metoprolol" and "Toprol" both name metoprolol succinate. An everyday word of a product's name
+    doesn't count: "my regular self" isn't Regular Insulin.
+    """
+    said, own = _words(note), {word for name in med["known_as"] for word in _words(name).split()}
+    substances = {generic_name(word) for word in own} - {""} | own & _SUBSTANCES
+    return any(_words(name) in said for name in med["known_as"]) or any(
+        (generic_name(word) or word) in substances | med["known_as"] for word in said.split())
 
 
 def _logged(symptoms, start, end) -> dict:
@@ -139,7 +164,7 @@ def _logged(symptoms, start, end) -> dict:
             if name and day and start <= day <= end:
                 note = ". ".join(str(episode[field]).strip(" .") for field in ("description", "triggers") if episode.get(field))
                 rows.setdefault(name, []).append(
-                    (day, str(episode.get("intensity") or "").lower(), note, _key(episode.get("linked_medication_id"))))
+                    (day, str(episode.get("intensity") or "").lower(), note, _linked(episode.get("linked_medication_id"))))
     return {name: sorted(entries, key=lambda entry: entry[0]) for name, entries in rows.items()}
 
 
@@ -176,7 +201,7 @@ def logged_with(symptoms, names, start, end) -> list:
     A symptom counts when it was linked to one of them, when a note names one, or when it is on the
     app's list of side effects of one. Whatever else came up in those years says nothing about them.
     """
-    medicines, found = [{"name": name, "known_as": {_key(name)}} for name in names], []
+    medicines, found = [{"name": name, "known_as": {_key(name), _linked(name)}} for name in names], []
     for symptom, entries in _logged(symptoms, start, end).items():
         for rank, (why, fits) in enumerate((
                 ("linked by you to", lambda med, entry: entry[3] in med["known_as"]),
@@ -231,7 +256,8 @@ def compare(timeline, today=None) -> dict:
     """
     timeline, today = timeline or {}, today or date.today()
     medicines = medicines_of(timeline, today)
-    courses = series([lab for lab in timeline.get("labs") or [] if (day := measured_on(lab)) and day <= today], 1, medicines)
+    labs = [lab for lab in timeline.get("labs") or [] if (day := measured_on(lab)) and day <= today]
+    courses = series(labs, 1, medicines)
     rows, nothing, undated = [], [], []
     for med in medicines:
         dose = med["periods"][-1][2] if med["periods"] else str(med["record"].get("dosage") or med["record"].get("dose") or "")
@@ -243,7 +269,7 @@ def compare(timeline, today=None) -> dict:
             undated.append(label)
         alone = [item for item in mine if not _sides(item, med)[0]]
         named = _listing([item["name"] + " " + _said(item, item["points"][-1]) for item in alone]) if alone else ""
-        kidneys, moved, missing = _kidneys(med, label, courses) if med["taken"] else ("", "", "")
+        kidneys, moved, missing = _kidneys(med, label, courses, labs) if med["taken"] else ("", "", "")
         if not (felt or mine or kidneys):
             nothing += [label] if med["taken"] and label not in undated else []
             continue
@@ -260,4 +286,8 @@ def compare(timeline, today=None) -> dict:
             "provenance": {key: source[key] for key in _PUBLIC if source.get(key) is not None},
             "confidence": source.get("confidence"),
         })
-    return {"about": ABOUT, "medicines": rows, "undated": undated, "nothing": nothing}
+    listed = {name for med in medicines for name in med["known_as"]}
+    linked = {f"“{_plain(symptom.get('symptom_name') or symptom.get('name'))}” to {_plain(medicine)}": None
+              for symptom in timeline.get("symptoms") or [] for episode in symptom.get("episodes") or []
+              if (medicine := episode.get("linked_medication_id")) and _linked(medicine) not in listed}
+    return {"about": ABOUT, "medicines": rows, "undated": undated, "nothing": nothing, "not_listed": list(linked)}

@@ -940,7 +940,8 @@ var Trajectories = {
             }
         });
         [["The records don't say since when these are taken, so there is no before and now", data.undated],
-         ["No result or entry to set beside", data.nothing]].forEach(function(rest) {
+         ["No result or entry to set beside", data.nothing],
+         ["You linked these to a medicine that isn't on your list of medicines", data.not_listed]].forEach(function(rest) {
             if (rest[1].length) add(panel, "div", "response-item", rest[0] + ": " + rest[1].join(", ") + ".");
         });
     },
