@@ -1,5 +1,8 @@
 from datetime import date
+import io
 import pytest
+from docx import Document
+from docx.oxml.ns import qn
 from src.analysis import since_last_visit as slv
 from src.ui import app as ui
 
@@ -816,3 +819,97 @@ def test_the_sample_patients_first_results_still_read_as_first():
                  "CRP (hs): 3.8, range 0 to 3 mg/L, first result on file.",
                  "Total Cholesterol: 214, range 0 to 200 mg/dL, first result on file."):
         assert line in lines
+
+
+# The Word file and the routes
+
+def _sample_prep(since=None):
+    from src.analysis.visit_prep import VisitPrepGenerator
+    generator = VisitPrepGenerator()
+    generator._generate_narrative = lambda sections: None
+    return generator, generator.generate(ui._build_demo_profile(), since=since)
+
+def _word_lines(path):
+    return [p.text for p in Document(str(path)).paragraphs if p.text.strip()]
+
+def _before_the_page_break(path):
+    """The paragraphs up to the first page break."""
+    before = []
+    for paragraph in Document(str(path)).paragraphs:
+        if any(br.get(qn("w:type")) == "page" for br in paragraph._p.iter(qn("w:br"))):
+            return before
+        before.append(paragraph)
+    raise AssertionError("no page break")
+
+def test_the_word_file_opens_with_the_sheet(tmp_path):
+    generator, sections = _sample_prep("2025-09-01")
+    lines = _word_lines(generator.generate_docx(sections, tmp_path / "prep.docx"))
+    assert lines.index("Since September 1, 2025") < lines.index("Results that moved away from their range") < lines.index("Active Conditions")
+    assert any(line.startswith("● HbA1c: 7.8 → 8.2") for line in lines)
+    assert any(line.startswith("○ Creatinine: 0.9") for line in lines)
+
+def test_the_sheet_prints_marks_sources_and_notes_and_ends_with_a_page_break(tmp_path):
+    from src.report.lab_charts import CONVERSATION_STARTER
+    generator, sections = _sample_prep()
+    sections["front_sheet"] = {
+        "title": "Since September 1, 2025", "subtitle": "The day you chose",
+        "closing": CONVERSATION_STARTER,
+        "sections": [
+            {"heading": "Lines", "note": "A note under them.", "lines": [
+                {"text": "Outside", "mark": "out", "source": "labs.pdf, page 2"},
+                {"text": "Inside", "mark": "in", "source": None},
+                {"text": "Unmarked", "mark": None, "source": None}]},
+            {"heading": "Only a note", "note": "Nothing to list.", "lines": []}]}
+    path = generator.generate_docx(sections, tmp_path / "prep.docx")
+    sheet = _before_the_page_break(path)
+    texts = [p.text for p in sheet if p.text]
+    assert texts[texts.index("Since September 1, 2025"):] == [
+        "Since September 1, 2025", "The day you chose",
+        "Lines", "● Outside  labs.pdf, page 2", "○ Inside", "Unmarked", "A note under them.",
+        "Only a note", "Nothing to list."]
+    assert texts.count(CONVERSATION_STARTER) == 1
+    paragraphs = {p.text: p for p in sheet}
+    assert paragraphs["Since September 1, 2025"].style.name == "Heading 1"
+    assert paragraphs["Lines"].runs[0].bold
+    gray = [paragraphs["The day you chose"].runs[0], paragraphs["A note under them."].runs[0],
+            paragraphs["● Outside  labs.pdf, page 2"].runs[-1]]
+    assert all(str(run.font.color.rgb) == "808080" for run in gray)
+
+@pytest.mark.parametrize("sheet", ["missing", None])
+def test_a_word_file_without_a_sheet_prints_as_before(sheet, tmp_path):
+    generator, sections = _sample_prep()
+    sections.pop("front_sheet")
+    plain = _word_lines(generator.generate_docx(sections, tmp_path / "plain.docx"))
+    if sheet is None:
+        sections.update(front_sheet=None, front_sheet_error=True)
+    path = generator.generate_docx(sections, tmp_path / "prep.docx")
+    assert _word_lines(path) == plain
+    assert not any(line.startswith("Since ") for line in plain)
+    xml = Document(str(path)).element.xml
+    assert xml.index("Active Conditions") < (xml.find('w:type="page"') % len(xml))
+
+def _visit_prep_client(monkeypatch, tmp_path):
+    from src.analysis.visit_prep import VisitPrepGenerator
+    monkeypatch.setattr(ui, "_profile_data", ui._sample_to_open())
+    monkeypatch.setattr(ui, "_passphrase", "only for this test")
+    monkeypatch.setattr(ui, "REPORTS_DIR", tmp_path)
+    monkeypatch.setattr(VisitPrepGenerator, "_generate_narrative", lambda self, sections: None)
+    monkeypatch.setitem(ui.app.config, "TESTING", True)
+    return ui.app.test_client()
+
+def test_the_visit_prep_page_takes_the_day_the_sheet_starts_from(monkeypatch, tmp_path):
+    client = _visit_prep_client(monkeypatch, tmp_path)
+    title = lambda **post: client.post("/api/visit-prep", **post).get_json()["front_sheet"]["title"]
+    suggested = title(json={})
+    assert title(json={"since": "2025-09-01"}) == "Since September 1, 2025" != suggested
+    for since in ("nonsense", 20250901, ["2025-09-01"], None):
+        assert title(json={"since": since}) == suggested
+    assert title() == suggested
+    assert title(json=["2025-09-01"]) == suggested
+
+def test_the_download_builds_the_sheet_from_the_same_day(monkeypatch, tmp_path):
+    client = _visit_prep_client(monkeypatch, tmp_path)
+    answer = client.get("/api/visit-prep/download?since=2025-09-01")
+    assert answer.status_code == 200, answer.get_data(as_text=True)[:200]
+    headings = [p.text for p in Document(io.BytesIO(answer.data)).paragraphs if p.style.name == "Heading 1"]
+    assert headings[0] == "Since September 1, 2025"

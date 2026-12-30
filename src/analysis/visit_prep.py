@@ -548,6 +548,24 @@ class VisitPrepGenerator:
         run.font.color.rgb = RGBColor(128, 128, 128)
         doc.add_paragraph(CONVERSATION_STARTER).alignment = WD_ALIGN_PARAGRAPH.CENTER
 
+        # The front sheet, on its own page(s). Its closing line is the sentence just above,
+        # so it is not printed again.
+        sheet = sections.get("front_sheet")
+        if sheet:
+            gray = RGBColor(128, 128, 128)
+            doc.add_heading(sheet["title"], level=1)
+            doc.add_paragraph().add_run(sheet["subtitle"]).font.color.rgb = gray
+            for section in sheet["sections"]:
+                doc.add_paragraph().add_run(section["heading"]).bold = True
+                for line in section["lines"]:
+                    mark = {"out": "● ", "in": "○ "}.get(line["mark"], "")
+                    p = doc.add_paragraph(mark + line["text"])
+                    if line["source"]:
+                        p.add_run(f"  {line['source']}").font.color.rgb = gray
+                if section["note"]:
+                    doc.add_paragraph().add_run(section["note"]).font.color.rgb = gray
+            doc.add_page_break()
+
         # Narrative (if available)
         narrative = sections.get("narrative")
         if narrative:
