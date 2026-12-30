@@ -18,8 +18,8 @@ def results(name, values, unit="mg/dL", low=None, high=None):
              "test_date": day} for value, day in zip(values, DAYS)]
 
 
-def trend(*labs):
-    found = TrajectoryForecaster().analyze({"clinical_timeline": {"labs": list(labs)}})["trajectories"]
+def trend(*labs, **timeline):
+    found = TrajectoryForecaster().analyze({"clinical_timeline": {"labs": list(labs), **timeline}})["trajectories"]
     return found[0] if found else None
 
 
@@ -90,6 +90,76 @@ def test_a_newest_result_that_went_the_other_way_is_named():
 ])
 def test_only_a_value_inside_its_range_can_be_on_its_way_out(values, low, high, told):
     assert bool(trend(*results("Marker", values, "mg/dL", low, high))["warnings"]) is told
+
+
+MEDICINES = [
+    {"name": "Metformin", "dosage": "1000mg", "start_date": "2020-04-01", "end_date": "2025-06-01", "status": "discontinued"},
+    {"name": "Metformin", "dosage": "500mg", "start_date": "2025-06-01", "status": "active"},
+    {"name": "Glipizide", "dosage": "5mg", "status": "active"},
+    {"name": "Glyburide", "dosage": "5mg", "start_date": "2010-01-01", "end_date": "2012-01-01", "status": "discontinued"},
+    {"name": "Omeprazole", "dosage": "20mg", "start_date": "2021-01-01", "status": "active"},
+]
+LOG = [{"symptom_name": "Nausea", "episodes": [
+    {"episode_date": "2025-07-01", "intensity": "high", "linked_medication_id": "Metformin", "description": "Queasy after breakfast"},
+    {"episode_date": "2025-08-01", "intensity": "low", "linked_medication_id": "Metformin"}]}]
+
+
+def test_a_medicine_is_one_row_with_its_doses():
+    """A lower dose stood there as "Stopped Metformin", "Started Metformin" and an arrow up."""
+    found = trend(*results("HbA1c", (9, 8.5, 8), "%", 4, 5.6), medications=MEDICINES, symptoms=LOG)["medicines"]
+    # Glyburide ended years before the first result, and Omeprazole doesn't act on sugar.
+    assert [(med["name"], med["dose"]) for med in found] == [("Metformin", "500mg"), ("Glipizide", "5mg")]
+    assert found[0]["doses"] == [{"start": "2020-04-01", "end": "2025-06-01", "dose": "1000mg"},
+                                 {"start": "2025-06-01", "end": None, "dose": "500mg"}]
+    assert found[0]["since"] == "At this dose since Jun 2025, before that 1000mg."
+    assert found[1]["doses"] == [] and found[1]["since"] == "The records don't say since when it's taken."
+
+
+def test_a_linked_symptom_is_something_logged_and_not_a_rated_side_effect():
+    """The page called it a side effect and rated it "VERY HIGH" by counting; five years after the start was a point."""
+    found = trend(*results("HbA1c", (9, 8.5, 8), "%", 4, 5.6), medications=MEDICINES, symptoms=LOG)["medicines"]
+    assert found[0]["logged"] == [{"name": "Nausea", "text": (
+        "linked by you: twice, Jul 1, 2025 to Aug 1, 2025, the newest mild. “Queasy after breakfast”")}]
+    assert found[1]["logged"] == []
+    page = (ROOT / "src/ui/static/js/trajectories.js").read_text()
+    for claim in ("side effects", "likelihood", "Side effect", "dose_changes"):
+        assert claim not in page
+
+
+def test_no_medicine_on_the_list_is_said_and_not_left_open():
+    """With only medicines the list doesn't know, all of them stood under the test as if they acted on it."""
+    unknown = trend(*results("HbA1c", (9, 8.5, 8), "%", 4, 5.6), medications=[{"name": "Mystery Pill", "start_date": "2025-01-01"}])
+    assert unknown["medicines"] == []
+    assert unknown["medicine_notes"] == ["The app's list names none of the medicines in your records for this test."]
+    assert trend(*results("HbA1c", (9, 8.5, 8), "%", 4, 5.6))["medicine_notes"] == []
+
+
+def test_a_kidney_value_names_the_medicines_it_decides_about():
+    creatinine = trend(*results("Creatinine", (0.9, 1.0, 1.1), "mg/dL", 0.7, 1.3), medications=MEDICINES)
+    assert creatinine["medicines"] == []
+    assert creatinine["medicine_notes"][-1] == "The right dose of Metformin depends on this value."
+    assert trend(*results("HbA1c", (9, 8.5, 8), "%", 4, 5.6), medications=MEDICINES)["medicine_notes"] == [
+        "That things happen at the same time doesn't mean one led to the other."]
+
+
+def test_what_came_before_a_result_is_told_in_the_same_words():
+    """A change from 1000 to 500 mg was "Stopped Metformin" and "Started Metformin", the result "unexpected (drop, major)"."""
+    from src.analysis.anomaly_investigator import AnomalyInvestigator
+
+    labs = results("HbA1c", (9, 8.5, 8), "%", 4, 5.6)
+    found = AnomalyInvestigator().investigate("2025-06-10", "HbA1c", {"clinical_timeline": {
+        "labs": labs, "medications": MEDICINES, "symptoms": []}})
+    assert [(change["date"], change["detail"]) for change in found["events_by_source"]["medication_changes"]] == [
+        ("2025-06-01", "Metformin changed from 1000mg to 500mg")]
+    summary = found["correlation_summary"]
+    assert summary["discuss_because"] == (
+        "Your HbA1c of 8.5 % on Jun 10, 2025 lies away from the line through your results. In the 90 days before, your records "
+        "and your log hold 1 change of medicine. That it came first doesn't mean that it is the reason.")
+    assert summary["how_to_bring_up"] == (
+        "I noticed that my HbA1c of 8.5 % (Jun 10, 2025) is away from my other results. "
+        "Could anything in the 90 days before have to do with it?")
+    page = (ROOT / "src/ui/static/js/trajectories.js").read_text()
+    assert "Expected ~" not in page and "may explain this result" not in page
 
 
 def _printed(labs, tmp_path):

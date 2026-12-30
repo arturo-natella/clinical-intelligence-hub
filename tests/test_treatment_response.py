@@ -9,8 +9,7 @@ from datetime import date
 
 import pytest
 
-from src.analysis.med_lab_mapping import DOSED_BY_KIDNEYS, MED_LAB_EFFECTS, _find_mapping_key, get_relevant_medications
-from src.analysis.side_effect_scorer import SideEffectScorer
+from src.analysis.med_lab_mapping import DOSED_BY_KIDNEYS, MED_LAB_EFFECTS
 from src.report.treatment_response import compare
 from src.ui import app as ui
 
@@ -242,20 +241,3 @@ def test_nothing_in_the_sample_is_rated_or_blamed_on_a_medicine():
 def test_the_page_says_the_same_as_the_printout(monkeypatch):
     monkeypatch.setattr(ui, "_profile_data", ui._sample_to_open())
     assert ui.app.test_client().get("/api/treatment-response").get_json() == compare(ui._sample_to_open()["clinical_timeline"])
-
-
-# ── Which medicine acts on which test ─────────────────────────
-
-def test_medicines_are_matched_with_the_tests_they_act_on():
-    medications = [_med("Metformin 1000mg"), _med("Atorvastatin 20mg"), _med("UnknownDrug XR")]
-    assert [med["name"] for med in get_relevant_medications("HbA1c", medications)] == ["Metformin 1000mg"]
-    assert [med["name"] for med in get_relevant_medications("LDL", medications)] == ["Atorvastatin 20mg"]
-    assert _find_mapping_key("Metformin 1000mg") == "metformin"
-    assert _find_mapping_key("UnknownDrug XR") is None
-
-
-def test_the_scorer_takes_only_linked_entries():
-    symptoms = [_log("Nausea", ("2025-04-08", "high", "After meals", None), medicine="Metformin"),
-                _log("Headache", ("2025-11-05", "low", "Mild", None))]
-    scored = SideEffectScorer().score_all_linked_episodes(symptoms, [METFORMIN], [])
-    assert {name.lower(): len(entries) for name, entries in scored.items()} == {"metformin": 1}

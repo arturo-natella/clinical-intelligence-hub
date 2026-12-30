@@ -89,7 +89,6 @@ def _relevant_inputs(profile_data: dict, insight_type: str) -> dict:
         return {
             "labs": timeline.get("labs", []),
             "medications": timeline.get("medications", []),
-            "genetics": timeline.get("genetics", []),
             "symptoms": timeline.get("symptoms", []),
         }
     if insight_type == "cross_specialty":
@@ -232,28 +231,7 @@ def _compute_cross_specialty(profile_data: dict) -> dict:
 def _compute_trajectories(profile_data: dict) -> dict:
     from src.analysis.trajectory import TrajectoryForecaster
 
-    result = TrajectoryForecaster().analyze(profile_data)
-
-    try:
-        from src.analysis.side_effect_scorer import SideEffectScorer
-
-        timeline = _timeline(profile_data)
-        scored_by_med = SideEffectScorer().score_all_linked_episodes(
-            timeline.get("symptoms", []),
-            timeline.get("medications", []),
-            timeline.get("genetics", []),
-        )
-        for trajectory in result.get("trajectories", []):
-            for medication in trajectory.get("relevant_medications", []):
-                med_name = medication.get("name", "")
-                medication["side_effects"] = scored_by_med.get(med_name, [])
-    except Exception as exc:
-        logger.warning(
-            "Deep insight side-effect enrichment failed (error_type=%s)",
-            type(exc).__name__,
-        )
-
-    return result
+    return TrajectoryForecaster().analyze(profile_data)
 
 
 _COMPUTERS: dict[str, Callable[[dict], dict]] = {

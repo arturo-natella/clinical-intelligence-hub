@@ -18,7 +18,6 @@ import math
 from datetime import date, timedelta
 from typing import Optional
 
-from src.analysis.med_lab_mapping import get_relevant_medications
 from src.standardization.record_categories import matches_test, number_text, plain_number, unit_key
 
 logger = logging.getLogger("CIH-Trajectory")
@@ -128,6 +127,10 @@ class TrajectoryForecaster:
                         {"date": "2025-01-15", "value": 5.38},
                         {"date": "2027-02-28", "value": 6.5},
                     ],
+                    "medicines": [{"name": "Metformin", "dose": "1000mg", "since": "At this dose since ...",
+                                   "doses": [{"start": "2020-04-01", "end": None, "dose": "1000mg"}],
+                                   "logged": [{"name": "Nausea", "text": "linked by you: twice, ..."}]}],
+                    "medicine_notes": ["That things happen at the same time doesn't mean one led to the other."],
                 },
             ],
             "summary": {
@@ -141,7 +144,6 @@ class TrajectoryForecaster:
         """
         timeline = profile_data.get("clinical_timeline", {})
         labs = timeline.get("labs", [])
-        medications = timeline.get("medications", [])
 
         # Group labs by test name
         grouped = self._group_labs(labs)
@@ -157,6 +159,7 @@ class TrajectoryForecaster:
             )
             anomaly_investigator = None
 
+        medicines = self._medicines(timeline)
         trajectories = []
         rising = 0
         falling = 0
@@ -169,19 +172,7 @@ class TrajectoryForecaster:
 
             trajectory = self._analyze_test(test_key, group)
             if trajectory:
-                # Attach relevant medications for treatment bar display
-                try:
-                    rel_meds = get_relevant_medications(
-                        trajectory["test_name"], medications
-                    )
-                    trajectory["relevant_medications"] = rel_meds
-                except Exception as e:
-                    logger.warning(
-                        "Failed to map medications for one lab trajectory "
-                        "(error_type=%s)",
-                        type(e).__name__,
-                    )
-                    trajectory["relevant_medications"] = []
+                trajectory.update(self._medicines_of(trajectory, medicines))
 
                 # Detect anomalies for this trajectory
                 if anomaly_investigator:
@@ -226,6 +217,37 @@ class TrajectoryForecaster:
         }
 
     # ── Internal Methods ─────────────────────────────────
+
+    @staticmethod
+    def _medicines(timeline: dict) -> list:
+        """Every medicine as the app's chart reads it, beside its row for the page:
+        one row with all its doses, and what the person logged with it."""
+        from src.report.one_axis import _medicines
+        from src.report.treatment_response import _felt, _since
+
+        today = date.today()
+        found, _, loose = _medicines(timeline, today)
+        return [(med, {
+            "name": med["name"],
+            "dose": med["periods"][-1][2] if med["periods"] else str(med["record"].get("dosage") or med["record"].get("dose") or ""),
+            "since": _since(med),
+            "doses": [{"start": start.isoformat(), "end": end and end.isoformat(), "dose": dose}
+                      for start, end, dose in med["periods"]],
+            "logged": [{"name": row[2], "text": row[4]} for row in _felt(timeline.get("symptoms"), med, today)],
+        }) for med in [*found, *loose]]
+
+    @staticmethod
+    def _medicines_of(trajectory: dict, medicines: list) -> dict:
+        """The medicines that act on this test and were taken in its time, and those whose dose it decides about."""
+        from src.report.one_axis import _acts_on, dosed_words
+
+        test, first = trajectory["test_name"], trajectory["data_points"][0]["date"]
+        mine = [row for med, row in medicines if _acts_on(med, test)
+                and not (row["doses"] and row["doses"][-1]["end"] and row["doses"][-1]["end"] < first)]
+        notes = ["That things happen at the same time doesn't mean one led to the other." if mine else
+                 "The app's list names none of the medicines in your records for this test."] if medicines else []
+        dosed = dosed_words([med for med, _ in medicines], test)
+        return {"medicines": mine, "medicine_notes": notes + ([dosed] if dosed else [])}
 
     def _group_labs(self, labs: list) -> dict:
         """Group lab results by test name, keeping only numeric values."""

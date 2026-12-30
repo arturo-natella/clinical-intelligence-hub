@@ -450,8 +450,9 @@ class TestCorrelationSummary:
         assert "discuss_because" in summary
         assert "how_to_bring_up" in summary
         assert "HbA1c" in summary["discuss_because"]
-        assert "doctor" in summary["discuss_because"].lower()
-        assert len(summary["discuss_because"]) > 20
+        assert "2 diagnoses or procedures, 2 changes of medicine and 3 entries in the symptom log" in summary["discuss_because"]
+        assert "doesn't mean that they are the reason" in summary["discuss_because"]
+        assert summary["how_to_bring_up"].endswith("?")
 
     def test_summary_without_events(self, investigator):
         result = investigator.investigate(

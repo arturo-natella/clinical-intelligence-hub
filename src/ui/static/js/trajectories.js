@@ -117,7 +117,7 @@ var Trajectories = {
             }
             if (summary.warnings_count > 0) {
                 var warns = document.createElement("span");
-                warns.className = "traj-summary-badge traj-badge-warn";
+                warns.className = "traj-summary-badge traj-badge-watch";
                 warns.textContent = summary.warnings_count + " moving toward the end of " + (summary.warnings_count > 1 ? "their" : "its") + " range";
                 summaryBar.appendChild(warns);
             }
@@ -458,12 +458,12 @@ var Trajectories = {
                     g.append("line")
                         .attr("x1", xScale(wDate)).attr("x2", xScale(wDate))
                         .attr("y1", 0).attr("y2", height)
-                        .attr("stroke", "#ef4444")
+                        .attr("stroke", "#f0c550")
                         .attr("stroke-width", 1)
                         .attr("stroke-dasharray", "3,3")
                         .attr("stroke-opacity", 0.5);
 
-                    write("\u26a0", xScale(wDate), 12, "middle", "#ef4444");
+                    write("\u26a0", xScale(wDate), 12, "middle", "#f0c550");
                 }
             }
         }
@@ -486,7 +486,7 @@ var Trajectories = {
                     .attr("cy", cy)
                     .attr("r", 8)
                     .attr("fill", "none")
-                    .attr("stroke", anomaly.severity === "major" ? "#ef4444" : "#f97316")
+                    .attr("stroke", "#f97316")
                     .attr("stroke-width", 2)
                     .attr("stroke-opacity", 0.7);
 
@@ -512,7 +512,7 @@ var Trajectories = {
                     .attr("cy", cy)
                     .attr("r", 8)
                     .attr("fill", "none")
-                    .attr("stroke", anomaly.severity === "major" ? "#ef4444" : "#f97316")
+                    .attr("stroke", "#f97316")
                     .attr("stroke-width", 2.5)
                     .attr("cursor", "pointer")
                     .on("click", function() {
@@ -521,7 +521,7 @@ var Trajectories = {
 
                 // What pressing the point does, in words
                 write("What happened here?", Math.min(Math.max(cx, 62), width - 62), cy - 20,
-                    "middle", anomaly.severity === "major" ? "#ff8a7a" : "#fb923c")
+                    "middle", "#fb923c")
                     .attr("class", "anomaly-label")
                     .attr("font-weight", "600")
                     .attr("tabindex", 0)
@@ -568,336 +568,49 @@ var Trajectories = {
             .attr("font-weight", "600")
             .attr("fill", "var(--text-primary)");
 
-        // ── Treatment Bars (Phase 1) ────────────────────────
-        this._renderTreatmentBars(container, trajectory, xScale, margin, width);
+        this._renderMedicines(container, trajectory, xScale, margin);
     },
 
-    /**
-     * Render medication treatment bars below the chart SVG.
-     *
-     * Each medication that affects this lab gets a colored bar spanning
-     * its start_date → end_date, positioned using the chart's xScale.
-     * Dose change ticks and start/stop event lines are overlaid.
-     *
-     * DESIGN: Each medication is in its own .med-group container.
-     * Phase 2 will add a .side-effect-lane child inside each .med-group.
-     */
-    _renderTreatmentBars: function(container, trajectory, xScale, margin, chartWidth) {
-        var meds = trajectory.relevant_medications || [];
-        if (meds.length === 0) return;
+    // The medicines that act on the test, under the dates of the chart: one row each, with its doses
+    // and what was logged with it. The words come from trajectory.py.
+    _renderMedicines: function(container, trajectory, xScale, margin) {
+        if (!trajectory.medicine_notes.length) return;
+        var day = d3.timeParse("%Y-%m-%d");
+        var shown = xScale.domain(), now = Math.min(new Date(), shown[1]);
+        var section = mapPart("div", "traj-treatments-section");
 
-        var parseDate = d3.timeParse("%Y-%m-%d");
-        var xDomain = xScale.domain();  // [Date, Date]
-        var xMin = xDomain[0];
-        var xMax = xDomain[1];
-
-        // Remove any previous treatment section in this container
-        var existing = container.querySelector(".traj-treatments-section");
-        if (existing) existing.parentNode.removeChild(existing);
-
-        // Section container
-        var section = document.createElement("div");
-        section.className = "traj-treatments-section";
-
-        // Section label
-        var label = document.createElement("div");
-        label.className = "traj-treatments-label";
-        label.textContent = "Medicines during this time";
-        section.appendChild(label);
-
-        // Build each medication bar
-        for (var i = 0; i < meds.length; i++) {
-            var med = meds[i];
-            var medGroup = this._buildMedGroup(med, parseDate, xScale, xMin, xMax, margin, chartWidth);
-            if (medGroup) {
-                section.appendChild(medGroup);
-            }
+        if (trajectory.medicines.length) {
+            section.appendChild(mapPart("div", "traj-treatments-label", "Medicines that act on this test, from the app\u2019s own list"));
         }
+        trajectory.medicines.forEach(function(med) {
+            var group = mapPart("div", "med-group");
+            var label = mapPart("div", "med-group-label");
+            label.appendChild(mapPart("strong", "", (med.name + " " + med.dose).trim()));
+            label.appendChild(document.createTextNode(" \u2014 " + med.since));
+            group.appendChild(label);
 
-        // Append to container (after the SVG chart)
-        container.appendChild(section);
-    },
+            var lane = mapPart("div", "dose-lane");
+            med.doses.forEach(function(part) {
+                var from = Math.max(day(part.start), shown[0]), to = Math.min(part.end ? day(part.end) : now, now);
+                if (to <= from) return;
+                var wide = Math.max(xScale(to) - xScale(from) - 2, 3);
+                // A short bar has no room for its dose; the line above says what came before.
+                var bar = mapPart("div", "dose-bar", wide > 9 * part.dose.length + 12 ? part.dose : "");
+                bar.style.left = margin.left + xScale(from) + "px";
+                bar.style.width = wide + "px";
+                lane.appendChild(bar);
+            });
+            if (lane.firstChild) group.appendChild(lane);
 
-    /**
-     * Build a single .med-group for one medication.
-     * Contains: label, treatment-lane with bar + dose ticks, event lines.
-     * Leaves room for an optional .side-effect-lane child (Phase 2).
-     */
-    _buildMedGroup: function(med, parseDate, xScale, xMin, xMax, margin, chartWidth) {
-        var medName = med.name || "Unknown";
-        var color = med.color || "#3b82f6";
-        var startDate = med.start_date ? parseDate(med.start_date) : null;
-        var endDate = med.end_date ? parseDate(med.end_date) : null;
-
-        // If no start date, log and skip
-        if (!startDate) {
-            console.warn("Treatment bar skipped — no start_date for medication:", medName);
-            return null;
-        }
-
-        // Clamp to chart x domain
-        var barStart = startDate < xMin ? xMin : startDate;
-        var barEnd = endDate ? (endDate > xMax ? xMax : endDate) : xMax;
-
-        // If the medication doesn't overlap the chart's time range at all, skip
-        if (barStart >= xMax || barEnd <= xMin) {
-            return null;
-        }
-
-        var leftPx = xScale(barStart);
-        var rightPx = xScale(barEnd);
-        var barWidth = Math.max(rightPx - leftPx, 4); // minimum 4px so it's visible
-
-        // .med-group container (flex column — Phase 2 side effect lane goes below)
-        var group = document.createElement("div");
-        group.className = "med-group";
-
-        // Horizontal row: label + treatment lane
-        var row = document.createElement("div");
-        row.className = "med-group-row";
-
-        // Medication name label
-        var labelEl = document.createElement("div");
-        labelEl.className = "med-group-label";
-        labelEl.textContent = medName + (med.dosage ? " " + med.dosage : "") + ", "
-            + (med.end_date ? formatDate(med.start_date) + " to " + formatDate(med.end_date)
-                : "since " + formatDate(med.start_date));
-        row.appendChild(labelEl);
-
-        // Treatment lane (contains the bar, positioned relative)
-        var lane = document.createElement("div");
-        lane.className = "treatment-lane";
-
-        // The colored bar
-        var bar = document.createElement("div");
-        bar.className = "treatment-bar";
-        bar.style.left = (margin.left + leftPx) + "px";
-        bar.style.width = barWidth + "px";
-        bar.style.backgroundColor = color;
-
-        // Dose change ticks inside bar
-        var doseChanges = med.dose_changes || [];
-        for (var d = 0; d < doseChanges.length; d++) {
-            var dc = doseChanges[d];
-            var dcDate = dc.date ? parseDate(dc.date) : null;
-            if (dcDate && dcDate >= barStart && dcDate <= barEnd) {
-                var tickX = xScale(dcDate) - leftPx;
-
-                var tick = document.createElement("div");
-                tick.className = "dose-tick";
-                tick.style.left = tickX + "px";
-                bar.appendChild(tick);
-
-                // Tick label above
-                var tickLabel = document.createElement("div");
-                tickLabel.className = "dose-tick-label";
-                tickLabel.style.left = tickX + "px";
-                tickLabel.textContent = "\u2191 " + (dc.to_dose || "");
-                bar.appendChild(tickLabel);
-            }
-        }
-
-        lane.appendChild(bar);
-
-        // Event lines (dashed vertical lines for start/stop/dose changes)
-        var events = med.events || [];
-        for (var e = 0; e < events.length; e++) {
-            var evt = events[e];
-            var evtDate = evt.date ? parseDate(evt.date) : null;
-            if (evtDate && evtDate >= xMin && evtDate <= xMax) {
-                var evtX = margin.left + xScale(evtDate);
-
-                // Dashed event line
-                var eventLine = document.createElement("div");
-                eventLine.className = "event-line";
-                eventLine.style.left = evtX + "px";
-                lane.appendChild(eventLine);
-
-                // Event flag label
-                var flag = document.createElement("div");
-                flag.className = "event-flag";
-                flag.style.left = Math.min(Math.max(evtX, margin.left + 60), margin.left + chartWidth - 60) + "px";
-                group.classList.add("has-flags");
-                flag.textContent = evt.label || evt.type || "";
-                lane.appendChild(flag);
-            }
-        }
-
-        row.appendChild(lane);
-        group.appendChild(row);
-
-        // ── Phase 2: Side Effect Lane ───────────────────
-        var sideEffects = med.side_effects || [];
-        if (sideEffects.length > 0) {
-            var seLane = this._buildSideEffectLane(
-                sideEffects, parseDate, xScale, xMin, xMax, margin
-            );
-            group.appendChild(seLane);
-        }
-
-        return group;
-    },
-
-    /**
-     * Build the .side-effect-lane for a single medication.
-     * Contains: label + positioned dots for each side effect episode.
-     */
-    _buildSideEffectLane: function(sideEffects, parseDate, xScale, xMin, xMax, margin) {
-        var self = this;
-
-        // Outer row: label + lane container
-        var laneRow = document.createElement("div");
-        laneRow.className = "side-effect-lane";
-
-        // Left label
-        var seLabelEl = document.createElement("div");
-        seLabelEl.className = "side-effect-label";
-        seLabelEl.textContent = "side effects";
-        laneRow.appendChild(seLabelEl);
-
-        // Dot container (positioned relative, same width as treatment-lane)
-        var dotContainer = document.createElement("div");
-        dotContainer.className = "side-effect-dot-container";
-
-        for (var i = 0; i < sideEffects.length; i++) {
-            var se = sideEffects[i];
-            var epDate = se.episode_date ? parseDate(se.episode_date) : null;
-            if (!epDate) {
-                console.warn("Side effect dot skipped — no episode_date:", se);
-                continue;
-            }
-
-            // Clamp to chart domain
-            if (epDate < xMin || epDate > xMax) continue;
-
-            var dotX = margin.left + xScale(epDate);
-
-            // Severity class mapping
-            var sevClass = "se-low";
-            var sev = (se.intensity || "mid").toLowerCase();
-            if (sev === "high") sevClass = "se-high";
-            else if (sev === "mid" || sev === "moderate") sevClass = "se-mid";
-
-            // Dot wrapper (for positioning)
-            var dotWrap = document.createElement("div");
-            dotWrap.className = "se-dot-wrap";
-            dotWrap.style.left = dotX + "px";
-
-            // Dot
-            var dot = document.createElement("span");
-            dot.className = "se-dot " + sevClass;
-            dotWrap.appendChild(dot);
-
-            // Label below dot
-            var dotLabel = document.createElement("span");
-            dotLabel.className = "se-dot-label";
-            dotLabel.textContent = se.symptom_name || "";
-            dotWrap.appendChild(dotLabel);
-
-            // Tooltip on hover
-            (function(seData, wrapEl) {
-                wrapEl.addEventListener("mouseenter", function(evt) {
-                    self._showSideEffectTooltip(evt, seData, wrapEl);
-                });
-                wrapEl.addEventListener("mouseleave", function() {
-                    self._hideSideEffectTooltip();
-                });
-            })(se, dotWrap);
-
-            dotContainer.appendChild(dotWrap);
-        }
-
-        laneRow.appendChild(dotContainer);
-        return laneRow;
-    },
-
-    /**
-     * Show the "Discuss with your doctor" tooltip for a side effect dot.
-     */
-    _showSideEffectTooltip: function(evt, seData, anchorEl) {
-        this._hideSideEffectTooltip();
-
-        var tooltip = document.createElement("div");
-        tooltip.className = "se-tooltip";
-        tooltip.id = "se-tooltip-active";
-
-        // Header
-        var header = document.createElement("div");
-        header.className = "se-tooltip-header";
-        header.textContent = "\uD83D\uDCAC Discuss with your doctor";
-        tooltip.appendChild(header);
-
-        // Detail block
-        var detail = document.createElement("div");
-        detail.className = "se-tooltip-detail";
-
-        var nameRow = document.createElement("div");
-        nameRow.style.fontWeight = "600";
-        nameRow.textContent = seData.symptom_name || "Symptom";
-        detail.appendChild(nameRow);
-
-        var dateRow = document.createElement("div");
-        dateRow.style.cssText = "font-size:13px; color:var(--text-muted); margin-top:2px;";
-        dateRow.textContent = "Date: " + (seData.episode_date ? formatDate(seData.episode_date) : "Unknown") +
-            "  |  Intensity: " + (seData.intensity || "mid").toUpperCase();
-        detail.appendChild(dateRow);
-
-        tooltip.appendChild(detail);
-
-        // Likelihood badge
-        var likelihood = seData.likelihood || "low";
-        var badge = document.createElement("div");
-        badge.className = "likelihood-badge lh-" + likelihood.replace("_", "-");
-        badge.textContent = likelihood.toUpperCase().replace("_", " ");
-        tooltip.appendChild(badge);
-
-        // Factor checklist
-        var factors = seData.factors || [];
-        if (factors.length > 0) {
-            var factorSection = document.createElement("div");
-            factorSection.style.marginTop = "8px";
-            for (var f = 0; f < factors.length; f++) {
-                var factor = factors[f];
-                var fRow = document.createElement("div");
-                fRow.className = "factor-row";
-
-                var icon = document.createElement("span");
-                icon.className = factor.matched ? "factor-check" : "factor-x";
-                icon.textContent = factor.matched ? "\u2713" : "\u2717";
-                fRow.appendChild(icon);
-
-                var fText = document.createElement("span");
-                fText.textContent = " " + (factor.name || "");
-                fRow.appendChild(fText);
-
-                factorSection.appendChild(fRow);
-            }
-            tooltip.appendChild(factorSection);
-        }
-
-        // Position near the dot
-        document.body.appendChild(tooltip);
-        var rect = anchorEl.getBoundingClientRect();
-        tooltip.style.left = rect.left + "px";
-        tooltip.style.top = (rect.bottom + 6) + "px";
-
-        // Ensure tooltip stays on screen
-        requestAnimationFrame(function() {
-            var ttRect = tooltip.getBoundingClientRect();
-            if (ttRect.right > window.innerWidth - 10) {
-                tooltip.style.left = (window.innerWidth - ttRect.width - 10) + "px";
-            }
-            if (ttRect.bottom > window.innerHeight - 10) {
-                tooltip.style.top = (rect.top - ttRect.height - 6) + "px";
-            }
+            med.logged.forEach(function(entry) {
+                group.appendChild(mapPart("div", "med-group-logged", "In your symptom log: " + entry.name + ", " + entry.text));
+            });
+            section.appendChild(group);
         });
-    },
-
-    _hideSideEffectTooltip: function() {
-        var existing = document.getElementById("se-tooltip-active");
-        if (existing && existing.parentNode) {
-            existing.parentNode.removeChild(existing);
-        }
+        trajectory.medicine_notes.forEach(function(note) {
+            section.appendChild(mapPart("div", "med-group-logged", note));
+        });
+        container.appendChild(section);
     },
 
     _renderDetail: function(trajectory) {
@@ -1000,16 +713,9 @@ var Trajectories = {
 
         var subtitleEl = document.createElement("div");
         subtitleEl.className = "investigation-subtitle";
-        var subtitleText = "";
-        if (anomaly.expected != null && anomaly.value != null) {
-            subtitleText = "Expected ~" + anomaly.expected + " but got " +
-                anomaly.value + " (" + anomaly.direction + ", " +
-                anomaly.severity + ")";
-        } else if (anomaly.value != null) {
-            subtitleText = "Value: " + anomaly.value + " (" +
-                anomaly.direction + ", " + anomaly.severity + ")";
-        }
-        subtitleEl.textContent = subtitleText;
+        var decimals = (String(anomaly.value).split(".")[1] || "").length;  // no more exact than the result
+        subtitleEl.textContent = "The result is " + anomaly.value + "; the line through your results is at about "
+            + Number(anomaly.expected.toFixed(decimals)) + " that day.";
         titleWrap.appendChild(subtitleEl);
 
         header.appendChild(titleWrap);
@@ -1082,8 +788,7 @@ var Trajectories = {
             noEvents.className = "investigation-window";
             noEvents.style.textAlign = "center";
             noEvents.style.padding = "16px";
-            noEvents.textContent = "No recorded events found in this window. " +
-                "Unreported changes (diet, stress, missed doses) may explain this result.";
+            noEvents.textContent = "Your records and your log hold nothing from this time.";
             panel.appendChild(noEvents);
         }
 

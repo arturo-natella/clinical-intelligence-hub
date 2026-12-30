@@ -3619,6 +3619,10 @@ div.map-item.is-lit { background: var(--accent-primary-12); }
     color: #5cd47f;
 }
 
+.traj-badge-watch {
+    background: rgba(240, 197, 80, 0.15);
+    color: var(--accent-honey);
+}
 .traj-badge-warn {
     background: rgba(239, 68, 68, 0.15);
     color: #ff8a7a;
@@ -3739,7 +3743,7 @@ div.map-item.is-lit { background: var(--accent-primary-12); }
 
 .traj-detail-warn {
     font-size: 14px;
-    color: #ff8a7a;
+    color: var(--accent-honey);
     width: 100%;
 }
 
@@ -3799,12 +3803,12 @@ div.map-item.is-lit { background: var(--accent-primary-12); }
     padding: 4px 24px 8px 60px;
 }
 
-/* Each medication is a self-contained container (flex column).
-   Phase 2 adds a .side-effect-lane child below the bar row. */
+/* One medicine: its name in words, its doses as bars under the dates of the chart,
+   and what was logged with it. */
 .med-group {
     display: flex;
     flex-direction: column;
-    padding: 0 0 0 0;
+    padding: 0;
     min-height: 36px;
 }
 
@@ -3812,234 +3816,42 @@ div.map-item.is-lit { background: var(--accent-primary-12); }
     margin-top: 4px;
 }
 
-/* The name above its bar: the bars stand under the dates of the chart */
-.med-group-label {
+.med-group-label, .med-group-logged {
     padding: 4px 24px 0 60px;
     font-size: 14px;
+    line-height: 1.45;
     color: var(--text-secondary);
 }
 
-.med-group.has-flags .med-group-label { padding-bottom: 20px; }
+.med-group-label strong { color: var(--text-primary); }
 
-/* Horizontal lane that holds the bar + event lines */
-.treatment-lane {
+.dose-lane {
     position: relative;
-    height: 22px;
+    height: 30px;
 }
 
-/* The colored medication bar */
+.dose-bar {
+    position: absolute;
+    top: 5px;
+    height: 20px;
+    padding: 0 6px;
+    box-sizing: border-box;
+    overflow: hidden;
+    border-radius: 4px;
+    background: rgba(90, 143, 252, 0.32);
+    font-size: 12px;
+    line-height: 20px;
+    white-space: nowrap;
+    color: var(--text-primary);
+}
+
+/* A bar of the timeline of two medicines taken together */
 .treatment-bar {
     position: absolute;
     top: 6px;
     height: 10px;
     border-radius: 4px;
     opacity: 0.85;
-}
-
-/* Dose change tick mark */
-.dose-tick {
-    position: absolute;
-    top: 0;
-    width: 2px;
-    height: 100%;
-    background: rgba(255, 255, 255, 0.45);
-    pointer-events: none;
-}
-
-/* Label above dose tick */
-.dose-tick-label {
-    position: absolute;
-    top: -16px;
-    transform: translateX(-50%);
-    font-size: 12px;
-    font-weight: 600;
-    color: var(--text-secondary);
-    white-space: nowrap;
-    pointer-events: none;
-}
-
-/* Dashed vertical event line (start/stop/dose change) */
-.event-line {
-    position: absolute;
-    top: 0;
-    width: 0;
-    height: 100%;
-    border-left: 1.5px dashed rgba(255, 255, 255, 0.18);
-    pointer-events: none;
-}
-
-/* Small flag label above event lines */
-.event-flag {
-    position: absolute;
-    top: -20px;
-    transform: translateX(-50%);
-    font-size: 12px;
-    font-weight: 500;
-    color: var(--text-muted);
-    background: var(--bg-raised);
-    border: 1px solid var(--border-faint);
-    border-radius: 4px;
-    padding: 1px 6px;
-    white-space: nowrap;
-    pointer-events: none;
-    z-index: 2;
-}
-
-/* ── Side Effect Overlay (Phase 2) ─────────────────────── */
-
-/* Container below treatment bar row, inside .med-group */
-.side-effect-label {
-    padding: 0 24px 0 60px;
-    font-size: 13px;
-    color: var(--text-muted);
-}
-
-/* Dot container (relative positioning for absolute dots) */
-.side-effect-dot-container {
-    position: relative;
-    height: 38px;
-}
-
-/* Wrapper for each dot + label pair */
-.se-dot-wrap {
-    position: absolute;
-    top: 4px;
-    transform: translateX(-50%);
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    cursor: pointer;
-    z-index: 1;
-}
-
-/* The dot itself */
-.se-dot {
-    display: inline-block;
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-    flex-shrink: 0;
-    transition: transform 0.15s ease, box-shadow 0.15s ease;
-}
-
-.se-dot:hover {
-    transform: scale(1.5);
-    box-shadow: 0 0 6px rgba(248, 81, 73, 0.4);
-}
-
-/* Severity variants */
-.se-dot.se-low {
-    background: rgba(248, 81, 73, 0.3);
-}
-.se-dot.se-mid {
-    background: rgba(248, 81, 73, 0.55);
-}
-.se-dot.se-high {
-    background: rgba(248, 81, 73, 0.85);
-}
-
-/* Small text label below the dot */
-.se-dot-label {
-    font-size: 12px;
-    color: var(--text-muted);
-    white-space: nowrap;
-    margin-top: 2px;
-    max-width: 80px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-}
-
-/* Tooltip — positioned absolute on body */
-.se-tooltip {
-    position: fixed;
-    z-index: 10000;
-    background: #1e1e1e;
-    border: 1px solid #3a3a3a;
-    border-radius: 10px;
-    padding: 14px 16px;
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
-    max-width: 320px;
-    min-width: 220px;
-    color: #f5f5f5;
-    font-size: 12px;
-    pointer-events: none;
-}
-
-/* "Discuss with your doctor" header */
-.se-tooltip-header {
-    font-size: 13px;
-    font-weight: 600;
-    color: #f5f5f5;
-    margin-bottom: 8px;
-    padding-bottom: 6px;
-    border-bottom: 1px solid #3a3a3a;
-}
-
-/* Symptom detail section */
-.se-tooltip-detail {
-    margin-bottom: 8px;
-}
-
-/* Likelihood badges */
-.likelihood-badge {
-    display: inline-block;
-    font-size: 12px;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.08em;
-    padding: 3px 10px;
-    border-radius: 4px;
-    margin-bottom: 4px;
-}
-
-.lh-very-high {
-    background: rgba(220, 38, 38, 0.25);
-    color: #f87171;
-    border: 1px solid rgba(220, 38, 38, 0.4);
-}
-
-.lh-high {
-    background: rgba(249, 115, 22, 0.25);
-    color: #fb923c;
-    border: 1px solid rgba(249, 115, 22, 0.4);
-}
-
-.lh-moderate {
-    background: rgba(234, 179, 8, 0.20);
-    color: #facc15;
-    border: 1px solid rgba(234, 179, 8, 0.35);
-}
-
-.lh-low {
-    background: rgba(96, 165, 250, 0.15);
-    color: #93c5fd;
-    border: 1px solid rgba(96, 165, 250, 0.30);
-}
-
-/* Factor checklist rows */
-.factor-row {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 13px;
-    line-height: 1.7;
-    color: var(--text-secondary);
-}
-
-.factor-check {
-    color: #4ade80;
-    font-weight: 700;
-    font-size: 12px;
-    width: 14px;
-    text-align: center;
-}
-
-.factor-x {
-    color: #6b7280;
-    font-weight: 600;
-    font-size: 12px;
-    width: 14px;
-    text-align: center;
 }
 
 /* ── Anomaly Indicators (Phase 4) ──────────────────────── */

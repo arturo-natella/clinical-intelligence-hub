@@ -319,6 +319,12 @@ def dosed_by_kidneys(med) -> bool:
     return any(_within(name, key) for key in DOSED_BY_KIDNEYS for name in med["known_as"])
 
 
+def dosed_words(medicines, test) -> str:
+    """For a kidney value: which medicines taken now are dosed by it."""
+    names = [med["name"] for med in medicines if med["taken"] and dosed_by_kidneys(med)] if is_kidney_value(test) else []
+    return f"The right dose of {_listing(names)} depends on this value." if names else ""
+
+
 def _symptoms(entries, medicines, today) -> list:
     """One item per symptom and the medicine the person linked it to, if any."""
     rows = {}
@@ -713,8 +719,7 @@ def sheet(timeline, years=None, today=None, readings=()) -> dict:
         bottom = 0 if item["low"] is None else up(item["low"])
         top = 100 if item["high"] is None else up(item["high"])
         ranged = item["low"] is not None or item["high"] is not None
-        dosed = [med["name"] for med in medicines if med["taken"] and dosed_by_kidneys(med)] if is_kidney_value(item["name"]) else []
-        dosed = [f"The right dose of {_listing(dosed)} depends on this value."] if dosed else []
+        dosed = dosed_words(medicines, item["name"])
         cards.append({
             "name": item["name"], "unit": item["unit"], "range": item["range"], "state": _state(item), "points": points,
             "start": axis["start"].isoformat(), "end": end.isoformat(),
@@ -722,7 +727,7 @@ def sheet(timeline, years=None, today=None, readings=()) -> dict:
             "band": [bottom, top] if ranged and top > bottom else None,
             "scale": [{"up": up(value), "text": number_text(value)} for value in value_ticks(low, high)],
             "medicines": [row[2] for row in mine], "genes": [gene for gene in genes if gene["medicine"] in names],
-            "summary": {"lab": _lab_words(item, [row[3] for row in mine]) + dosed,
+            "summary": {"lab": _lab_words(item, [row[3] for row in mine]) + ([dosed] if dosed else []),
                         "felt": _felt_words([row[3] for row in mine], felt)}})
     if not cards and (shown or felt):
         # No test was measured often enough for a course: medicines and symptoms still meet on one axis
