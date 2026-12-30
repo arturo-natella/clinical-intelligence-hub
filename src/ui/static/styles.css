@@ -2917,6 +2917,18 @@ div.map-item.is-lit { background: var(--accent-primary-12); }
     margin-bottom: 8px;
 }
 
+.visit-prep-since-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+
+.visit-prep-since-row .form-input {
+    flex: 1 1 180px;
+    width: auto;
+}
+
 /* Counter-evidence star section */
 .visit-prep-evidence {
     background: rgba(168, 130, 255, 0.06);

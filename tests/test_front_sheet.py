@@ -952,3 +952,14 @@ def test_the_screen_keeps_the_day_in_memory_and_reads_it_without_a_time_zone():
     assert "innerHTML" not in code and "localStorage" not in code and "cookie" not in code
     # Only today's date is read from the clock; a day on file is never parsed.
     assert code.count("new Date(") == code.count("new Date()")
+
+def test_the_date_box_waits_for_the_button_or_enter():
+    code = _screen_sheet_code()
+    for words in ('"visit-prep-since-go"', '"Show this day"', '"button"', '"visit-prep-since-hint"',
+                  '"Choose a day up to today."', '"status"'):
+        assert words in code, words
+    for event in ('input.addEventListener("change"', 'input.addEventListener("input"',
+                  "input.onchange", "input.oninput"):
+        assert event not in code, event
+    assert 'go.addEventListener("click", apply)' in code
+    assert 'input.addEventListener("keydown"' in code and 'event.key !== "Enter"' in code

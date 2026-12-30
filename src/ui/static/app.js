@@ -3692,8 +3692,27 @@ var App = {
         var two = function(n) { return (n < 10 ? "0" : "") + n; };
         input.min = "1900-01-01";
         input.max = now.getFullYear() + "-" + two(now.getMonth() + 1) + "-" + two(now.getDate());
-        input.style.display = "none";
-        group.appendChild(input);
+
+        // The box and its button show and hide together.
+        var row = document.createElement("div");
+        row.className = "visit-prep-since-row";
+        row.style.display = "none";
+        row.appendChild(input);
+        var go = document.createElement("button");
+        go.type = "button";
+        go.id = "visit-prep-since-go";
+        go.className = "btn btn-outline btn-sm";
+        go.textContent = "Show this day";
+        row.appendChild(go);
+        group.appendChild(row);
+
+        var hint = document.createElement("p");
+        hint.id = "visit-prep-since-hint";
+        hint.className = "visit-prep-section-desc";
+        hint.setAttribute("role", "status");
+        hint.textContent = "Choose a day up to today.";
+        hint.style.display = "none";
+        group.appendChild(hint);
 
         if (start.from === "chosen") {
             if (choices.some(function(choice) { return choice.day === start.day; })) {
@@ -3701,24 +3720,32 @@ var App = {
             } else {
                 select.value = "other";
                 input.value = start.day;
-                input.style.display = "";
+                row.style.display = "";
             }
         }
 
         select.addEventListener("change", function() {
             if (select.value === "other") {
-                input.style.display = "";
+                row.style.display = "";
                 input.focus();
                 return;
             }
             App._visitPrepSince = select.value || null;
             App.prepareForVisit();
         });
-        input.addEventListener("change", function() {
-            // While a year is being typed the box holds years like 0002: wait for a whole one.
-            if (input.value < input.min || input.value > input.max) return;
+        // Nothing is sent while a day is being typed or picked: a half-typed one is already a whole date.
+        var apply = function() {
+            var usable = input.value >= input.min && input.value <= input.max;
+            hint.style.display = usable ? "none" : "";
+            if (!usable) return;
             App._visitPrepSince = input.value;
             App.prepareForVisit();
+        };
+        go.addEventListener("click", apply);
+        input.addEventListener("keydown", function(event) {
+            if (event.key !== "Enter") return;
+            event.preventDefault();
+            apply();
         });
         return group;
     },
