@@ -1421,6 +1421,27 @@ def test_an_active_course_carried_on_by_another_has_no_line_of_its_own():
             assert lines[0].startswith(first) and "listed as active" not in " ".join(lines)
 
 
+@pytest.mark.parametrize("end, before", [
+    ("2026-06-01", []),
+    ("2020-06-01", ["No medicine has a start or stop day on or after September 1, 2025."]),
+    ("2025-10-05", ["Metformin 500 mg: listed as active, with an end day of October 5, 2025 on file."])])
+def test_an_active_end_day_is_never_the_stop_day_of_a_stopped_entry(end, before):
+    for start in ("2019-01-05", None):
+        meds = [_active_until(end), _med("Metformin", dose="500 mg", start_date=start, status="discontinued")]
+        for stored in (meds, meds[::-1]):
+            lines = _lines(_built(medications=stored), "Medicines")
+            told = [line for line in lines[:-1] if "no start or stop day" not in line]
+            assert told == before + ["1 stopped medicine has no stop day on file."]
+
+
+def test_a_dose_that_is_only_spaces_is_no_dose():
+    for fields in ({"dose": "  "}, {"dosage": " ", "dose": " "}):
+        med = _med("Metformin", start_date="2025-10-05", status="active", **fields)
+        assert _lines(_built(medications=[med]), "Medicines")[0] == "Metformin: started October 5, 2025"
+    med = _med("Metformin", dosage=" ", dose="500 mg", start_date="2025-10-05", status="active")
+    assert _lines(_built(medications=[med]), "Medicines")[0] == "Metformin 500 mg: started October 5, 2025"
+
+
 # The Word file and the routes
 
 def _sample_prep(since=None):

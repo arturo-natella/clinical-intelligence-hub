@@ -469,7 +469,8 @@ def _days_of(med) -> tuple:
 
 
 def _dose_of(med) -> Optional[str]:
-    return med.get("dosage") or med.get("dose") or None
+    """The dose on file; one that is only spaces is none."""
+    return next((dose for dose in (med.get("dosage"), med.get("dose")) if _plain_dose(dose)), None)
 
 
 def _without_days(entries: list) -> tuple:
@@ -477,7 +478,8 @@ def _without_days(entries: list) -> tuple:
     ended entry that has no stop day.
 
     Counted entry by entry, since an older course says nothing of a newer one. An
-    entry is passed over only when another of the same medicine reads as a copy of it.
+    entry is passed over only when another of the same medicine reads as a copy of it,
+    ended or not as it is: an active entry's end day is not a stopped one's stop day.
     Each entry is (medicine, (start, stop), whether it is marked ended, whether it reads as ended).
     """
     of_medicine = {}
@@ -488,7 +490,8 @@ def _without_days(entries: list) -> tuple:
         others = of_medicine[medicine]
         if not start and not stop and not any(any(days) and reads == ended for days, reads in others):
             undated.add(medicine)
-        if marked and not stop and not any(days[1] and start in (None, days[0]) for days, _ in others):
+        if marked and not stop and not any(
+                reads and days[1] and start in (None, days[0]) for days, reads in others):
             stopped.add(medicine)
     return undated, stopped
 
