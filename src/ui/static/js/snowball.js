@@ -203,6 +203,7 @@ var SnowballDx = {
         }
         list('In your records: ' + this._count(c), c.evidence.map(function(entry) { return entry.text; }));
         list('The app didn\u2019t find', c.missing);
+        list('Points the other way. How much that says, your doctor can tell', c.against);
 
         var ask = mapPart('p', 'snowball-ask');
         ask.appendChild(mapPart('strong', '', 'Ask your doctor: '));

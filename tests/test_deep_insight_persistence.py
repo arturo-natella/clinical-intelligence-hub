@@ -214,6 +214,7 @@ def test_report_renders_all_deep_insights_with_provenance(tmp_path):
                     "signs_count": 9,
                     "evidence": [{"text": "Rash"}, {"text": "Hematuria"}, {"text": "Joint swelling"}],
                     "missing": ["ANCA positive"],
+                    "against": [],
                     "question": "My records show rash, hematuria and joint swelling. Is it worth checking?",
                 }],
                 "about": "Conditions worth asking about.",
@@ -274,9 +275,9 @@ def test_report_renders_all_deep_insights_with_provenance(tmp_path):
     assert "test_records.pdf, p.9, medgemma-27b" in full_text
 
 
-def test_report_names_a_ruled_out_snowball_condition_only_as_left_out(tmp_path, monkeypatch):
+def test_report_prints_a_normal_result_beside_a_snowball_condition(tmp_path, monkeypatch):
     """The snapshot comes from the real engine, so the fixture cannot drift from the engine's
-    output shape: a ruled-out condition once failed the whole Word report (TypeError)."""
+    output shape: a condition with a normal result once failed the whole Word report (TypeError)."""
     pytest.importorskip("docx")
     from docx import Document
 
@@ -296,16 +297,16 @@ def test_report_names_a_ruled_out_snowball_condition_only_as_left_out(tmp_path, 
     }}
     data, _ = deep_insights.compute_deep_insight(profile_data, "snowball", force=True)
     thyroid = next(c for c in data["ranked_conditions"] if c["id"] == "hypothyroidism")
-    assert thyroid["ruled_out"] is True and thyroid["worth_asking"] is False
+    assert thyroid["against"] == ["TSH 2.1 (normal)"] and thyroid["worth_asking"] is True
 
     profile = PatientProfile(analysis=AnalysisResults(
         snowball_differential=DeepInsightSnapshot.model_validate(
             profile_data["analysis"]["snowball_differential"]
         ),
     ))
-    output = Path(tmp_path) / "ruled_out.docx"
+    output = Path(tmp_path) / "beside.docx"
     ReportBuilder().generate(profile, output)
     text = "\n".join(p.text for p in Document(str(output)).paragraphs)
 
-    assert text.count("Hypothyroidism") == 1
-    assert "1 that a result or your age speaks against (Hypothyroidism)" in text
+    assert "Hypothyroidism — 3 of " in text
+    assert "Points the other way: TSH 2.1 (normal). How much that says, your doctor can tell." in text

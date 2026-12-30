@@ -115,7 +115,7 @@ Alerts are filtered by relevance to your conditions and medications, then sorted
 
 ### Snowball Differential Diagnostician
 
-Compares what the records say with the typical findings of about a hundred conditions they don't mention yet. A condition is listed only when at least three separate findings fit and one of them isn't an everyday one (tiredness, headache, high blood pressure). Each finding is shown with the entry it comes from, what speaks against a condition counts too, and there are no percentages. The list of findings and both rules are the app's own, and no doctor has checked them: it is a reason to ask, not a diagnosis.
+Compares what the records say with the typical findings of about a hundred conditions they don't mention yet. A condition is listed only when at least three separate findings fit and one of them isn't an everyday one (tiredness, headache, high blood pressure). Each finding is shown with the entry it comes from. A normal result stands beside the condition and never takes it off the list, and there are no percentages. The list of findings and both rules are the app's own, and no doctor has checked them: it is a reason to ask, not a diagnosis.
 
 ## Privacy & Security
 

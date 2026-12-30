@@ -30,7 +30,8 @@ from src.standardization.record_categories import lab_has_result, lab_result_tex
 # ---------------------------------------------------------------
 # Each condition defines:
 #   expected  - findings/symptoms/labs that support this diagnosis
-#   rules_out - findings that make this diagnosis unlikely
+#   rules_out - findings that make this diagnosis less likely. They are shown beside it and never
+#               take it off the list: an early head scan is normal in many strokes
 #   related   - commonly co-occurring conditions
 #   category  - organ system grouping
 #
@@ -1454,10 +1455,8 @@ NOTHING_TO_ASK = (
 
 
 def _left_out_text(left_out: dict) -> str:
-    against = left_out["against"]
     parts = [text for count, text in (
         (left_out["mentioned"], f"{left_out['mentioned']} that your records already mention"),
-        (against, f"{len(against)} that a result or your age speaks against ({', '.join(against)})"),
         (left_out["few"], f"{left_out['few']} that fewer than three of your findings go along with, "
                           "or only everyday ones such as tiredness or high blood pressure"),
     ) if count]
@@ -1508,15 +1507,14 @@ class SnowballEngine:
 
         rest = [result for result in scored.values() if not result["worth_asking"]]
         mentioned = sum(result["named"] for result in rest)
-        against = [result["label"] for result in rest if result["enough"] and not result["named"]]
-        left_out = {"mentioned": mentioned, "against": against, "few": len(rest) - mentioned - len(against)}
+        left_out = {"mentioned": mentioned, "few": len(rest) - mentioned}
 
         scored = {cond_id: result for cond_id, result in scored.items() if result["matched"]}
         if not self._local_model_down:
             scored.update(self._discover_conditions(corpus, scored))
 
         ranked = sorted(scored.values(), key=lambda result: (
-            not result["worth_asking"], result["ruled_out"], -result["found_count"],
+            not result["worth_asking"], -result["found_count"],
             -result["found_count"] / max(result["signs_count"], 1), -result["confidence"], result["label"]))
         return {
             **self._build_graph(ranked), "ranked_conditions": ranked, "left_out": left_out,
@@ -1669,8 +1667,8 @@ class SnowballEngine:
         return list(found.values())
 
     @staticmethod
-    def _separate(evidence: list, signs: set) -> int:
-        """How many of the signs are found when every entry may stand for one of them only.
+    def _separate(evidence: list, signs: set) -> set:
+        """The signs that are found when every entry may stand for one of them only.
 
         "Fatigue" and "Chronic fatigue" are two entries for one sign, and "Type 2 diabetes
         with neuropathy" is one entry for two: both count as one finding.
@@ -1685,7 +1683,9 @@ class SnowballEngine:
                     return True
             return False
 
-        return sum(place(number, set()) for number in range(len(evidence)))
+        for number in range(len(evidence)):
+            place(number, set())
+        return set(taken)
 
     # ── What the records call it ─────────────────────────────────
 
@@ -1732,37 +1732,43 @@ class SnowballEngine:
                 signs.setdefault(meaning(pattern), pattern)
         found = self._separate(evidence, set(signs))
         stated_signs = {meaning(pattern) for pattern in matched}
-        present = [item for item in corpus if item.get("present", True)]
-        ruled_out = any(self._matcher.corpus_match(pattern, present) for pattern in cond.get("rules_out", []))
+        unlikely = cond.get("rules_out", [])
+        against = []
+        for entry in self._evidence(unlikely, corpus):
+            mark = next((word for word in ("normal", "negative") if word not in entry["text"].lower()
+                         and any(word in sign.split() for sign in entry["signs"])), "")
+            against.append(entry["text"] + (f" ({mark})" if mark else ""))
+        if any(item["type"] == "age" and item["text"] in unlikely for item in corpus):
+            against.append(f"your age ({self._demographics['age']})")
         named = self._is_mentioned(names, corpus)
-        enough = found >= ENOUGH_FINDINGS and not stated_signs & set(signs) <= EVERYDAY
-        worth_asking = enough and not named and not ruled_out
+        enough = len(found) >= ENOUGH_FINDINGS and not stated_signs & set(signs) <= EVERYDAY
+        worth_asking = enough and not named
 
         result = {
             "id": cond_id,
             "label": cond["label"],
             "category": cond["category"],
             "color": CATEGORY_COLORS.get(cond["category"], "#95a5a6"),
-            "confidence": self._weight(cond_id, cond, corpus, evidence, matched, ruled_out),
+            "confidence": self._weight(cond_id, cond, corpus, evidence, matched, against),
             "matched": matched,
             "matched_count": len(matched),
             "expected_count": len(expected),
             "missing": [pattern for sense, pattern in signs.items() if sense not in stated_signs],
             "evidence": evidence,
-            "found_count": found,
+            "found_count": len(found),
             "signs_count": len(signs),
             "enough": enough,
-            "ruled_out": ruled_out,
+            "against": against,
             "named": named,
             "worth_asking": worth_asking,
         }
         if worth_asking:
-            shown = [pattern for sense, pattern in signs.items() if sense in stated_signs]
+            shown = [pattern for sense, pattern in signs.items() if sense in found]
             result["question"] = (
                 f"My records show {_listed(shown)}. Is {cond['label']} worth checking?")
         return result
 
-    def _weight(self, cond_id, cond, corpus, evidence, matched, ruled_out) -> float:
+    def _weight(self, cond_id, cond, corpus, evidence, matched, against) -> float:
         """Orders conditions with equally many findings and the terms sent to the local model.
 
         Never shown: nobody has checked this formula, and a reader takes "39%" for a chance.
@@ -1778,7 +1784,7 @@ class SnowballEngine:
                 claim = item["text"].replace("counter_evidence_against_", "")
                 if any(mentions(term, claim) or mentions(claim, term) for term in terms):
                     weight *= 0.6
-        if ruled_out:
+        if against:
             weight *= 0.2
         return round(weight * self._matcher.assess_demographic_weight(
             cond_id, age=self._demographics.get("age"), sex=self._demographics.get("sex")), 3)
@@ -1800,9 +1806,7 @@ class SnowballEngine:
         )
         wanted = []
         for result in candidates:
-            if not result["ruled_out"]:
-                wanted.extend(self.condition_db[result["id"]].get("rules_out", []))
-            wanted.extend(result["missing"])
+            wanted += result["missing"] + self.condition_db[result["id"]].get("rules_out", [])
 
         terms = self._matcher.unknown_terms(wanted)[:MAX_SYNONYM_TERMS]
         if not terms:

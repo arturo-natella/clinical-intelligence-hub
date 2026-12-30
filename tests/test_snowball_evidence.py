@@ -175,13 +175,46 @@ def test_everyday_complaints_alone_name_no_condition():
     assert worth_asking(**{**everyday, "symptoms": everyday["symptoms"] + [symptom("Moon face")]}) == ["cushing_syndrome"]
 
 
-def test_only_what_would_be_worth_asking_about_counts_as_spoken_against():
-    thyroid = {"symptoms": [symptom(name) for name in ("Fatigue", "Cold intolerance", "Constipation")]}
-    assert worth_asking(**thyroid) == ["hypothyroidism"]
-    data, _ = deep_insights.compute_deep_insight({"demographics": {"birth_year": 1996}, "clinical_timeline": {
-        **thyroid, "labs": [result("TSH", 2.0, "Normal")]}}, "snowball", force=True)
-    assert data["left_out"] == {"mentioned": 0, "against": ["Hypothyroidism"], "few": len(CONDITION_DB) - 1}
-    assert "1 that a result or your age speaks against (Hypothyroidism)" in data["left_out_text"]
+def test_a_normal_result_stands_beside_a_condition_and_never_takes_it_off_the_list(tmp_path):
+    """"Conditions left out: 1 that a result speaks against (Stroke / CVA)" stood in the printout for
+    a drooping face and lost speech, because of a head scan from eleven years before."""
+    data, _ = deep_insights.compute_deep_insight({"clinical_timeline": {
+        "symptoms": [symptom(name) for name in ("Fatigue", "Cold intolerance", "Constipation")],
+        "labs": [{**result("TSH", 2.0, "Normal"), "test_date": "2015-03-02"}]}}, "snowball", force=True)
+    thyroid = data["ranked_conditions"][0]
+    assert thyroid["id"] == "hypothyroidism" and thyroid["worth_asking"]
+    assert thyroid["against"] == ["TSH 2, March 2, 2015 (normal)"]
+    assert data["left_out"] == {"mentioned": 0, "few": len(CONDITION_DB) - 1}
+    assert "against" not in data["left_out_text"]
+    text = _printed(data, tmp_path)
+    assert "Points the other way: TSH 2, March 2, 2015 (normal). How much that says, your doctor can tell." in text
+
+
+@pytest.mark.parametrize("cond_id, symptoms, labs, scans", [
+    ("stroke", ["Facial droop", "Aphasia", "Hemiparesis", "Dysarthria"], [], ["Normal CT head"]),
+    ("giant_cell_arteritis", ["Temporal headache", "Jaw claudication", "Scalp tenderness"], [("ESR", 18, "Normal")], []),
+    ("pulmonary_embolism", ["Pleuritic chest pain", "Hemoptysis", "Tachycardia"], [("D-dimer", 0.2, "Normal")], []),
+    ("colorectal_cancer", ["Rectal bleeding", "Weight loss", "Change in bowel habits"], [("CEA", 1.8, "Normal")], []),
+])
+def test_no_serious_condition_disappears_because_of_one_normal_test(cond_id, symptoms, labs, scans):
+    timeline = {"symptoms": [symptom(name) for name in symptoms],
+                "labs": [result(*lab) for lab in labs],
+                "imaging": [{"modality": "CT", "body_region": "Head", "findings": [{"description": text}]} for text in scans]}
+    assert cond_id in worth_asking(**timeline)
+
+
+def test_an_age_that_makes_a_condition_unlikely_is_named_too():
+    data, _ = deep_insights.compute_deep_insight({"demographics": {"birth_year": 1990}, "clinical_timeline": {
+        "symptoms": [symptom("Shoulder girdle pain"), symptom("Hip girdle pain")], "labs": [result("CRP", 30, "High")]}},
+        "snowball", force=True)
+    found = {condition["id"]: condition for condition in data["ranked_conditions"]}["polymyalgia_rheumatica"]
+    assert found["worth_asking"] and found["against"][0].startswith("your age (")
+
+
+def test_the_question_names_each_result_once():
+    """"My records show vitamin D low, 25-OH vitamin D low, muscle weakness and fatigue": one test, two names."""
+    found = ranked(symptoms=[symptom("Fatigue"), symptom("Muscle weakness")], labs=[result("Vitamin D", 22, "Low")])
+    assert found["vitamin_d_deficiency"]["question"].count("itamin D low") == 1
 
 
 def test_a_condition_the_records_name_already_is_not_worth_asking_about():

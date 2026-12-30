@@ -169,7 +169,7 @@ def test_abnormal_eeg_does_not_rule_out_epilepsy():
     result = SnowballEngine()._score_condition(
         "epilepsy", CONDITION_DB["epilepsy"], [_item("Abnormal EEG", "lab", "high")]
     )
-    assert result["ruled_out"] is False
+    assert result["against"] == []
 
 
 def test_sarcoid_hallmark_does_not_rule_sarcoidosis_out():
@@ -181,10 +181,10 @@ def test_sarcoid_hallmark_does_not_rule_sarcoidosis_out():
         [_item("Non-caseating granulomas", "finding")],
     )
     assert "non-caseating granulomas" in [p.lower() for p in result["matched"]]
-    assert result["ruled_out"] is False
+    assert result["against"] == []
 
 
-def test_normal_lab_still_rules_a_condition_out():
+def test_a_normal_lab_is_still_found_for_a_condition():
     """Rule-outs read '<name> normal', which _snowball_input builds from a
     Normal flag. Whole-token matching must keep that path working."""
     profile = {"clinical_timeline": {
@@ -195,7 +195,7 @@ def test_normal_lab_still_rules_a_condition_out():
     hypothyroidism = next(
         r for r in data["ranked_conditions"] if r["id"] == "hypothyroidism"
     )
-    assert hypothyroidism["ruled_out"] is True
+    assert hypothyroidism["against"] == ["TSH 2.1 (normal)"]
 
 
 def test_plural_record_text_still_matches_a_singular_pattern():

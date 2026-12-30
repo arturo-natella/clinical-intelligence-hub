@@ -1155,6 +1155,9 @@ class ReportBuilder:
                 "    In your records: " + "; ".join(entry["text"] for entry in condition["evidence"]))
             if condition["missing"]:
                 self._doc.add_paragraph("    The app didn't find: " + ", ".join(condition["missing"]))
+            if condition["against"]:
+                self._doc.add_paragraph(f"    Points the other way: {'; '.join(condition['against'])}. "
+                                        "How much that says, your doctor can tell.")
             self._ask(condition["question"], indent="    ")
         if len(worth_asking) > 10:
             self._doc.add_paragraph(f"{len(worth_asking) - 10} more are in the app, under Differential Dx.")

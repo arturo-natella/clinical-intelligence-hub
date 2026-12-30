@@ -157,7 +157,7 @@ def test_model_synonym_counts_toward_a_matched_condition(monkeypatch):
 
 
 def test_capped_batch_takes_the_strongest_candidate_first(monkeypatch):
-    """Rule-outs first (they can demote a candidate), then missing findings."""
+    """Missing findings first, then what points the other way."""
     sent = []
     real_expand_terms = ai_matcher.AIMatcher.expand_terms
 
@@ -183,9 +183,9 @@ def test_capped_batch_takes_the_strongest_candidate_first(monkeypatch):
         {"text": "Weight loss"},  # one weak hyperthyroidism match
     ]})
 
-    # Hypothyroidism leads: its rule-outs, then its first missing finding
-    # the table can't resolve ("hypothyroidism" and "fatigue" are in it).
-    assert sent == ["tsh normal", "t4 normal", "weight gain"]
+    # Hypothyroidism leads, with the missing findings the table can't
+    # resolve ("hypothyroidism" and "fatigue" are in it).
+    assert sent == ["weight gain", "constipation", "dry skin"]
 
 
 def test_expand_terms_skips_terms_the_table_covers(monkeypatch):
