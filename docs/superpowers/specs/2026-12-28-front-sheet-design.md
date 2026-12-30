@@ -160,7 +160,7 @@ entries are added only with a source someone opened.
 
 The sheet was built from this design on 2026-12-30. Where building and its reviews showed the
 text above to be wrong or silent, the session that built it decided, and each decision is listed
-here. Arturo approved the design above; he has not reviewed these.
+here. The owner approved the design above and has not reviewed these.
 
 **Starting day and dates**
 
@@ -205,7 +205,7 @@ here. Arturo approved the design above; he has not reviewed these.
   plain number ("<0.3"), with their range when one is stored.
 - A run of results ("Four results in a row") ends at a day measured in another unit.
 
-**Results the records mark as critical (added 2026-12-30, Arturo: "Fix it")**
+**Results the records mark as critical (added 2026-12-30, the owner: "Fix it")**
 
 - The sheet opens with "Marked critical in the records" whenever the records mark a result
   critical. A listed test whose newest result is marked critical moves there with its measured
@@ -297,7 +297,7 @@ here. Arturo approved the design above; he has not reviewed these.
 
 The reviews found these. Each prints only for a particular shape of record, and none shows on the
 sample patient. The four that could print a false sentence about medicines or about an earlier
-result were fixed on 2026-12-30, at Arturo's word ("Fix the four"), and are described above.
+result were fixed on 2026-12-30, at the owner's word ("Fix the four"), and are described above.
 
 - One result stored twice on a day, once without its unit and marked Critical and once with its
   unit and another mark: as the newest result, its line keeps the mark and the note but loses the
