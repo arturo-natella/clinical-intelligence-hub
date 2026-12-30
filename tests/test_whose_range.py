@@ -401,3 +401,27 @@ def test_the_trend_of_a_result_that_is_off_asks_what_to_do():
     (trend,) = everything_said(course("Potassium", "mmol/L", (4.1, 4.4, 7.5), ""))["trends"]["trajectories"]
     assert trend["question"] == ("My Potassium went from 4.1 to 7.5 mmol/L, above the typical range. "
                                  "What does that mean for me, and what should we do about it?")
+
+
+@pytest.mark.parametrize("name, unit, values, mark, printed, ends, listed", [
+    ("Hemoglobin A1c", "%", (9.4, 8.8, 8.2), "", None, " The newest result is above the typical range.", "↓ falling, now 8.2 %, above the typical range"),
+    ("LDL Cholesterol", "mg/dL", (158, 138, 118), "", (0, 99), " The newest result is above its range.", "↓ falling, now 118 mg/dL, above its range"),
+    ("Creatinine", "mg/dL", (0.8, 0.95, 1.1), "High", None, " The records mark the newest result High.",
+     "↑ rising, now 1.1 mg/dL, marked High in the records"),
+    ("Creatinine", "mg/dL", (0.8, 0.95, 1.1), "", None, " The results lie close to one line.",
+     "↑ rising, now 1.1 mg/dL, moving toward the end of its range"),
+    ("Hemoglobin A1c", "%", (9.4, 7.8, 7.9), "", None, " from 7.8 to 7.9 %. It is above the typical range.",
+     "↓ falling, now 7.9 %, above the typical range"),
+])
+def test_a_trend_says_when_its_newest_result_is_off(name, unit, values, mark, printed, ends, listed):
+    """In the list only a creatinine still inside its range had a sign, and an HbA1c of 8.2 beside it had none."""
+    (trend,) = everything_said(course(name, unit, values, mark, printed))["trends"]["trajectories"]
+    assert trend["about"].endswith(ends)
+    if not shutil.which("node"):
+        pytest.skip("node is not installed")
+    page = Path(__file__).parent.parent / "src/ui/static/js/trajectories.js"
+    script = f"""const page = {{document: {{addEventListener() {{}}}}, window: {{}}}};
+        require("vm").runInNewContext(require("fs").readFileSync({json.dumps(str(page))}, "utf8"), page);
+        console.log(page.Trajectories._inShort({json.dumps(trend)}));"""
+    answer = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=30)
+    assert answer.stdout.strip() == listed, answer.stderr[-400:]

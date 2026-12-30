@@ -22,6 +22,13 @@ var Trajectories = {
     _data: null,
     _activeIdx: 0,
 
+    /** One line for the list: a result that is off is called that, not only one still on its way there. */
+    _inShort: function(t) {
+        var way = { rising: "\u2191 rising", falling: "\u2193 falling", stable: "\u2192 hardly changed",
+            varying: "\u2195 up and down" }[t.trend.direction];
+        return way + ", now " + t.newest + (t.off || (t.warnings.length ? ", moving toward the end of its range" : ""));
+    },
+
     /** Escape HTML entities for safe text insertion. */
     _escapeHtml: function(str) {
         if (!str) return "";
@@ -175,10 +182,7 @@ var Trajectories = {
 
                 var metaEl = document.createElement("div");
                 metaEl.className = "traj-item-meta";
-                var way = { rising: "\u2191 rising", falling: "\u2193 falling", stable: "\u2192 hardly changed",
-                    varying: "\u2195 up and down" }[t.trend.direction];
-                metaEl.textContent = way + ", now " + t.newest
-                    + (t.warnings && t.warnings.length > 0 ? " \u26a0" : "");
+                metaEl.textContent = self._inShort(t);
                 item.appendChild(metaEl);
 
                 item.addEventListener("click", function() {

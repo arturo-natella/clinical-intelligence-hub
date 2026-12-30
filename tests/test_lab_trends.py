@@ -85,7 +85,8 @@ def test_the_sentences_say_what_was_measured_and_that_the_rest_is_arithmetic():
 def test_a_steady_value_is_not_called_fine():
     """An HbA1c that stays at 9 was "stable. No concerns."."""
     steady = trend(*results("HbA1c", (9.0, 9.1, 9.0, 9.1, 9.0), "%", 4, 5.6))
-    assert steady["about"] == "Hardly changed: 9 to 9.1 % between January 2025 and December 2026 (5 results)."
+    assert steady["about"] == ("Hardly changed: 9 to 9.1 % between January 2025 and December 2026 (5 results). "
+                               "The newest result is above the typical range.")
     assert steady["ahead"] == "" and steady["projection_12mo"] is None and steady["warnings"] == []
     page = (ROOT / "src/ui/static/js/trajectories.js").read_text()
     assert "No concerns" not in page and "certainty of this trend" not in page and "Normal up to" not in page
@@ -93,7 +94,8 @@ def test_a_steady_value_is_not_called_fine():
 
 def test_results_that_go_up_and_down_get_no_line_ahead():
     found = trend(*results("Glucose", (100, 180, 95, 170, 118), "mg/dL", 70, 99))
-    assert found["about"] == "Goes up and down between 95 and 180 mg/dL (5 results, January 2025 to December 2026)."
+    assert found["about"] == ("Goes up and down between 95 and 180 mg/dL (5 results, January 2025 to December 2026). "
+                              "The newest result is above its range.")
     assert found["question"].startswith("My Glucose goes up and down between 95 and 180 mg/dL. ")
     assert found["ahead"] == "" and found["projection_6mo"] is None and found["warnings"] == []
     assert found["trend_line"][-1]["date"] == DAYS[-1]
@@ -136,7 +138,7 @@ def test_results_of_one_month_are_named_by_their_days():
 def test_a_newest_result_that_went_the_other_way_is_named():
     """An HbA1c of 9.4, 9.1, 8.5, 7.8 and then 8.2 was "falling", and nothing said that it had just risen."""
     turned = trend(*results("HbA1c", (9.4, 9.1, 8.5, 7.8, 8.2), "%", 4, 5.6))
-    assert turned["about"].endswith("The newest result went the other way: from 7.8 to 8.2 %.")
+    assert turned["about"].endswith("The newest result went the other way: from 7.8 to 8.2 %. It is above the typical range.")
     assert turned["ahead"] == ""
     assert "the other way" not in trend(*results("HbA1c", (9.4, 9.1, 8.5, 7.8, 7.8), "%", 4, 5.6))["about"]
 

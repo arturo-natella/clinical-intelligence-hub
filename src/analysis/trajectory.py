@@ -296,11 +296,13 @@ class TrajectoryForecaster:
             about = f"{direction.capitalize()} from {number_text(ys[0])} to {said(ys[-1])} {when} {_FIT[fit]}"
             if turned:
                 about += f" {'Then it' if newer else 'The newest result'} went the other way: from {number_text(ys[-2])} to {said(ys[-1])}."
+        off = how_off(item) if outside_now(item) and not item["unfit"] else ""
         if is_flagged(item["mark"]):  # inside the range, and marked all the same: the mark counts
             warnings = []
             about += f" The records mark the newest result {item['mark']}."
-        if not newer and not item["unfit"] and outside_now(item):
-            off = how_off(item)
+        elif off and not newer:
+            about += f" {'It' if turned and direction in ('rising', 'falling') else 'The newest result'} is {off[2:]}."
+        if off and not newer:
             moved += f". The newest one, {said(ys[-1])}, is{off[1:]}" if " between " in moved else off
             ask = "What does that mean for me, and what should we do about it?"
         if newer:
@@ -321,6 +323,7 @@ class TrajectoryForecaster:
                 "fit": fit,
             },
             "newest": newer["result"] if newer else said(ys[-1]),
+            "off": off,
             "about": " ".join([about, *item["notes"]]),
             "ahead": "If it went on in a straight line: " + ", ".join(
                 f"{said(point['value'])} in {months} months" for months, point in ((6, in_6), (12, in_12)) if point) + "."
