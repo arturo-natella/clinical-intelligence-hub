@@ -243,7 +243,7 @@ _UNITLESS = frozenset({"", "ratio", "{ratio}", "inr", "ph", "index"})
 
 # Raised when the matcher, the seed codes, or the repair below change, so a
 # profile saved before is repaired once more when it next loads.
-CODES_VERSION = 2
+CODES_VERSION = 3
 
 # Until 2026-11-03 names were matched by raw substring ("na" inside
 # "urinalysis" gave Sodium), and many rows held another test's code. These
@@ -325,7 +325,8 @@ def repair_saved_lab_codes(profile: dict, db: "LOINCDatabase") -> dict:
     """
     if not isinstance(profile, dict) or not profile:
         return profile
-    if (profile.get("lab_codes_version") or 0) >= CODES_VERSION:
+    saved = profile.get("lab_codes_version") or 0
+    if saved >= CODES_VERSION:
         return profile
     for lab in (profile.get("clinical_timeline") or {}).get("labs") or []:
         if not isinstance(lab, dict):
@@ -336,7 +337,8 @@ def repair_saved_lab_codes(profile: dict, db: "LOINCDatabase") -> dict:
             unit=lab.get("unit"),
             reference_low=lab.get("reference_low"),
             reference_high=lab.get("reference_high"),
-            saved_by_old_matcher=True,
+            # From version 2 on the codes are right. Only units have been learned since (3).
+            saved_by_old_matcher=saved < 2,
         )
         for key, value in zip(("loinc_code", "reference_low", "reference_high"), repaired):
             if lab.get(key) != value:
