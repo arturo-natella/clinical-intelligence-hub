@@ -2590,7 +2590,7 @@ def _lab_display_name(raw: str) -> str:
 def _get_lab_trends(labs):
     """Return labs that have 3+ data points, suitable for sparkline rendering."""
     from collections import defaultdict
-    by_name = defaultdict(list)
+    by_name, worded = defaultdict(list), {}
     # Map normalized keys -> display name (use first occurrence as canonical)
     display_names = {}
     for lab in labs:
@@ -2620,6 +2620,8 @@ def _get_lab_trends(labs):
                 "ref_low": lab.get("reference_low"),
                 "ref_high": lab.get("reference_high"),
             })
+        elif lab_has_result(lab) and date > worded.get(norm, {"date": ""})["date"]:
+            worded[norm] = {"text": lab_result_text(lab), "date": date}
     # Only return tests with 3+ data points in the newest point's unit, by date:
     # one axis cannot hold 7.5 % and 58 mmol/mol.
     trends = {}
@@ -2628,6 +2630,9 @@ def _get_lab_trends(labs):
         unit = points[-1]["_unit_key"]
         points = [p for p in points if p.pop("_unit_key") == unit]
         if len(points) >= 3:
+            # The last point is not the newest result then, and the page says so
+            if norm in worded and points[-1]["date"] < worded[norm]["date"] <= f"{datetime.now():%Y-%m-%d}":
+                points[-1]["newer"] = worded[norm]
             trends[display_names[norm]] = points
     return trends
 

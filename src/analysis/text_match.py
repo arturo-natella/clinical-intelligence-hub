@@ -89,6 +89,10 @@ SOMETHING_ELSE = {
     "depression": ("ST depression", "PR depression", "respiratory depression", "marrow depression"),
     "edema": ("macular edema", "pulmonary edema", "cerebral edema", "corneal edema", "marrow edema"),
     "neuropathy": ("optic neuropathy",),
+    "stroke": ("stroke volume", "stroke prevention", "heat stroke"),
+    "kidney failure": ("acute kidney failure",),
+    "renal failure": ("acute renal failure",),
+    "confused": ("confused about", "confused by"),
 }
 
 
@@ -106,12 +110,12 @@ def stated(text: str, phrase: str) -> str:
 
 
 _KIN = (r"(?:(?:maternal|paternal)\s+)?(?:(?:grand|great[- ]?)*(?:mother|father|aunt|uncle)|grandparent|parent|mom|dad|"
-        r"sister|brother|sibling|cousin|daughter|son|niece|nephew)s?")
+        r"sister|brother|sibling|cousin|daughter|son|niece|nephew|husband|wife|spouse|partner)s?")
 _OF_THE_PAST = re.compile(
     r"^\W*(?:(?:personal|past)\s+(?:medical\s+)?(?:history|hx)|history\s+of|hx\s+of|h/o)\b", re.I)
 _OF_FAMILY = re.compile(
     r"^\W*(?:(?:family|fam)\s+(?:medical\s+)?(?:history|hx)|fhx?|f/h)\b"
-    rf"|^\W*{_KIN}\s*(?::|with\b|had\b|has\b|died\b)"
+    rf"|^\W*{_KIN}\s*(?::|with\b|had\b|has\b|died\b)|[,(]\s*{_KIN}\W*$"
     rf"|\bin\s+(?:(?:his|her|their|the|my)\s+)?{_KIN}\W*$"
     r"|\bruns?\s+in\s+(?:(?:his|her|their|the|my)\s+)?family\b", re.I)
 

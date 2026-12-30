@@ -177,9 +177,7 @@ var Trajectories = {
                 metaEl.className = "traj-item-meta";
                 var way = { rising: "\u2191 rising", falling: "\u2193 falling", stable: "\u2192 hardly changed",
                     varying: "\u2195 up and down" }[t.trend.direction];
-                var last = t.data_points[t.data_points.length - 1];
-                metaEl.textContent = way + ", now " + last.value
-                    + (t.unit ? " " + t.unit : "")
+                metaEl.textContent = way + ", now " + t.newest
                     + (t.warnings && t.warnings.length > 0 ? " \u26a0" : "");
                 item.appendChild(metaEl);
 

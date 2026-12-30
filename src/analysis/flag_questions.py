@@ -9,10 +9,10 @@ says and nothing else: no cause, no rating, no advice.
 import re
 from datetime import date
 
-from src.analysis.med_lab_mapping import INR_GOALS, dosed_by_inr, inr_words, is_inr
+from src.analysis.med_lab_mapping import BEYOND_BOTH, dosed_by_inr, inr_goals, inr_words, is_inr
 from src.analysis.text_match import mentions
 from src.standardization.record_categories import (
-    flag_direction, is_flagged, lab_flag, lab_result_text, lab_test_key, newest_results, number_text, plain_number,
+    FLAG_ONLY_TEXT, flag_direction, is_flagged, lab_flag, lab_result_text, lab_test_key, newest_results, number_text,
 )
 
 # On these nobody has put a rating
@@ -73,12 +73,11 @@ def _is_about(flag, lab) -> bool:
 
 
 def own_goal(lab, timeline) -> dict | None:
-    """The medicine, the words and whether the goal is met, for the INR of somebody who takes warfarin.
+    """The medicine, the words, the label and whether both goals are met, for the INR of somebody who takes warfarin.
 
     The range a lab prints is for people who don't: an INR of 2.6 is "high" there, one of 1.0 "normal".
     """
-    value = plain_number(lab)
-    if value is None or not is_inr(lab_name(lab)):
+    if not is_inr(lab) or not re.search(r"\d", lab_result_text(lab)):
         return None
     from src.report.one_axis import medicines_of  # it imports from this module
 
@@ -86,9 +85,10 @@ def own_goal(lab, timeline) -> dict | None:
         day = date.fromisoformat(str(lab.get("test_date") or "")[:10])
     except ValueError:
         day = None
-    medicine = dosed_by_inr(lab_name(lab), day, medicines_of(timeline))
-    return {"medicine": medicine, "says": inr_words(medicine, value, range_text(lab)),
-            "met": INR_GOALS[0] <= value <= INR_GOALS[1]} if medicine else None
+    medicine, goals = dosed_by_inr(lab, day, medicines_of(timeline)), inr_goals(lab)
+    return {"medicine": medicine["name"], "beside": "with" if medicine["periods"] else "and",
+            "says": inr_words(medicine, lab, range_text(lab)), "met": goals == ("within", "within"),
+            "label": OUTSIDE if goals in BEYOND_BOTH else OWN_GOAL} if medicine else None
 
 
 def _lab_question(lab, timeline) -> str:
@@ -97,7 +97,10 @@ def _lab_question(lab, timeline) -> str:
     if goal := own_goal(lab, timeline):
         return (f"My {lab_name(lab)} was {lab_result_text(lab)}{on_day}. "
                 f"Is that where it should be for me with {goal['medicine']}?")
-    return (f"My {lab_name(lab)} result was {lab_result_text(lab)}{on_day}, {where} the reference range. "
+    result = lab_result_text(lab)
+    was = (f"was marked {lab_flag(lab)}{on_day}" if result == FLAG_ONLY_TEXT else
+           f"was {result}{on_day}, {where} the reference range")
+    return (f"My {lab_name(lab)} result {was}. "
             f"What could be behind it, and should we check it again or do something about it?")
 
 
@@ -155,8 +158,8 @@ def lab_flags(timeline, known) -> list:
         found.append({
             "category": "Lab Finding",
             "severity": "critical" if critical else "moderate",
-            "severity_label": "Marked critical" if critical else OWN_GOAL if goal and goal["met"] else OUTSIDE,
-            "title": f"{lab_name(newest)} {lab_result_text(newest)} with {goal['medicine']}" if goal
+            "severity_label": "Marked critical" if critical else goal["label"] if goal else OUTSIDE,
+            "title": f"{lab_name(newest)} {lab_result_text(newest)} {goal['beside']} {goal['medicine']}" if goal
                      else f"{lab_name(newest)} {_WHERE.get(flag_direction(newest), 'outside')} the reference range",
             "description": f"{lab_result_text(newest)}{on_day}. "
                            + (goal["says"] if goal else f"Reference range: {reference}." if reference

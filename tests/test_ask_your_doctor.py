@@ -104,21 +104,79 @@ def _takes(name, **more):
 
 
 @pytest.mark.parametrize("value, flag, where, label", [
-    (2.6, "High", "within", "Has its own goal"),
-    (4.9, "High", "above", "Outside range"),
-    (1.4, "High", "below", "Outside range"),  # high for the lab, too low for warfarin
-    (1.0, "Normal", "below", "Outside range"),
-    (7.2, "Critical high", "above", "Marked critical"),
+    (2.6, "High", "within both", "Has its own goal"),
+    (2.2, "High", "within the usual goal and below the one for those heart valves", "Has its own goal"),
+    (3.3, "High", "above the usual goal and within the one for those heart valves", "Has its own goal"),
+    (3.3, "Normal", "above the usual goal and within the one for those heart valves", "Has its own goal"),
+    (4.9, "High", "above both", "Outside range"),
+    (1.4, "High", "below both", "Outside range"),  # high for the lab, too low for warfarin
+    (1.0, "Normal", "below both", "Outside range"),
+    (7.2, "Critical high", "above both", "Marked critical"),
 ])
 def test_the_inr_on_warfarin_is_measured_by_its_own_goal(value, flag, where, label):
     (found,) = lab_flags({"labs": [_inr(value, flag)], "medications": [_takes("Warfarin")]}, [])
     assert found["title"] == f"INR {value:g} with Warfarin"
-    assert f"The usual goal with Warfarin is 2 to 3, with some heart valves up to 3.5: the newest result is {where} that." \
-        in found["description"]
-    assert "The lab's range (0.9 to 1.1) is for people who don't take it." in found["description"]
+    assert ("The usual goal with Warfarin is 2 to 3, with some heart valves 2.5 to 3.5. The newest result is "
+            f"{where}. Your own goal is the one your doctor set. The lab's range (0.9 to 1.1) is for people who don't "
+            "take it.") in found["description"]
     assert found["severity_label"] == label
     assert found["question_for_doctor"] == (
         f"My INR was {value:g} on November 1, 2026. Is that where it should be for me with Warfarin?")
+
+
+@pytest.mark.parametrize("value, flag, where, label", [
+    (">8.0", "Critical High", " The newest result is above both.", "Marked critical"),
+    ("<1.0", "Normal", " The newest result is below both.", "Outside range"),
+    (">2.4", "High", "", "Has its own goal"),
+])
+def test_an_inr_with_a_sign_is_measured_by_the_goal_too(value, flag, where, label):
+    """"<1.0" is normal for the lab and no protection at all for somebody who takes warfarin."""
+    (found,) = lab_flags({"labs": [{**_inr(None, flag), "value_text": value}], "medications": [_takes("Warfarin")]}, [])
+    assert found["title"] == f"INR {value} with Warfarin" and found["severity_label"] == label
+    assert f"2.5 to 3.5.{where} Your own goal is" in found["description"]
+    assert found["question_for_doctor"].endswith("Is that where it should be for me with Warfarin?")
+
+
+def test_a_goal_the_lab_prints_counts_like_any_range():
+    """Some labs print the goal of 2 to 3 itself: it was called a range "for people who don't take it"."""
+    def flags(value, flag, **more):
+        return lab_flags({"labs": [{**_inr(value, flag), **more}], "medications": [_takes("Warfarin")]}, [])
+
+    goal = {"reference_low": 2.0, "reference_high": 3.0}
+    written = {"reference_low": None, "reference_high": None, "reference_range": "2.0-3.0"}
+    for printed in (goal, written):
+        assert flags(2.2, "Normal", **printed) == []
+        (found,) = flags(3.4, "High", **printed)
+        assert found["title"] == "INR above the reference range" and "don't take it" not in found["description"]
+
+
+@pytest.mark.parametrize("unit", ["sec", "seconds", "Secs.", "s"])
+def test_a_clotting_time_in_seconds_is_no_inr(unit):
+    """"PT/INR" 12.4 sec was "above" the goal for the INR."""
+    seconds = {**_inr(12.4, "Normal"), "name": "PT/INR", "unit": unit, "reference_low": 9.5, "reference_high": 13.5}
+    assert lab_flags({"labs": [seconds], "medications": [_takes("Warfarin")]}, []) == []
+    # The range tells it too, when the unit is missing
+    assert lab_flags({"labs": [{**seconds, "unit": ""}], "medications": [_takes("Warfarin")]}, []) == []
+
+
+def test_without_a_start_date_the_words_say_so():
+    timeline = {"labs": [_inr(1.0, "Normal")], "medications": [_takes("Warfarin", start_date=None)]}
+    (found,) = lab_flags(timeline, [])
+    assert found["title"] == "INR 1 and Warfarin"
+    assert ("The records don't say since when you take Warfarin. With it, the usual goal is 2 to 3, with some heart valves "
+            "2.5 to 3.5. The newest result is below both.") in found["description"]
+    timeline["medications"].append(_takes("Coumadin"))
+    assert lab_flags(timeline, [])[0]["title"] == "INR 1 with Coumadin"  # this one was taken that day
+
+
+def test_warfarin_that_begins_later_was_not_taken_then():
+    later = (date.today() + timedelta(days=40)).isoformat()
+    for start in ("2026-11-20", later):
+        assert lab_flags({"labs": [_inr(1.0, "Normal")], "medications": [_takes("Warfarin", start_date=start)]}, []) == []
+    from src.report.one_axis import sheet
+
+    shown = sheet({"labs": [_inr(1.0, "Normal")], "medications": [_takes("Warfarin", start_date=later)]})
+    assert shown["undated"] == [f"Warfarin (starts {date.fromisoformat(later):%b %Y})"]
 
 
 def test_the_brand_name_counts_and_the_analysis_own_finding_asks_the_same():
@@ -148,7 +206,7 @@ def test_the_printout_says_what_the_newest_inr_means_with_warfarin(tmp_path):
     ReportBuilder().generate(profile, tmp_path / "report.docx")
     text = [paragraph.text for paragraph in Document(str(tmp_path / "report.docx")).paragraphs]
     start = next(i for i, line in enumerate(text) if line.startswith("INR: 2.6 [High]"))
-    assert any("the newest result is below that. The lab's range" in line for line in text[start:start + 4])
+    assert any("The newest result is below both. Your own goal" in line for line in text[start:start + 4])
 
 
 def test_the_dashboard_counts_the_inr_as_unrated(sample):

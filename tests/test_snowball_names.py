@@ -40,7 +40,8 @@ ALREADY_THERE = {
     "congestive_heart_failure": ["Heart failure, unspecified", "Chronic systolic (congestive) heart failure",
         "HFrEF", "CHF", "Acute on chronic diastolic heart failure"],
     "coronary_artery_disease": ["Atherosclerotic heart disease of native coronary artery without angina pectoris",
-        "CAD", "Coronary heart disease", "Ischemic heart disease", "Old myocardial infarction"],
+        "CAD", "Coronary heart disease", "Ischemic heart disease", "Old myocardial infarction", "S/P CABG x3",
+        "S/P PCI with stent to LAD", "NSTEMI 2021", "Stable angina pectoris"],
     "atrial_fibrillation": ["Paroxysmal atrial fibrillation", "Afib", "Unspecified atrial fibrillation", "A-fib"],
     "hypertension": ["Essential (primary) hypertension", "High blood pressure", "HTN",
         "Hypertensive heart disease without heart failure"],
@@ -51,9 +52,11 @@ ALREADY_THERE = {
         "Bilateral pulmonary emboli", "PE"],
     "cirrhosis": ["Unspecified cirrhosis of liver", "Alcoholic cirrhosis of liver without ascites"],
     "diabetes_type_2": ["Type 2 diabetes mellitus without complications", "Diabetes mellitus, type 2",
-        "Type II diabetes", "T2DM", "Diabetes mellitus type II", "Type 1 diabetes mellitus", "Diabetes", "DM2"],
+        "Type II diabetes", "T2DM", "Diabetes mellitus type II", "Type 1 diabetes mellitus", "Diabetes", "DM2",
+        "Type 2 DM", "T1DM", "NIDDM", "DM type II"],
     "renal_insufficiency": ["Chronic kidney disease, stage 3a", "CKD stage 3", "Chronic renal insufficiency",
-        "End stage renal disease", "ESRD", "Chronic renal disease"],
+        "End stage renal disease", "ESRD", "Chronic renal disease", "Kidney failure, on dialysis", "Renal failure",
+        "Kidney transplant 2019"],
     "hypothyroidism": ["Hypothyroidism, unspecified", "Autoimmune thyroiditis", "Hashimoto's thyroiditis",
         "Postprocedural hypothyroidism", "Underactive thyroid"],
     "hyperthyroidism": ["Thyrotoxicosis with diffuse goiter without thyrotoxic crisis or storm", "Graves' disease",
@@ -76,7 +79,7 @@ ALREADY_THERE = {
     "fibromyalgia": ["Fibromyalgia"],
     "chronic_fatigue_syndrome": ["Myalgic encephalomyelitis/chronic fatigue syndrome", "ME/CFS",
         "Chronic fatigue syndrome"],
-    "multiple_sclerosis": ["Multiple sclerosis", "MS", "Relapsing remitting multiple sclerosis"],
+    "multiple_sclerosis": ["Multiple sclerosis", "MS", "Relapsing remitting multiple sclerosis", "Relapsing-remitting MS", "RRMS"],
     "ankylosing_spondylitis": ["Ankylosing spondylitis of unspecified sites in spine", "Axial spondyloarthritis"],
     "psoriatic_arthritis": ["Other psoriatic arthropathy", "Psoriatic arthritis"],
     "gout": ["Gout, unspecified", "Idiopathic gout, right ankle and foot", "Gouty arthritis"],
@@ -99,7 +102,7 @@ ALREADY_THERE = {
     "vitamin_d_deficiency": ["Vitamin D deficiency, unspecified", "Low vitamin D", "Vitamin D insufficiency"],
     "breast_cancer": ["Malignant neoplasm of unspecified site of right female breast",
         "Invasive ductal carcinoma of breast", "Breast carcinoma",
-        "Personal history of malignant neoplasm of breast"],
+        "Personal history of malignant neoplasm of breast", "IDC left breast, stage 2", "DCIS, right breast"],
     "lung_cancer": ["Malignant neoplasm of upper lobe, right bronchus or lung", "NSCLC", "Adenocarcinoma of lung",
         "Non-small cell lung carcinoma"],
     "colorectal_cancer": ["Malignant neoplasm of colon, unspecified", "Colon cancer", "Rectal cancer",
@@ -191,6 +194,12 @@ def test_a_condition_is_noticed_by_every_name_records_have_for_it(cond_id):
     ("aortic_stenosis", "Atherosclerosis of aorta and stenosis of left carotid artery"),
     ("renal_insufficiency", "Chronic liver disease and kidney stones"),
     ("aortic_stenosis", "As described in the outside report"),
+    ("breast_cancer", "Encounter for screening mammogram for malignant neoplasm of breast"),
+    ("prostate_cancer", "Encounter for screening for malignant neoplasm of prostate"),
+    ("hepatitis_b", "Need for hepatitis B vaccination"),
+    ("stroke", "No evidence of stroke"),
+    ("stroke", "Heat stroke"),
+    ("renal_insufficiency", "Acute kidney failure, unspecified"),
 ])
 def test_another_condition_is_not_taken_for_it(cond_id, diagnosis):
     assert not named(cond_id, diagnosis)
@@ -208,7 +217,17 @@ def test_a_scan_that_begins_with_as_does_not_name_aortic_stenosis():
 def test_what_a_relative_had_is_not_the_persons_and_what_the_person_had_is():
     assert not named("colorectal_cancer", "Family history of malignant neoplasm of colon")
     assert not named("breast_cancer", "Mother with breast cancer")
+    assert not named("colorectal_cancer", "Colon cancer, father")
+    assert not named("colorectal_cancer", "Husband has colon cancer")
     assert named("breast_cancer", "Personal history of malignant neoplasm of breast")
+
+
+def test_an_illness_a_medicine_is_taken_for_is_known():
+    """Somebody who takes levothyroxine for hypothyroidism was asked whether hypothyroidism is worth checking."""
+    signs = [symptom("Fatigue"), symptom("Cold intolerance"), symptom("Constipation"), symptom("Dry skin")]
+    for reason, known in (("Hypothyroidism", True), ("", False), ("prevention of hypothyroidism", False)):
+        found = ranked(symptoms=signs, medications=[{"name": "Levothyroxine", "status": "active", "reason": reason}])["hypothyroidism"]
+        assert (found["named"], found["worth_asking"]) == (known, not known), reason
 
 
 # ── What counts as a finding ─────────────────────────────────
@@ -289,7 +308,10 @@ def test_no_typical_finding_is_a_word_the_app_cannot_find():
     ("Headache on one side", "unilateral headache"), ("Throbbing headache", "pulsating headache"),
     ("Sensitivity to light", "photophobia"), ("Blurry vision", "visual changes"), ("Seeing double", "diplopia"),
     ("Dizzy spells", "dizziness"), ("Vertigo", "dizziness"), ("Loss of balance", "ataxia"), ("Muscle twitching", "fasciculations"),
-    ("Shaky hands", "tremor"), ("Numb feet", "numbness"), ("Weakness in my legs", "muscle weakness"),
+    ("Shaky hands", "tremor"), ("My hands are shaking", "tremor"), ("My handwriting got smaller", "micrographia"),
+    ("I passed out in the kitchen", "syncope"), ("Confused last night", "altered mental status"),
+    ("My tongue is swollen", "angioedema"), ("Swelling of the lips", "angioedema"), ("I can't breathe", "dyspnea"),
+    ("Arm weakness", "hemiparesis"), ("Weakness in my left arm", "hemiparesis"), ("Numb feet", "numbness"), ("Weakness in my legs", "muscle weakness"),
     ("Trouble focusing", "poor concentration"), ("Feeling down", "depressed mood"), ("Lost interest in things", "anhedonia"),
     ("I want to die", "suicidal ideation"), ("Nervousness", "anxiety"),
     ("Stomach ache", "abdominal pain"), ("Pain in the upper right belly", "right upper quadrant pain"),
@@ -315,6 +337,9 @@ def test_everyday_words_count_as_the_finding(entry, finding):
     ("Pain in the side of my head", "flank pain"), ("Eyelid twitching", "fasciculations"), ("No stomach pain", "abdominal pain"),
     ("Not dizzy", "dizziness"), ("Sore throat", "dysphagia"), ("Hot flashes", "flushing"), ("Swollen ankles", "joint swelling"),
     ("Tremor", "resting tremor"), ("Cough", "productive cough"), ("Headache", "temporal headache"),
+    ("The bank pays no interest", "anhedonia"), ("Shaking hands with everyone at church", "tremor"),
+    ("Small handwriting on the bottle, can't read it", "micrographia"),
+    ("I was confused about which pill to take", "altered mental status"),
 ])
 def test_everyday_words_that_mean_something_else_dont_count(entry, finding):
     assert not AIMatcher().said({"text": entry}, finding), (entry, finding)

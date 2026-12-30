@@ -502,6 +502,25 @@ def plain_number(lab):
         return None
 
 
+def against(lab, low, high) -> str:
+    """'below', 'within' or 'above' a range, as far as the result tells: ">8.0" is above one that ends at 5.1,
+    while ">3" may lie within one that ends at 3.5. '' when it doesn't tell, or without a range."""
+    if low is None and high is None:
+        return ""
+    value, sign = plain_number(lab), ""
+    if value is None:
+        text = " ".join(_own_text(lab).lower().split()).replace("\u2265", ">=").replace("\u2264", "<=")
+        signed = _NUMBER_WITH_UNIT.fullmatch(text)
+        if not signed or not signed[1]:
+            return ""
+        sign, value = signed[1][0], float(signed[2].replace(",", ""))
+    if sign == "<":
+        return ("within" if value <= high else "") if not low else "below" if value <= low else ""
+    if sign == ">":
+        return ("within" if value >= low else "") if high is None else "above" if value >= high else ""
+    return "below" if low is not None and value < low else "above" if high is not None and value > high else "within"
+
+
 def unit_key(lab) -> str:
     """The entry's unit for comparing two results: case, spaces and the micro sign ignored."""
     return re.sub(r"\s+", "", _text(_field(lab, "unit")).lower()).replace("µ", "u").replace("μ", "u").replace("percent", "%")

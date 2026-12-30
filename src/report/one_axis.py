@@ -21,9 +21,11 @@ from src.analysis.anomaly_investigator import AnomalyInvestigator
 from src.analysis.med_lab_mapping import DOSED_BY_KIDNEYS, MED_LAB_EFFECTS, acts_on
 from src.analysis.diagnostic_engine.pharmacogenomics import gene_result_types
 from src.analysis.side_effect_scorer import COMMON_SIDE_EFFECTS, GENE_DRUG_RISK
-from src.analysis.text_match import tells_of_family_or_past
+from src.analysis.text_match import stated, tells_of_family_or_past
 from src.models import is_negated_status
-from src.report.lab_charts import MIN_DAYS, _ticks as value_ticks, dated_ahead, in_no_one_unit, limits, measured_on, series
+from src.report.lab_charts import (
+    MIN_DAYS, _ticks as value_ticks, dated_ahead, in_no_one_unit, limits, measured_on, outside_now, series,
+)
 from src.standardization.record_categories import matches_test, number_text
 from src.standardization.rxnorm_db import generic_name
 
@@ -255,10 +257,11 @@ def _medicines(timeline, today) -> tuple:
             start, end = (day if day and day <= today else None
                           for day in (_day(med.get("start_date")), _day(med.get("end_date"))))
             over = end or str(med.get("status") or "").lower() in _OVER
-            running = running or not over
+            later = not start and _day(med.get("start_date"))  # a start that is still to come
+            running = running or not (over or later)
             source = med.get("provenance") or {}
             page_day = page_days.get((source.get("source_file"), source.get("source_page")))
-            if page_day and not over:
+            if page_day and not (over or later):
                 seen[page_day] = seen.get(page_day) or dose[0]
             if start and (not over or (end and start <= end)):
                 dated.append((start, end, dose))
@@ -268,7 +271,7 @@ def _medicines(timeline, today) -> tuple:
             elif over:
                 unknown = f"{name} ({f'started {_month(start)}, ' if start else ''}stopped on an unknown day)"
             else:
-                unknown = unknown or name
+                unknown = unknown or (f"{name} (starts {_month(later)})" if later else name)
         # A stop without a start ends the stretch it falls into
         dated += [(start, end, dose) for end, dose in stops for start, until, other in dated
                   if until is None and start < end and _same_dose(dose, other)]
@@ -392,8 +395,10 @@ def scan_name(entry) -> str:
 
 
 def is_hospital(entry) -> bool:
-    """Whether a note of the records tells of a stay in hospital or an emergency visit."""
-    return bool(_HOSPITAL.search(f"{str(entry.get('note_type') or '').replace('_', ' ')} {entry.get('summary') or ''}"))
+    """Whether a note of the records tells of a stay in hospital or an emergency visit, and not of none."""
+    said = str(entry.get("summary") or "")
+    return bool(_HOSPITAL.search(str(entry.get("note_type") or "").replace("_", " "))) or any(
+        stated(said, found[0]) for found in _HOSPITAL.finditer(said))
 
 
 def _events(timeline, today) -> list:
@@ -523,6 +528,8 @@ def _off(item, value) -> float:
 
 def _state(item):
     """Where the newest result stands against the oldest one shown: words, and whether they are good news."""
+    if item["newer"]:
+        return {"text": f"Newest: {item['newer']['result']}", "kind": item["newer"]["kind"]}
     if item["low"] is None and item["high"] is None:
         return None
     values = [value for _, value, _ in item["points"]]
@@ -629,12 +636,14 @@ def _count(times) -> str:
 
 def _lab_words(item, mine) -> list:
     """What the lab shows, in sentences: the whole course first, then the steps with a change of medicine."""
-    points, unit = item["points"], _unit(item)
-    (start, first, _), (end, last, outside) = points[0], points[-1]
+    points, unit, newer = item["points"], _unit(item), item["newer"]
+    (start, first, _), (end, last, _) = points[0], points[-1]
     moved = "stayed at" if first == last else f"{'fell' if last < first else 'rose'} from {number_text(first)} to"
     lab = [f"{item['name']} {moved} {number_text(last)}{unit} between {' and '.join(_both(start, end))}." if end > start
            else f"{item['name']} was {number_text(last)}{unit} on {_full(end)}."]
-    if item["range"]:
+    if newer:
+        lab.insert(0, newer["says"])
+    elif item["range"]:
         lab.append(f"The newest result is {_side(item, last) or 'inside'} the range ({item['range']}).")
     lab += item["notes"]
     turns = sorted(change for med in mine for change in med["changes"])
@@ -694,7 +703,7 @@ def sheet(timeline, years=None, today=None, readings=()) -> dict:
     days = days or turns + [day for med in medicines for day, _ in med["seen"]]
     if not days:
         return {"cards": [], "medicines": [], "symptoms": [], "events": [], "years": 0,
-                "start": None, "end": None, "undated": undated, "earlier": [], "older": [], "mixed": [], "ahead": []}
+                "start": None, "end": None, "undated": undated, "earlier": [], "older": [], "worded": [], "mixed": [], "ahead": []}
     end = max(days + turns)
 
     def back(count):
@@ -710,10 +719,15 @@ def sheet(timeline, years=None, today=None, readings=()) -> dict:
         years = next((count for count in (2, 5) if enough <= sum(
             len({point[0] for point in inside_of(item, count)}) >= MIN_DAYS for item in courses)), 0)
     found = [{**item, "points": inside_of(item, years)} for item in courses]
-    older = [item["name"] for item in found if not item["points"]]
+    older, worded = [], []
+    for item in found:
+        if not item["points"] and item["newer"] and item["newer"]["day"] >= back(years):
+            worded.append(f"{item['name']} (newest {item['newer']['result']}, {_full(item['newer']['day'])})")
+        elif not item["points"]:
+            older.append(item["name"])
     found = [item for item in found if item["points"]]
     # Outside the range first, and there the test with the most results: it has the most to compare
-    found.sort(key=lambda item: (not item["points"][-1][2], -len(item["points"])))
+    found.sort(key=lambda item: (not outside_now(item), -len(item["points"])))
     inside = [point[0] for item in found for point in item["points"]]
     inside += [entry[0] for row in symptoms for entry in row["entries"] if entry[0] >= back(years)]
     start = min(inside or [day for day in days if day >= back(years)] or [end])
@@ -819,7 +833,7 @@ def sheet(timeline, years=None, today=None, readings=()) -> dict:
         "events": [{"date": event["day"].isoformat(), "kind": event["kind"], "text": event["text"],
                     "source": event["source"]} for event in events],
         "years": years, "start": start.isoformat(), "end": end.isoformat(),
-        "undated": undated, "earlier": earlier, "older": older,
+        "undated": undated, "earlier": earlier, "older": older, "worded": worded,
         "mixed": in_no_one_unit(labs), "ahead": dated_ahead(timeline.get("labs")),
     }
 
@@ -1019,6 +1033,7 @@ def left_out(data, cards=MAX_CARDS, names_each=MAX_NAMES) -> list:
         ("Medicines with no start date in the records", data["undated"]),
         ("Medicines stopped before this time", data["earlier"]),
         ("Tests not measured in this time", data["older"]),
+        ("Tests with no exact number in this time", data["worded"]),
         ("Tests whose results aren't in one unit", data["mixed"]),
         ("Results left out because their day is still to come", data["ahead"]),
     ):

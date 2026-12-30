@@ -51,6 +51,7 @@ class TrajectoryForecaster:
                         "r_squared": 0.94,
                         "fit": "close",         # close (r²>0.7), loose, scattered
                     },
+                    "newest": "5.9 %",          # also one no line can hold: ">14 %"
                     "about": "Rising from 5.4 to 5.9 % between January 2025 and February 2026 (4 results). ...",
                     "ahead": "If it went on in a straight line: 6.1 % in 6 months, 6.5 % in 12 months.",
                     "question": "My HbA1c went from 5.4 to 5.9 %. Should we keep an eye on it, ...",
@@ -245,12 +246,15 @@ class TrajectoryForecaster:
         def said(value):
             return f"{number_text(round(value, decimals))} {unit}".rstrip()
 
+        newer = item["newer"]
+
         def ahead(days):
             """Where the line would be, or None where it says nothing: results of a few hospital days don't reach
-            a year ahead, nothing falls below zero, and a dose of warfarin is set by the INR, not by a line."""
+            a year ahead, nothing falls below zero, and a dose of warfarin is set by the INR, not by a line.
+            Nor does a line that leaves out the newest result."""
             day, x = last_date + timedelta(days=days), back + days
             value = slope * x + intercept
-            if (direction not in ("rising", "falling") or turned or item["unfit"] or back * 1.1 < days
+            if (direction not in ("rising", "falling") or turned or newer or item["unfit"] or back * 1.1 < days
                     or value <= 0 < min(ys) or (value - ys[-1]) * slope <= 0):
                 return None
             spread = se * 1.96 * math.sqrt(1 + 1 / n + (x - mean_x) ** 2 / ss_x)
@@ -283,7 +287,12 @@ class TrajectoryForecaster:
         else:
             about = f"{direction.capitalize()} from {number_text(ys[0])} to {said(ys[-1])} {when} {_FIT[fit]}"
             if turned:
-                about += f" The newest result went the other way: from {number_text(ys[-2])} to {said(ys[-1])}."
+                about += f" {'Then it' if newer else 'The newest result'} went the other way: from {number_text(ys[-2])} to {said(ys[-1])}."
+        if newer:
+            about = f"{newer['says']} {about}"
+            moved = f"{newer['was']} on {day_text(newer['day'])}"
+            if newer["outside"] and not item["unfit"]:
+                ask = "What does that mean for me, and what should we do about it?"
 
         return {
             "test_name": item["name"],
@@ -296,6 +305,7 @@ class TrajectoryForecaster:
                 "r_squared": round(r_squared, 3),
                 "fit": fit,
             },
+            "newest": newer["result"] if newer else said(ys[-1]),
             "about": " ".join([about, *item["notes"]]),
             "ahead": "If it went on in a straight line: " + ", ".join(
                 f"{said(point['value'])} in {months} months" for months, point in ((6, in_6), (12, in_12)) if point) + "."

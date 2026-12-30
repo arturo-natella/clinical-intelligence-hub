@@ -8,7 +8,7 @@ and "Your medicines, before and now" use it.
 import re
 from functools import lru_cache
 
-from src.standardization.record_categories import matches_test, number_text
+from src.standardization.record_categories import against, matches_test, number_text
 
 
 # ── Medication → Lab Test Mapping Table ──────────────────
@@ -109,11 +109,17 @@ MED_LAB_EFFECTS = {
 DOSED_BY_KIDNEYS = ("metformin", "gabapentin", "pregabalin", "apixaban", "rivaroxaban", "allopurinol")
 
 
-# Warfarin is dosed by the INR. The range a lab prints is for people who don't take it. The usual goals run from
-# 2 to 3, with some mechanical heart valves up to 3.5 (ACC/AHA 2020, ACCP 2012).
+# Warfarin is dosed by the INR. The range a lab prints is mostly for people who don't take it. The usual goal is
+# 2 to 3, with some mechanical heart valves 2.5 to 3.5 (ACC/AHA 2020, ACCP 2012).
 _DOSED_BY_INR = re.compile(r"\b(?:warfarin|coumadin|jantoven|phenprocoumon|marcou?mar|acenocoumarol|sintrom)\b")
 _INR = re.compile(r"\binr\b|international normali[sz]ed ratio")
-INR_GOALS = (2, 3.5)
+_SECONDS = re.compile(r"\s*s(?:ec(?:ond)?s?)?\.?\s*", re.I)
+INR_GOALS = ((2, 3), (2.5, 3.5))
+BEYOND_BOTH = (("below", "below"), ("above", "above"))
+_INR_WHERE = {
+    ("below", "below"): "below both", ("within", "below"): "within the usual goal and below the one for those heart valves",
+    ("within", "within"): "within both", ("above", "above"): "above both",
+    ("above", "within"): "above the usual goal and within the one for those heart valves"}
 
 
 def taken_on(medicine: dict, day) -> bool:
@@ -123,23 +129,40 @@ def taken_on(medicine: dict, day) -> bool:
     return medicine["taken"]
 
 
-def is_inr(test: str) -> bool:
-    return bool(_INR.search(str(test or "").lower()))
+def is_inr(lab) -> bool:
+    """Whether a result is an INR beside the range of people who take no warfarin.
+
+    A "PT/INR" in seconds is none. A range that starts at 1.5 or later is the goal itself, or for seconds.
+    """
+    if not _INR.search(str(lab.get("name") or lab.get("test_name") or "").lower()) or _SECONDS.fullmatch(str(lab.get("unit") or "")):
+        return False
+    starts = lab.get("reference_low")
+    if starts is None:
+        written = re.findall(r"\d+(?:\.\d+)?", str(lab.get("reference_range") or ""))
+        starts = min(map(float, written)) if len(written) > 1 else 0
+    return starts < 1.5
 
 
-def dosed_by_inr(test: str, day, medicines) -> str:
-    """The medicine taken on that day whose dose the test decides, when the test is an INR."""
-    if not is_inr(test):
-        return ""
-    return next((medicine["name"] for medicine in medicines if taken_on(medicine, day)
-                 and _DOSED_BY_INR.search(" ".join([medicine["name"].lower(), *medicine["known_as"]]))), "")
+def dosed_by_inr(lab, day, medicines) -> dict | None:
+    """The medicine taken on that day whose dose this result decides, when it is an INR. One with dates comes first."""
+    return min((medicine for medicine in medicines if taken_on(medicine, day)
+                and _DOSED_BY_INR.search(" ".join([medicine["name"].lower(), *medicine["known_as"]]))),
+               key=lambda medicine: not medicine["periods"], default=None) if is_inr(lab) else None
 
 
-def inr_words(medicine: str, value: float, lab_range: str) -> str:
-    low, high = INR_GOALS
-    where = "below" if value < low else "above" if value > high else "within"
-    return (f"The usual goal with {medicine} is {low} to 3, with some heart valves up to {number_text(high)}: the newest "
-            f"result is {where} that." + (f" The lab's range ({lab_range}) is for people who don't take it." if lab_range else ""))
+def inr_goals(lab) -> tuple:
+    """Where an INR lies against the usual goal, and against the one for some heart valves."""
+    return tuple(against(lab, low, high) for low, high in INR_GOALS)
+
+
+def inr_words(medicine: dict, lab, lab_range: str) -> str:
+    where = _INR_WHERE.get(inr_goals(lab))
+    (low, high), (valves_low, valves_high) = INR_GOALS
+    lead = (f"The usual goal with {medicine['name']} is" if medicine["periods"] else
+            f"The records don't say since when you take {medicine['name']}. With it, the usual goal is")
+    return (f"{lead} {low} to {high}, with some heart valves {number_text(valves_low)} to {number_text(valves_high)}."
+            + (f" The newest result is {where}." if where else "") + " Your own goal is the one your doctor set."
+            + (f" The lab's range ({lab_range}) is for people who don't take it." if lab_range else ""))
 
 
 @lru_cache(maxsize=4096)

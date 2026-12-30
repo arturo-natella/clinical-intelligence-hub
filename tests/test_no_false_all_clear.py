@@ -41,14 +41,16 @@ def card(labs, *meds):
 # ── A blood thinner and the INR ─────────────────────────────
 
 @pytest.mark.parametrize("before, now, where", [
-    (2.6, 1.4, "below that"), (1.0, 2.4, "within that"), (2.4, 6.8, "above that")])
+    (2.6, 1.4, "below both"), (1.0, 2.4, "within the usual goal and below the one for those heart valves"),
+    (2.4, 6.8, "above both")])
 def test_an_inr_on_warfarin_is_never_judged_by_the_range_of_people_who_dont_take_it(before, now, where):
     row = before_and_now([WARFARIN], inr(("2026-02-20", before), ("2026-11-30", now)))
     (test,) = row["tests"]
     assert test["text"].startswith(f"{before:g} (Feb 20, 2026) before, {now:g} (Nov 30, 2026) now.")
     assert "loser to its range" not in test["text"] and "outside its range" not in test["text"]
-    assert ("The usual goal with Warfarin is 2 to 3, with some heart valves up to 3.5: the newest result is "
-            f"{where}. The lab's range (0.8 to 1.1) is for people who don't take it.") in test["text"]
+    assert ("The usual goal with Warfarin is 2 to 3, with some heart valves 2.5 to 3.5. The newest result is "
+            f"{where}. Your own goal is the one your doctor set. The lab's range (0.8 to 1.1) is for people who don't "
+            "take it.") in test["text"]
     assert row["question"] == f"My INR was {now:g} (Nov 30, 2026). Is that where it should be for me with Warfarin 5mg?"
 
 
@@ -67,7 +69,7 @@ def test_the_chart_draws_no_band_for_an_inr_on_warfarin_and_marks_what_is_beyond
     assert shown["unfit"] == "The lab's range doesn't fit with Warfarin"
     # The first one is from before Warfarin: there the lab's own mark counts.
     assert [point["outside"] for point in shown["points"]] == [True, False, False, True, True]
-    assert any("the newest result is above that" in line for line in shown["summary"]["lab"])
+    assert any("The newest result is above both." in line for line in shown["summary"]["lab"])
 
 
 def test_without_warfarin_on_that_day_the_labs_range_counts():
@@ -94,7 +96,7 @@ def test_the_small_charts_and_the_trends_follow_the_same_rule(tmp_path):
     assert "The lab's range doesn't fit with Warfarin" in text and "Reference range" not in text
     (trend,) = TrajectoryForecaster().analyze({"clinical_timeline": timeline})["trajectories"]
     assert trend["reference_range"] is None and trend["warnings"] == []
-    assert "the newest result is below that" in trend["about"]
+    assert "The newest result is below both." in trend["about"]
 
 
 def test_a_medicine_can_raise_a_value_and_never_explains_it_away():
@@ -107,6 +109,171 @@ def test_a_medicine_can_raise_a_value_and_never_explains_it_away():
                                 "ask whether yours is where it should be")
     assert result["left_out"] == ["Renin 9 ng/mL/h on Dec 1, 2026 (Lisinopril can raise it)"]
     assert "expected" not in str(result)
+
+
+# ── A newest result that isn't a plain number ───────────────
+
+POTASSIUM = [lab("Potassium", value, day, "mmol/L", 3.5, 5.1, "Normal") for value, day in (
+    (4.1, "2026-02-01"), (4.3, "2026-04-01"), (4.2, "2026-06-01"))]
+CRITICAL = {**lab("Potassium", None, "2026-12-15", "mmol/L", 3.5, 5.1, "Critical High"), "value_text": ">8.0"}
+SAID = "The newest result is >8.0 mmol/L (Dec 15, 2026), which the lab marked Critical High. "
+SAID += "It isn't an exact number, so it can't be drawn or compared."
+
+
+def test_the_result_before_it_is_never_called_the_newest():
+    """Potassium of ">8.0", marked critical, was left out for its sign: "The newest result is inside the range"."""
+    shown = card([*POTASSIUM, CRITICAL])
+    assert shown["state"] == {"text": "Newest: >8.0 mmol/L", "kind": "bad"}
+    assert shown["summary"]["lab"][0] == SAID and "inside the range" not in " ".join(shown["summary"]["lab"])
+    plain = card(POTASSIUM)
+    assert plain["state"]["kind"] == "good" and "The newest result is inside the range" in " ".join(plain["summary"]["lab"])
+
+
+def test_the_trend_and_the_small_chart_say_so_too():
+    from docx import Document
+
+    from src.analysis.trajectory import TrajectoryForecaster
+    from src.report.lab_charts import add_lab_charts, series
+
+    rising = [lab("Potassium", value, day, "mmol/L", 3.5, 5.1, "Normal") for value, day in (
+        (3.6, "2025-02-01"), (4.1, "2025-10-01"), (4.6, "2026-06-01"))]
+    for labs in ([*POTASSIUM, CRITICAL], [*rising, CRITICAL]):
+        (trend,) = TrajectoryForecaster().analyze({"clinical_timeline": {"labs": labs}})["trajectories"]
+        assert trend["about"].startswith(SAID) and not trend["ahead"] and trend["warnings"] == [], trend["about"]
+        assert trend["question"] == ("My Potassium was >8.0 mmol/L on December 15, 2026. What does that mean for me, and what should we do about it?")
+    doc = Document()
+    calm = [lab("Sodium", value, day, "mmol/L", 135, 145) for value, day in ((139, "2026-02-01"), (150, "2026-04-01"), (140, "2026-06-01"))]
+    add_lab_charts(doc, [*POTASSIUM, CRITICAL, *calm])
+    assert SAID in doc.tables[0].rows[0].cells[0].text
+    assert [item["name"] for item in series([*POTASSIUM, CRITICAL, *calm])] == ["Potassium", "Sodium"]
+
+
+def test_before_and_now_says_so_too():
+    lisinopril = {"name": "Lisinopril 10mg", "start_date": "2026-05-01", "status": "active"}
+    row = before_and_now([lisinopril], [*POTASSIUM, CRITICAL])
+    text = next(test["text"] for test in row["tests"] if test["name"] == "Potassium")
+    assert text == f"4.3 mmol/L (Apr 1, 2026) before, in between 4.2. {SAID}"
+    assert row["question"] == ("My Potassium was >8.0 mmol/L (Dec 15, 2026), which the lab marked Critical High. "
+                               "Is that where we want it with Lisinopril 10mg?")
+
+
+@pytest.mark.parametrize("name, unit, values, low, high, newest, flag", [
+    ("Platelets", "K/uL", (210, 220, 215), 150, 400, "<10", "Critical Low"),
+    ("Glucose", "mg/dL", (92, 95, 90), 70, 99, ">600", "Critical High"),
+    ("eGFR", "mL/min", (72, 75, 70), 60, None, "<15", "Low")])
+def test_no_result_beyond_what_a_lab_can_measure_reads_as_inside_the_range(name, unit, values, low, high, newest, flag):
+    labs = [lab(name, value, f"2026-0{month}-01", unit, low, high) for month, value in zip((2, 4, 6), values)]
+    shown = card([*labs, {**lab(name, None, "2026-12-01", unit, low, high, flag), "value_text": newest}])
+    assert shown["state"]["kind"] == "bad" and f"The newest result is {newest} {unit}" in shown["summary"]["lab"][0]
+
+
+EGFR = [lab("eGFR", value, day, "mL/min", 60, None) for value, day in (
+    (72, "2026-02-01"), (75, "2026-04-01"), (70, "2026-06-01"))]
+
+
+@pytest.mark.parametrize("value, flag, low, high, kind, where", [
+    (">60", "Normal", 60, None, "good", ", inside its range (60 mL/min or more)"),
+    (">60", None, 90, None, "watch", ""),
+    ("<30", None, 60, None, "bad", ", below its range (60 mL/min or more)"),
+    ("Trace", None, 60, None, "watch", "")])
+def test_a_newest_result_with_a_sign_is_judged_only_as_far_as_the_sign_tells(value, flag, low, high, kind, where):
+    shown = card([*EGFR, {**lab("eGFR", None, "2026-12-01", "mL/min", low, high, flag), "value_text": value}])
+    assert shown["state"]["kind"] == kind and shown["state"]["text"].startswith(f"Newest: {value}")
+    assert shown["summary"]["lab"][0].endswith(f" (Dec 1, 2026){where}. It isn't an exact number, so it can't be drawn or compared.")
+
+
+def test_an_older_result_in_words_is_no_news():
+    older = card([{**lab("eGFR", None, "2026-01-01", "mL/min", 60, None, "Normal"), "value_text": ">60"}, *EGFR])
+    assert older["state"]["text"] == "Inside the range"
+
+
+def test_a_marked_result_without_its_value_is_named_too():
+    shown = card([*POTASSIUM, lab("Potassium", None, "2026-12-15", "mmol/L", 3.5, 5.1, "High")])
+    assert shown["state"] == {"text": "Newest: value not recorded", "kind": "bad"}
+    assert shown["summary"]["lab"][0] == ("The newest result (Dec 15, 2026) has no value in the records. The lab marked it High.")
+
+
+def test_a_test_with_only_words_in_this_time_is_not_called_unmeasured():
+    """An eGFR in numbers in 2018 and ">60" ever since: "Tests not measured in this time: eGFR"."""
+    from src.report.one_axis import left_out, sheet
+
+    old = [{**entry, "test_date": entry["test_date"].replace("2026", "2018")} for entry in EGFR]
+    labs = [*old, {**lab("eGFR", None, "2026-12-01", "mL/min", 60, None, "Normal"), "value_text": ">60"}, *POTASSIUM]
+    said = left_out(sheet({"labs": labs, "medications": [WARFARIN]}, 2, TODAY))
+    assert "Tests with no exact number in this time: eGFR (newest >60 mL/min, Dec 1, 2026)." in said
+    assert not any("not measured" in line for line in said)
+
+
+def test_the_dashboard_line_names_the_newest_result_too():
+    from src.ui.app import _get_lab_trends
+
+    (points,) = _get_lab_trends([*POTASSIUM, CRITICAL]).values()
+    assert [point["value"] for point in points] == [4.1, 4.3, 4.2]
+    assert points[-1]["newer"] == {"text": ">8.0 mmol/L", "date": "2026-12-15"}
+    (points,) = _get_lab_trends(POTASSIUM).values()
+    assert not any("newer" in point for point in points)
+
+
+def test_the_newest_inr_with_a_sign_counts_on_the_chart_and_in_the_trend():
+    from src.analysis.trajectory import TrajectoryForecaster
+
+    labs = [*inr(("2026-04-10", 2.5), ("2026-07-10", 2.2), ("2026-11-30", 2.4)),
+            {**lab("INR", None, "2026-12-10", "", 0.8, 1.1, "Critical High"), "value_text": ">8.0"}]
+    shown = card(labs, WARFARIN)
+    assert shown["state"] == {"text": "Newest: >8.0", "kind": "bad"}
+    assert "The newest result is above both." in " ".join(shown["summary"]["lab"])
+    (trend,) = TrajectoryForecaster().analyze({"clinical_timeline": {"labs": labs, "medications": [WARFARIN]}})["trajectories"]
+    assert trend["question"].startswith("My INR was >8.0 on December 10, 2026.") and trend["newest"] == ">8.0"
+
+
+# ── Names and denials ───────────────────────────────────────
+
+@pytest.mark.parametrize("brand, substance", [
+    ("Toprol XL 50 mg", "metoprolol"), ("Glucophage XR", "metformin"), ("Toprol-XL", "metoprolol")])
+def test_a_brand_that_works_longer_is_the_same_medicine(brand, substance):
+    (medicine,) = medicines_of({"medications": [{"name": brand, "status": "active"}]})
+    assert substance in medicine["known_as"]
+
+
+def test_a_brand_with_a_second_medicine_in_it_stays_apart():
+    from src.standardization.rxnorm_db import generic_name
+
+    assert generic_name("Tylenol PM") == generic_name("Claritin-D") == generic_name("Calcium") == ""
+
+
+def test_no_hospital_stay_is_no_hospital_stay():
+    from src.report.one_axis import is_hospital
+
+    assert not is_hospital({"summary": "Patient has no recent hospitalizations or emergency visits."})
+    assert not is_hospital({"summary": "Father was hospitalized for a stroke."})
+    for told in ({"summary": "Hospitalized for pneumonia, discharged after three days."}, {"summary": "Seen in the emergency room."},
+                 {"note_type": "discharge_summary", "summary": "Stable."}, {"summary": "Admitted for observation."}):
+        assert is_hospital(told), told
+
+
+# ── The newest kidney value counts ──────────────────────────
+
+METFORMIN = {"name": "Metformin", "dosage": "1000mg", "start_date": "2018-01-01", "status": "active"}
+
+
+def test_an_old_egfr_does_not_hide_a_new_creatinine():
+    row = before_and_now([METFORMIN], [lab("eGFR", 72, "2019-03-01", "mL/min", 60, None),
+                                       lab("Creatinine", 2.6, "2026-12-01", "mg/dL", 0.6, 1.3, "High")])
+    assert "Creatinine: 2.6 mg/dL (Dec 1, 2026)" in row["kidneys"] and "2019" not in row["kidneys"]
+    assert row["question"] == "My Creatinine was 2.6 mg/dL (Dec 1, 2026), outside its range. Is Metformin 1000mg still the right dose for me?"
+
+
+def test_of_one_day_the_egfr_counts():
+    row = before_and_now([METFORMIN], [lab("eGFR", 72, "2026-12-01", "mL/min", 60, None),
+                                       lab("Creatinine", 1.1, "2026-12-01", "mg/dL", 0.6, 1.3)])
+    assert "eGFR: 72 mL/min (Dec 1, 2026)" in row["kidneys"] and "Creatinine" not in row["kidneys"]
+
+
+def test_a_new_creatinine_beyond_measure_counts_before_an_older_number():
+    row = before_and_now([METFORMIN], [lab("Creatinine", 1.1, "2019-03-01", "mg/dL", 0.6, 1.3),
+                                       {**lab("Creatinine", None, "2026-12-01", "mg/dL", 0.6, 1.3, "Critical High"), "value_text": ">15.0"}])
+    assert row["kidneys"].endswith("Creatinine: >15.0 mg/dL (Dec 1, 2026).")
+    assert "which the lab marked" in row["question"] and "still the right dose" in row["question"]
 
 
 # ── Past the other end of the range ─────────────────────────

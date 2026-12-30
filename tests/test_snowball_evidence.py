@@ -326,7 +326,7 @@ def test_every_sudden_illness_of_the_list_says_so():
     assert set(RIGHT_AWAY) <= set(CONDITION_DB)
     now = {cond_id for cond_id, words in RIGHT_AWAY.items() if "Call 911." in words}
     assert now == {"stroke", "coronary_artery_disease", "pulmonary_embolism", "aortic_dissection", "sepsis", "meningitis",
-                   "epilepsy", "guillain_barre", "ttp", "hemolytic_uremic_syndrome"}
+                   "epilepsy", "guillain_barre", "ttp", "hemolytic_uremic_syndrome", "mast_cell_activation"}
 
 
 def test_what_cant_wait_stands_first():
@@ -351,6 +351,67 @@ def test_no_line_about_911_is_no_all_clear(tmp_path):
     # Where symptoms are written down: the form for a new one and the one for each entry
     forms = (ROOT / "src/ui/static/js/symptoms.js").read_text()
     assert NO_WATCH in forms and forms.count("appendChild(this._emergencyNote())") == 2
+
+
+def on(name, *days):
+    return {"symptom_name": name, "episodes": [{"episode_date": day} for day in days]}
+
+
+CLOTTED_LUNG = [symptom("Chest pain when breathing in"), symptom("Coughing up blood"), symptom("Fast heartbeat")]
+
+
+@pytest.mark.parametrize("cond_id, symptoms, scan", [
+    ("stroke", STROKE, "No evidence of acute stroke."),
+    ("pulmonary_embolism", CLOTTED_LUNG, "No pulmonary embolism."),
+    ("pulmonary_embolism", CLOTTED_LUNG, "Indication: rule out pulmonary embolism."),
+    ("stroke", STROKE, "Stroke volume 72 mL."),
+])
+def test_a_scan_that_denies_an_illness_doesnt_make_it_known(cond_id, symptoms, scan):
+    """A head scan of 2019 without a stroke took the stroke off the list, and with it "Call 911"."""
+    condition = ranked(symptoms=symptoms, imaging=[
+        {"modality": "MRI", "body_region": "Brain", "study_date": "2019-05-02", "findings": [{"description": scan}]}])[cond_id]
+    assert condition["worth_asking"] and not condition["named"] and "Call 911" in condition["right_away"]
+
+
+def test_a_scan_that_names_an_old_stroke_makes_it_known():
+    condition = ranked(symptoms=STROKE, imaging=[{"modality": "MRI", "findings": [{"description": "Old stroke in the left MCA territory."}]}])
+    assert condition["stroke"]["named"] and not condition["stroke"]["worth_asking"]
+
+
+def test_signs_that_are_years_apart_are_no_sudden_illness():
+    """A drooping face in 2016, slurred speech after the dentist in 2020 and a weak leg in 2024 were a stroke: "Call 911"."""
+    apart = [on("Drooping face", "2016-04-01"), on("Slurred speech", "2020-02-01"), on("Weakness on one side", "2024-09-01")]
+    assert "stroke" not in worth_asking(symptoms=apart)
+    together = [on("Drooping face", "2016-04-01", "2024-08-20"), on("Slurred speech", "2024-08-28"), on("Weakness on one side", "2024-09-01")]
+    assert "stroke" in worth_asking(symptoms=together)
+    old_flu = [on("Fever", "2019-01-10"), on("Bad headache", "2022-05-01"), on("Stiff neck", "2023-01-05"), on("Sensitivity to light", "2024-03-01")]
+    assert "meningitis" not in worth_asking(symptoms=old_flu)
+
+
+def test_a_lasting_illness_may_show_its_signs_over_the_years_but_the_log_counts_one_year():
+    lupus = {"labs": [{"name": "ANA", "flag": "Positive", "test_date": "2019-03-01"}],
+             "symptoms": [on("Butterfly rash", "2026-05-01"), on("Joint pain", "2025-09-01")]}
+    assert "lupus" in worth_asking(**lupus)
+    lymphoma = [on("Night sweats", "2026-06-01"), on("Lost weight", "2026-05-01"), on("Fever", "2019-01-10")]
+    assert "lymphoma" not in worth_asking(symptoms=lymphoma)
+    lymphoma[2] = on("Fever", "2026-05-20")
+    assert "lymphoma" in worth_asking(symptoms=lymphoma)
+
+
+def test_the_best_known_signs_of_a_stroke_and_a_heart_attack_are_enough():
+    """The three signs the CDC teaches, and four from its page about heart attacks, listed nothing."""
+    for cond_id, names in (("stroke", ("Face drooping", "Arm weakness", "Slurred speech")),
+                           ("coronary_artery_disease", ("Chest pain", "Shortness of breath", "Nausea", "Cold sweat")),
+                           ("mast_cell_activation", ("Hives", "Throat swelling", "Trouble breathing"))):
+        condition = ranked(symptoms=[symptom(name) for name in names])[cond_id]
+        assert condition["worth_asking"] and "Call 911" in condition["right_away"], cond_id
+
+
+def test_a_scan_that_points_the_other_way_says_when_it_was():
+    """"Points the other way: Colonoscopy: Normal colonoscopy" was one from 2009."""
+    timeline = {"symptoms": [symptom("Blood in stool"), symptom("Losing weight"), symptom("Change in bowel habits")],
+                "imaging": [{"modality": "Colonoscopy", "study_date": "2009-03-02", "findings": [{"description": "Normal colonoscopy"}]}]}
+    assert ranked(**timeline)["colorectal_cancer"]["against"] == ["Colonoscopy, March 2, 2009: Normal colonoscopy"]
 
 
 def test_the_page_shows_it_in_the_list_and_beside_the_question():

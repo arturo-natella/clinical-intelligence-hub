@@ -53,13 +53,13 @@ var DashboardCharts = {
 
         shown.forEach(function(name, i) {
             var points = tests[name];
-            var last = points[points.length - 1], first = points[0];
+            var last = points[points.length - 1], first = points[0], newer = last.newer;
             var card = list.append("button").attr("type", "button").attr("class", "dash-trend")
                 .on("click", function() { self._renderTrend(containerId, tests, name, showAll); });
             card.append("span").attr("class", "dash-trend-name").text(name);
-            card.append("span").attr("class", "dash-trend-value").text(self._withUnit(last));
+            card.append("span").attr("class", "dash-trend-value").text(newer ? newer.text : self._withUnit(last));
             card.append("span").attr("class", "dash-trend-since")
-                .text("was " + first.value + " in " + formatDate(first.date.slice(0, 7)));
+                .text("was " + (newer ? last : first).value + " in " + formatDate((newer ? last : first).date.slice(0, 7)));
             card.append("span").attr("class", "dash-trend-line").attr("id", containerId + "-line-" + i);
             Sparkline.render(containerId + "-line-" + i, points, { height: 44, strokeWidth: 2 });
         });
@@ -86,7 +86,9 @@ var DashboardCharts = {
         var title = head.append("div");
         title.append("div").attr("class", "dash-trend-name").text(name);
         title.append("div").attr("class", "dash-trend-since").text(
-            self._withUnit(last) + " on " + formatDate(last.date)
+            (last.newer ? "Newest: " + last.newer.text + " on " + formatDate(last.newer.date)
+                + ". It isn't an exact number, so the line ends before it, with " : "")
+            + self._withUnit(last) + " on " + formatDate(last.date)
             + (last.ref_low != null && last.ref_high != null
                 ? ". Reference range " + last.ref_low + " to " + last.ref_high : ""));
         head.append("button").attr("type", "button").attr("class", "btn btn-outline btn-sm")

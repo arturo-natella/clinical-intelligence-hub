@@ -746,8 +746,10 @@ class BiomarkerCascadeEngine:
             lab = self._find_lab(test, lab_lookup)
             if lab:
                 how = lab["direction"] or (lab["flag"] if is_flagged(lab["flag"]) else "not flagged")
-                if warfarin := dosed_by_inr(lab["test"], _day(lab["lab"]), medicines):
-                    how += f". {warfarin} raises it on purpose, usually to 2 to 3: ask whether yours is where it should be"
+                if warfarin := dosed_by_inr(lab["lab"], _day(lab["lab"]), medicines):
+                    raises = (f"{warfarin['name']} raises it on purpose" if warfarin["periods"] else
+                              f"The records don't say since when you take {warfarin['name']}, which raises it on purpose")
+                    how += f". {raises}, usually to 2 to 3: ask whether yours is where it should be"
                 elif medicine := self._points_there(step, test, lab) and self._raised_by(step, lab, medicines):
                     how += f". {medicine} can raise it"
                 return f"{self._said(lab)}, {how}"

@@ -9,15 +9,16 @@ the records don't mention yet: a reason to ask the doctor, not a diagnosis.
 Algorithm:
     1. Seed  - list the entries of the records (diagnoses, symptoms, labs, scans)
     2. Match - for each condition, find the entries that state one of its typical findings
-    3. Judge - worth asking about: three findings, each in an entry of its own and not all
-               of them everyday ones, and not mentioned in the records already
+    3. Judge - worth asking about: three findings, each in an entry of its own, close enough in
+               time and not all of them everyday ones, and not named in the records already
     4. Return - the conditions, each with the person's own lines, and the map that joins them
 """
 
 import re
+from datetime import date, timedelta
 
 from src.analysis.ai_matcher import AIMatcher, meaning
-from src.analysis.diagnostic_engine.evidence_match import Evidence, LabNames
+from src.analysis.diagnostic_engine.evidence_match import Evidence, LabNames, _day_text
 from src.analysis.imaging_findings import normalize_findings
 from src.analysis.text_match import SOMETHING_ELSE, mentions, stated, stated_of_a_relative, tells_of_family
 from src.local_llm import call_local_text_model, parse_json_array_from_text
@@ -61,7 +62,7 @@ CONDITION_DB = {
         "expected": [
             "chest pain", "angina", "ST depression", "ST elevation",
             "troponin elevated", "coronary stenosis", "atherosclerosis",
-            "exertional dyspnea", "diaphoresis", "left arm pain",
+            "exertional dyspnea", "dyspnea", "diaphoresis", "nausea", "left arm pain",
             "jaw pain", "EKG abnormal",
         ],
         "rules_out": [
@@ -399,7 +400,7 @@ CONDITION_DB = {
             "MCAS", "mast cell", "tryptase elevated", "flushing",
             "urticaria", "hives", "anaphylaxis", "abdominal pain",
             "diarrhea", "tachycardia", "hypotension", "brain fog",
-            "histamine intolerance",
+            "histamine intolerance", "angioedema", "wheezing", "dyspnea",
         ],
         "rules_out": ["tryptase normal"],
         "related": ["postural_orthostatic_tachycardia", "ehlers_danlos"],
@@ -1409,14 +1410,15 @@ EVERYDAY = {meaning(finding) for finding in (
 
 # Conditions whose findings can be an emergency: "ask at your next visit" would be the wrong advice.
 # 911 or the emergency room: CDC on stroke, heart attack, a first seizure, sepsis and hemolytic uremic
-# syndrome; MedlinePlus on lung clots, aortic dissection, meningitis and Guillain-Barre; Cleveland Clinic on
+# syndrome; MedlinePlus on lung clots, aortic dissection, meningitis, Guillain-Barre and anaphylaxis; Cleveland Clinic on
 # TTP. A doctor at once: NHLBI on leg clots; NIDDK on pancreatitis and gallbladder attacks; MedlinePlus on
 # endocarditis, pericarditis, diverticulitis, pneumonia, heart failure, atrial fibrillation, bleeding ulcers,
 # asthma and myasthenia gravis; RNIB on giant cell arteritis. SAMHSA: 988.
 _NEW = "If any of this is new or came on suddenly, don't wait for an appointment. "
 RIGHT_AWAY = {
     **dict.fromkeys(("stroke", "coronary_artery_disease", "pulmonary_embolism", "aortic_dissection", "sepsis",
-                     "meningitis", "epilepsy", "guillain_barre", "ttp", "hemolytic_uremic_syndrome"),
+                     "meningitis", "epilepsy", "guillain_barre", "ttp", "hemolytic_uremic_syndrome",
+                     "mast_cell_activation"),
                     _NEW + "Call 911."),
     **dict.fromkeys(("deep_vein_thrombosis", "giant_cell_arteritis", "endocarditis", "pericarditis", "pancreatitis",
                      "cholecystitis", "diverticulitis", "pneumonia", "congestive_heart_failure",
@@ -1425,6 +1427,13 @@ RIGHT_AWAY = {
     **dict.fromkeys(("depression", "bipolar_disorder"),
                     "If you think about harming yourself, call or text 988 now, at any hour."),
 }
+
+# These come on within days or weeks, so their findings have to lie close together: a drooping face in 2016
+# and slurred speech in 2020 are no stroke. The others last, but the symptom log counts one year for them.
+SUDDEN = {"stroke", "pulmonary_embolism", "aortic_dissection", "sepsis", "meningitis", "guillain_barre", "ttp",
+          "hemolytic_uremic_syndrome", "deep_vein_thrombosis", "giant_cell_arteritis", "endocarditis", "pericarditis",
+          "pancreatitis", "cholecystitis", "diverticulitis", "pneumonia"}
+_CLOSE, _ONE_YEAR = timedelta(days=90), timedelta(days=365)
 
 # A diagnosis with one of these names, or with a word of ai_matcher's list for the condition,
 # leaves nothing to ask: the records know the condition, a kind of it, or what it comes from.
@@ -1437,15 +1446,17 @@ ALSO_CALLED = {
     "aortic_dissection": ("dissection of aorta",),
     "bipolar_disorder": ("bipolar",),
     "celiac_disease": ("gluten enteropathy", "gluten-sensitive enteropathy"),
+    "breast_cancer": ("idc", "ilc", "dcis"),
     "colorectal_cancer": ("colon cancer", "rectal cancer", "rectum cancer", "rectosigmoid cancer", "cecum cancer",
                           "bowel cancer"),
     "copd": ("chronic obstructive lung disease",),
-    "coronary_artery_disease": ("myocardial infarction", "coronary atherosclerosis", "coronary stent", "coronary bypass"),
+    "coronary_artery_disease": ("myocardial infarction", "coronary atherosclerosis", "coronary stent", "coronary bypass",
+                                "cabg", "pci", "acute coronary syndrome", "angina pectoris"),
     "cushing_syndrome": ("cushing disease", "cushings disease", "hypercortisolism"),
     "dementia": ("alzheimer disease", "neurocognitive disorder"),
     "depression": ("depressive disorder", "mdd"),
     "dermatomyositis": ("dermatopolymyositis",),
-    "diabetes_type_2": ("diabetes",),
+    "diabetes_type_2": ("diabetes", "t1dm", "type 1 dm", "type 2 dm", "type i dm", "type ii dm", "niddm", "iddm"),
     "ehlers_danlos": ("ehlers-danlos", "eds", "heds"),
     "guillain_barre": ("gbs", "acute inflammatory demyelinating polyneuropathy"),
     "hemolytic_uremic_syndrome": ("hemolytic-uremic syndrome",),
@@ -1460,6 +1471,7 @@ ALSO_CALLED = {
     "lymphoma": ("hodgkin disease", "hodgkins disease"),
     "marfan_syndrome": ("marfans syndrome",),
     "multiple_myeloma": ("myeloma",),
+    "multiple_sclerosis": ("relapsing-remitting ms", "relapsing remitting ms", "progressive ms", "rrms", "ppms", "spms"),
     "nephrolithiasis": ("calculus of kidney", "calculus of ureter"),
     "osteoarthritis": ("degenerative joint disease", "djd", "arthrosis"),
     "pancreatic_cancer": ("pancreas cancer",),
@@ -1475,7 +1487,8 @@ ALSO_CALLED = {
     "pulmonary_hypertension": ("pah",),
     "renal_insufficiency": ("chronic renal disease", "chronic renal failure", "chronic kidney failure",
                             "end stage renal disease", "end-stage renal disease", "end stage kidney disease",
-                            "end-stage kidney disease", "esrd", "eskd"),
+                            "end-stage kidney disease", "esrd", "eskd", "kidney failure", "renal failure",
+                            "kidney transplant", "renal transplant", "dialysis"),
     "scleroderma": ("crest syndrome",),
     "sickle_cell": ("sickle-cell disease", "sickle cell anemia", "sickle-cell anemia", "hb-ss disease"),
     "sjogren_syndrome": ("sicca syndrome",),
@@ -1511,8 +1524,11 @@ _OVER = ("discontinued", "stopped", "completed")
 # Conditions only one sex can have.
 _ONE_SEX = {"pcos": "f", "prostate_cancer": "m"}
 
-# Where the records mention a condition: what a doctor wrote, and what the person calls a symptom.
-_MENTIONS = {"diagnosis", "imaging", "symptom", "doctor_claim"}
+# Where the records name a condition: what a doctor wrote, what a medicine is for, and what the person calls a symptom.
+_MENTIONS = {"diagnosis", "imaging", "symptom", "doctor_claim", "reason"}
+
+# "Encounter for screening for malignant neoplasm of prostate", "Need for hepatitis B vaccination"
+_NOT_HAD = re.compile(r"\b(?:screening|vaccin\w*|immuni[sz]ation|prevent\w*|prophyla\w+)\b", re.I)
 
 _PAST = re.compile(r"\b(resolved|inactive|historical|remission)\b", re.I)
 
@@ -1525,7 +1541,7 @@ MAX_SYNONYM_TERMS = 40
 # The printout and the page say it in the same words.
 ABOUT = (
     "Conditions that at least three separate findings in your records can go along with, and that "
-    "your records don't mention yet. That is a reason to ask, not a diagnosis. The list of typical "
+    "your records don't list as yours. That is a reason to ask, not a diagnosis. The list of typical "
     "findings is this app's own, and no doctor has checked it."
 )
 NOTHING_TO_ASK = (
@@ -1553,6 +1569,17 @@ def _listed(words: list) -> str:
     """"obesity, fatigue and nocturia"."""
     shown = words[:6] + ([f"{len(words) - 6} more"] if len(words) > 6 else [])
     return " and ".join(filter(None, (", ".join(shown[:-1]), shown[-1])))
+
+
+def _days(*values) -> frozenset:
+    """The days among these dates; nothing for one the records don't give."""
+    found = set()
+    for value in values:
+        try:
+            found.add(date.fromisoformat(str(value)[:10]))
+        except ValueError:
+            pass
+    return frozenset(found)
 
 
 class SnowballEngine:
@@ -1619,7 +1646,8 @@ class SnowballEngine:
 
         'title' is how the entry is shown. Entries with the same 'entry' are one entry: a symptom
         and the notes under it. An entry that isn't 'present' (ruled out, only suspected, over, or
-        a measurement the app made on a picture) is no finding of the person.
+        a measurement the app made on a picture) is no finding of the person. 'days': when a symptom,
+        a lab result or a scan is from. A diagnosis and a medicine that still count have none.
         The app's own flags stay out for the same reason: they are its conclusions, not the records.
         """
         corpus = []
@@ -1641,7 +1669,8 @@ class SnowballEngine:
             line = text
             if name and lab_has_result(lab):  # "Ferritin 900 ng/mL (high), October 1, 2026"
                 line = reader.find_lab(LabNames(name), "any") or f"{name} {lab_result_text(lab)}"
-            add(text, "lab", lab.get("severity", "info"), title=line, lab=reader)
+            add(text, "lab", lab.get("severity", "info"), title=line, lab=reader,
+                days=_days(lab.get("test_date") or lab.get("date") or lab.get("collected_date")))
 
         for finding in patient_data.get("findings", []):
             add(finding.get("text", finding.get("name", "")), finding.get("type", "finding"),
@@ -1652,6 +1681,7 @@ class SnowballEngine:
             nsaid = any(mentions(name, word) for word in _NSAIDS)
             add(f"{name}: NSAID use" if nsaid else name, "medication", "info", title=name,
                 present=str(med.get("status") or "").lower() not in _OVER)
+            add(str(med.get("reason") or ""), "reason", "info", present=False)
 
         age = getattr(self, "_demographics", {}).get("age")
         if age:
@@ -1667,14 +1697,14 @@ class SnowballEngine:
                 continue
             entry = f"symptom {number}"
             sev = "high" if len(episodes) >= 10 else "low" if 1 <= len(episodes) < 5 else "moderate"
-            add(name, "symptom", sev, entry=entry)
+            add(name, "symptom", sev, entry=entry, days=_days(*(ep.get("episode_date") for ep in episodes)))
 
             # Episode descriptions may contain additional clinical terms
             for ep in episodes:
                 desc = (ep.get("description") or "").strip()
                 if len(desc) > 10:
                     add(desc, "symptom_detail", sev_map.get(ep.get("intensity"), "info"),
-                        entry=entry, title=name)
+                        entry=entry, title=name, days=_days(ep.get("episode_date")))
 
         # Imaging findings are normally list[ImagingFinding], but legacy/demo records stored
         # a single string, and iterating that walks it character by character.
@@ -1682,8 +1712,11 @@ class SnowballEngine:
             title = study.get("modality") or "Scan"
             if study.get("body_region") and not mentions(title, study["body_region"]):
                 title += f", {study['body_region']}"
+            day = study.get("study_date") or study.get("date")
+            if days := _days(day):
+                title += f", {_day_text(day)}"
             for finding in normalize_findings(study.get("findings")):
-                add(str(finding.get("description") or ""), "imaging", "moderate", title=title,
+                add(str(finding.get("description") or ""), "imaging", "moderate", title=title, days=days,
                     present=not finding.get("monai_model"))
                 for flag in (finding.get("radiomic_features") or {}).get("threshold_flags", []):
                     add(flag.get("message", ""), "radiomic_flag", flag.get("level", "moderate"), present=False)
@@ -1696,7 +1729,8 @@ class SnowballEngine:
         """The entries that state one of the patterns, in the order of the records and each once.
 
         Each holds its 'title', the 'text' to show (the person's own words) and the 'signs',
-        the patterns it states. In a scan's report every sentence is an entry of its own.
+        the patterns it states, and 'days', when it was. In a scan's report every sentence is an
+        entry of its own.
         With ``echoes`` a pattern may also repeat a whole entry, as the local model does.
         """
         found = {}
@@ -1714,7 +1748,8 @@ class SnowballEngine:
                     said if scan else item.get("title") or item["original"])
                 entry = found.setdefault(title if scan else item.get("entry") or id(item), {
                     "title": title, "type": "symptom" if note else item["type"],
-                    "severity": item["severity"], "notes": [], "signs": []})
+                    "severity": item["severity"], "notes": [], "signs": [], "days": set()})
+                entry["days"].update(item.get("days", ()))
                 if note and said not in entry["notes"]:
                     entry["notes"].append(said)
                 if pattern not in entry["signs"]:
@@ -1747,6 +1782,21 @@ class SnowballEngine:
             place(number, set())
         return set(taken)
 
+    def _of_one_time(self, cond_id: str, evidence: list, signs: list) -> list:
+        """The entries that can belong to one illness: for a sudden one those of three months, for a
+        lasting one the symptoms of a year with everything else. Of all such times the one with the
+        most findings counts, and the newest of those. An entry without a day always fits."""
+        sudden = cond_id in SUDDEN
+        dated = [entry for entry in evidence if entry["days"] and (sudden or entry["type"] == "symptom")]
+        days, reach = sorted({day for entry in dated for day in entry["days"]}, reverse=True), _CLOSE if sudden else _ONE_YEAR
+        if not days or days[0] - days[-1] <= reach:
+            return evidence
+        times = {}
+        for last in days:
+            left_out = frozenset(id(entry) for entry in dated if not any(last - reach <= day <= last for day in entry["days"]))
+            times.setdefault(left_out, [entry for entry in evidence if id(entry) not in left_out])
+        return max(times.values(), key=lambda entries: len(self._separate(entries, signs)))
+
     # ── What the records call it ─────────────────────────────────
 
     def _names(self, cond_id: str, label: str) -> set:
@@ -1767,15 +1817,18 @@ class SnowballEngine:
 
     @staticmethod
     def _is_mentioned(names: set, corpus: list) -> bool:
-        """True when a diagnosis of any status, a scan, a symptom's name or a doctor's explanation
-        mentions the condition, unless it is a relative's.
+        """True when a diagnosis of any status names the condition, or a scan, a symptom's name, a
+        doctor's explanation or the reason for a medicine states it, unless it is a relative's.
 
+        "No evidence of acute stroke" names no stroke of the person, and neither does a screening.
         Diagnoses are read more freely, because each is a name and no sentence. Two letters count
         only in capitals at the start of one: "PE 2019" is an embolism, "10 mg" is not myasthenia
         gravis, and "As described" is not aortic stenosis."""
         others = [other.lower() for name in names for other in SOMETHING_ELSE.get(name, ())]
         for item in corpus:
             if item["type"] not in _MENTIONS or not item["text"].strip():
+                continue
+            if item["type"] in ("diagnosis", "reason") and _NOT_HAD.search(item["text"]):
                 continue
             text, diagnosis = item["text"], item["type"] == "diagnosis"
             for other in others:
@@ -1787,8 +1840,10 @@ class SnowballEngine:
             for name in names:
                 if len(name) < 3:
                     called = diagnosis and re.match(rf"\W*{re.escape(name.upper())}\b", item["original"])
+                elif diagnosis:
+                    called = (mentions(text, name) or _is_called(text, name)) and not is_negated_status(item["original"], name)
                 else:
-                    called = mentions(text, name) or diagnosis and _is_called(text, name)
+                    called = stated(text, name)
                 if called and not stated_of_a_relative(item["original"], name):
                     return True
         return False
@@ -1807,6 +1862,10 @@ class SnowballEngine:
         for pattern in expected:
             if not self._only_a_name(pattern, names) and not pattern.startswith("age "):
                 signs.setdefault(meaning(pattern), pattern)
+        evidence = self._of_one_time(cond_id, evidence, list(signs))
+        matched = [pattern for pattern in expected if any(pattern in entry["signs"] for entry in evidence)]
+        for entry in evidence:
+            del entry["days"]
         found = self._separate(evidence, list(signs))
         stated_signs = {meaning(pattern) for pattern in matched}
         unlikely = cond.get("rules_out", [])

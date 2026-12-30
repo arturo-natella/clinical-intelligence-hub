@@ -12,9 +12,10 @@ import math
 from datetime import date
 
 from src.analysis.flag_questions import lab_name, range_text
-from src.analysis.med_lab_mapping import INR_GOALS, dosed_by_inr, inr_words
+from src.analysis.med_lab_mapping import BEYOND_BOTH, dosed_by_inr, inr_goals, inr_words
 from src.standardization.record_categories import (
-    is_flagged, lab_flag, lab_test_key, newest_results, number_text, plain_number, unit_key,
+    FLAG_ONLY_TEXT, against, is_flagged, lab_flag, lab_result_text, lab_test_key, newest_results, number_text,
+    plain_number, unit_key,
 )
 
 logger = logging.getLogger("CIH-LabCharts")
@@ -49,6 +50,41 @@ def _in_numbers(labs) -> list:
               if (value := plain_number(lab)) is not None and (day := measured_on(lab)) and day <= date.today()]
              for entries in groups.values()]
     return [dated for dated in found if dated]
+
+
+def newest_in_words(labs) -> dict:
+    """test -> its newest result up to today that is no plain number: ">8.0", "Trace", or only the lab's mark."""
+    found = {}
+    for lab in newest_results(labs or []):
+        if plain_number(lab) is None and (day := measured_on(lab)) and day <= date.today():
+            found.setdefault(lab_test_key(lab), lab)
+    return found
+
+
+def in_words(lab, own_goal=False) -> dict:
+    """What to say about a result that no line can hold. own_goal: an INR on warfarin, which has goals of its own.
+
+    outside: marked by the lab, or surely beyond the range. kind: good news, bad news or "watch" for neither.
+    """
+    day, flag, result = measured_on(lab), lab_flag(lab), lab_result_text(lab)
+    side = "" if own_goal else against(lab, lab.get("reference_low"), lab.get("reference_high"))
+    outside = inr_goals(lab) in BEYOND_BOTH if own_goal else is_flagged(flag) or side in ("below", "above")
+    on_day = f"({day:%b} {day.day}, {day.year})"
+    mark = f", which the lab marked {flag}" if flag and (is_flagged(flag) or not side) else (
+        f", {'inside' if side == 'within' else side} its range ({range_text(lab)})" if side else "")
+    says = f"The newest result is {result} {on_day}{mark}. It isn't an exact number, so it can't be drawn or compared."
+    was = f"was {result}"
+    if result == FLAG_ONLY_TEXT:
+        says = f"The newest result {on_day} has no value in the records. The lab marked it {flag}."
+        was, mark, result = f"was marked {flag}", "", "value not recorded"
+    good = not own_goal and (side == "within" or flag)
+    return {"day": day, "result": result, "was": was, "mark": mark, "says": says, "outside": outside,
+            "kind": "bad" if outside else "good" if good else "watch"}
+
+
+def outside_now(item) -> bool:
+    """Whether the newest result of a test is outside, also when it can't be drawn."""
+    return item["newer"]["outside"] if item["newer"] else item["points"][-1][2]
 
 
 def _in_one_unit(dated) -> list:
@@ -86,10 +122,15 @@ def series(labs, days=MIN_DAYS, medicines=()) -> list:
 
     medicines: as the chart reads them (one_axis.medicines_of). An INR isn't judged by the lab's range
     when warfarin was taken: "unfit" says so, and "notes" hold what else a reader has to know.
+    newer: a newest result that is no plain number, like ">8.0". The last point is not the newest then.
     """
-    found = []
+    found, worded = [], newest_in_words(labs)
+
+    def beyond_goal(lab, value, day):
+        return inr_goals(lab) in BEYOND_BOTH if dosed_by_inr(lab, day, medicines) else _is_outside(lab, value)
+
     for dated in map(_in_one_unit, _in_numbers(labs)):
-        points = sorted({(day, value, _is_outside(lab, value)) for lab, value, day in dated})
+        points = sorted({(day, value, beyond_goal(lab, value, day)) for lab, value, day in dated})
         if len({day for day, _, _ in points}) < days:
             continue
         ranged = next((lab for lab, _, _ in dated if range_text(lab)), {})
@@ -97,15 +138,17 @@ def series(labs, days=MIN_DAYS, medicines=()) -> list:
         item = {
             "name": lab_name(dated[0][0]), "unit": unit, "points": points,
             "low": ranged.get("reference_low"), "high": ranged.get("reference_high"),
-            "range": range_text(ranged), "unfit": "", "notes": [],
+            "range": range_text(ranged), "unfit": "", "notes": [], "newer": None,
             "sources": {(day, value): lab.get("provenance") or {} for lab, value, day in reversed(dated)},
         }
-        if thinner := dosed_by_inr(item["name"], points[-1][0], medicines):
-            low, high = INR_GOALS
-            item.update(low=None, high=None, range="", unfit=f"The lab's range doesn't fit with {thinner}",
-                        notes=[inr_words(thinner, points[-1][1], item["range"])], points=[
-                            (day, value, not low <= value <= high if dosed_by_inr(item["name"], day, medicines) else outside)
-                            for day, value, outside in points])
+        newest, last = dated[0][0], worded.get(lab_test_key(dated[0][0]))
+        if last:
+            newer = in_words(last, bool(dosed_by_inr(last, measured_on(last), medicines)))
+            if (newer["day"], newer["outside"]) > (points[-1][0], points[-1][2]):
+                newest, item["newer"] = last, newer
+        if thinner := dosed_by_inr(newest, measured_on(newest), medicines):
+            item.update(low=None, high=None, range="", unfit=f"The lab's range doesn't fit with {thinner['name']}",
+                        notes=[inr_words(thinner, newest, range_text(newest) or item["range"])])
         bare = sum(1 for lab, _, _ in dated if unit and not unit_key(lab))
         if bare:
             item["notes"].append(f"{'One result has' if bare == 1 else f'{bare} results have'} no unit in the records and "
@@ -120,7 +163,8 @@ def series(labs, days=MIN_DAYS, medicines=()) -> list:
         return abs(value - edge) / (abs(edge) or 1) if edge is not None else 0
 
     found.sort(key=lambda item: (
-        not item["points"][-1][2],
+        not (item["newer"] and item["newer"]["outside"]),
+        not outside_now(item),
         -beyond(item),
         -abs(first_last(item)[1] - first_last(item)[0]) / (abs(first_last(item)[0]) or 1),
         item["name"],
@@ -253,7 +297,7 @@ def add_lab_charts(doc, labs, level=1, without=(), medicines=()) -> int:
             except Exception as e:  # the values below still tell it
                 logger.error("Lab chart could not be drawn (error_type=%s)", type(e).__name__)
             values = cell.add_paragraph()
-            small(values, "\n".join([_values_line(item), *item["notes"]]))
+            small(values, "\n".join([*([item["newer"]["says"]] if item["newer"] else []), _values_line(item), *item["notes"]]))
             values.paragraph_format.space_after = Pt(5)
     if rest:
         small(doc.add_paragraph(), f"{len(rest)} more {'test was' if len(rest) == 1 else 'tests were'} "

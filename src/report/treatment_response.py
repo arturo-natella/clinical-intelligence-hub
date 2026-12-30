@@ -14,14 +14,12 @@ from datetime import date, timedelta
 
 from src.analysis.side_effect_scorer import COMMON_SIDE_EFFECTS
 from src.analysis.flag_questions import lab_name
-from src.report.lab_charts import measured_on, series
+from src.report.lab_charts import in_words, measured_on, newest_in_words, outside_now, series
 from src.report.one_axis import (
     _STRENGTH, _acts_on, _count, _day, _full, _key, _known, _linked, _listing, _off, _plain, _same_symptom, _side, _span,
     _unit, _when, _words, dosed_by_kidneys, is_kidney_value, medicines_of,
 )
-from src.standardization.record_categories import (
-    is_flagged, lab_flag, lab_has_result, lab_result_text, matches_test, number_text, plain_number,
-)
+from src.standardization.record_categories import matches_test, number_text
 from src.standardization.rxnorm_db import generic_name
 
 ABOUT = ("For each medicine you take: the results of the tests it acts on, before you started it or before its "
@@ -36,9 +34,19 @@ def _said(item, point) -> str:
     return f"{number_text(point[1])}{_unit(item)} ({_full(point[0])})"
 
 
+def _newest(item) -> str:
+    """The newest result with its day, also when it is no plain number."""
+    newer = item["newer"]
+    return f"{newer['result']} ({_full(newer['day'])})" if newer else _said(item, item["points"][-1])
+
+
+def _begun(med) -> date:
+    return med["periods"][-1][0] if med["periods"] else date.min
+
+
 def _sides(item, med) -> tuple:
     """The last result up to the day the medicine or its dose began, and those after it."""
-    start = med["periods"][-1][0] if med["periods"] else date.min
+    start = _begun(med)
     before = [point for point in item["points"] if point[0] <= start]
     return before[-1] if before else None, [point for point in item["points"] if point[0] > start]
 
@@ -62,7 +70,13 @@ def _direction(item, before, now) -> str:
 
 def _course(item, med) -> str:
     """A test before the medicine or its dose began, and now."""
-    before, since = _sides(item, med)
+    (before, since), newer = _sides(item, med), item["newer"]
+    if newer and newer["day"] <= _begun(med):
+        return f"{_newest(item)} before. The records hold no result since then."
+    if newer:
+        between = [number_text(point[1]) for point in since]
+        return " ".join([f"{_said(item, before)} before{f', in between {_listing(between)}' if between else ''}.",
+                         newer["says"], *item["notes"]])
     if not since:
         return f"{_said(item, before)} before. The records hold no result since then."
     between = [number_text(point[1]) for point in since[:-1]]
@@ -99,28 +113,26 @@ def _source(item, med) -> str:
     return "; ".join(dict.fromkeys(pages))
 
 
-def _in_words(labs):
-    """The newest eGFR, or else creatinine, that isn't a plain number, like ">60": (is an eGFR, day, test, result, marked)."""
-    rows = [(matches_test(lab, "egfr"), measured_on(lab), lab_name(lab), lab_result_text(lab), is_flagged(lab_flag(lab)))
-            for lab in labs if is_kidney_value(lab_name(lab)) and plain_number(lab) is None and lab_has_result(lab)]
-    return max(rows, key=lambda row: row[:2], default=None)
-
-
 def _kidneys(med, label, courses, labs) -> tuple:
-    """For a medicine dosed by the kidney values: what they are, and a question if they moved or are missing."""
+    """For a medicine dosed by the kidney values: what they are, and a question if they moved or are missing.
+
+    The newest value counts, and of one day the eGFR: an eGFR of 2019 says nothing beside a creatinine of today.
+    """
     if not dosed_by_kidneys(med):
         return "", "", ""
-    values = [item for item in courses if is_kidney_value(item["name"])]
-    item = min(values, key=lambda item: not matches_test({"name": item["name"]}, "egfr"), default=None)
+    values = [(item["points"][-1][0], matches_test({"name": item["name"]}, "egfr"), item)
+              for item in courses if is_kidney_value(item["name"])]
+    day, is_egfr, item = max(values, key=lambda value: value[:2], default=(date.min, False, None))
+    # One that isn't a plain number, like ">60"
+    printed = max(((measured_on(lab), matches_test(lab, "egfr"), lab) for lab in newest_in_words(labs).values()
+                   if is_kidney_value(lab_name(lab))), key=lambda value: value[:2], default=None)
     lead = "Its dose depends on the kidneys."
-    is_egfr = bool(item) and matches_test({"name": item["name"]}, "egfr")
-    printed = _in_words(labs)
-    if printed and (not item or (printed[0] and (not is_egfr or printed[1] > item["points"][-1][0]))):
-        egfr, day, name, words, marked = printed
-        lead += f" {name}: {words} ({_full(day)})."
-        if is_egfr or not item:
-            ask = marked or (egfr and words.startswith("<"))
-            return lead, ask and (f"My {name} was {words} ({_full(day)}){', which the lab marked' if marked else ''}. "
+    if printed and printed[:2] > (day, is_egfr):
+        (_, egfr, lab), said = printed, in_words(printed[2])
+        lead += f" {lab_name(lab)}: {said['result']} ({_full(said['day'])})."
+        if is_egfr or not egfr or not item:
+            ask = said["outside"] or egfr and said["result"].startswith("<")
+            return lead, ask and (f"My {lab_name(lab)} {said['was']} ({_full(said['day'])}){said['mark']}. "
                                   f"Is {label} still the right dose for me?") or "", ""
     if not item:
         return (f"{lead} The records hold no eGFR or creatinine.", "",
@@ -241,12 +253,17 @@ def _question(name, label, felt, kidneys, mine, missing, today) -> str:
         return names and f"I've logged {names}{how}. Could the two have to do with each other, and what can we do about it?"
 
     def about(item, then):
-        return f"My {item['name']} was {_said(item, item['points'][-1])}{then} with {label}?"
+        newer = item["newer"]
+        was = f"{newer['was']} ({_full(newer['day'])})" if newer else f"was {_newest(item)}"
+        return f"My {item['name']} {was}{then} with {label}?"
+
+    def off(item):
+        """How the newest result is off: by its mark, or by its side of the range."""
+        side = _side(item, item["points"][-1][1])
+        return item["newer"]["mark"] if item["newer"] else f", {side} the lab's range" if side else ", and the lab marked it"
 
     inr = [about(item, ". Is that where it should be for me") for item in mine if item["unfit"]]
-    out = [about(item, f", {_side(item, item['points'][-1][1])} the lab's range. Is that where we want it"
-                 if _side(item, item["points"][-1][1]) else ", and the lab marked it. Is that where we want it")
-           for item in mine if item["points"][-1][2]]
+    out = [about(item, f"{off(item)}. Is that where we want it") for item in mine if outside_now(item)]
     lately = [row for row in felt if row[0] >= today - _LATELY and row[1] != "low"]
     return next(filter(None, (*inr[:1], logged(lately), kidneys, *out[:1], logged(felt), missing)), "")
 
@@ -270,7 +287,7 @@ def compare(timeline, today=None) -> dict:
             mine = []  # without a start there is no before and now
             undated.append(label)
         alone = [item for item in mine if not _sides(item, med)[0]]
-        named = _listing([item["name"] + " " + _said(item, item["points"][-1]) for item in alone]) if alone else ""
+        named = _listing([f"{item['name']} {_newest(item)}" for item in alone]) if alone else ""
         kidneys, moved, missing = _kidneys(med, label, courses, labs) if med["taken"] else ("", "", "")
         if not (felt or mine or kidneys):
             nothing += [label] if med["taken"] and label not in undated else []

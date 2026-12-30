@@ -37,16 +37,16 @@ INSIGHT_FIELDS = {
 # Raised when an engine's rules change, so a result saved by the earlier rules
 # is computed again even though the record itself has not changed.
 INSIGHT_ENGINE_VERSIONS = {
-    # 5: three findings in entries of their own, read with "no" and "denies", and conditions
+    # 6: three findings in entries of their own, read with "no" and "denies", and conditions
     # noticed by every name records have for them (December 30, 2026).
-    "snowball": 5,
-    # 4: a chain starts from a result outside its range and looks forward only, and results
+    "snowball": 6,
+    # 5: a chain starts from a result outside its range and looks forward only, and results
     # without a range are named (December 30, 2026).
-    "biomarker_cascades": 4,
+    "biomarker_cascades": 5,
     # 3: medicines taken when needed count too, and an empty map says why (December 30, 2026).
     "pgx_collisions": 3,
-    # 4: no typical ranges, no trend from a few results, and the INR has its own rule (December 30, 2026).
-    "trajectories": 4,
+    # 5: no typical ranges, no trend from a few results, the INR has its own rule, and the newest result is named (December 30, 2026).
+    "trajectories": 5,
     # 4: one rule per condition instead of a count of matches (December 28, 2026).
     # 5: what an independent review of those rules found (December 29, 2026).
     "cross_specialty": 5,
