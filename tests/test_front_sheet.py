@@ -1345,6 +1345,38 @@ def test_a_medicine_not_stopped_or_with_its_stop_day_leaves_the_sentence(meds):
     assert "stopped medicine" not in " ".join(lines[1:])
 
 
+# One course does not answer for another
+
+_DENIED = "No medicine started or stopped since"
+_OLD_COURSE = _med("Metformin", dose="500 mg", start_date="2019-01-05", end_date="2020-02-05", status="discontinued")
+
+
+@pytest.mark.parametrize("newer, told", [
+    ({"start_date": "2023-02-05", "status": "discontinued"}, "1 stopped medicine has no stop day on file."),
+    ({"status": "active"}, "1 medicine has no start or stop day on file."),
+    ({}, "1 medicine has no start or stop day on file."),
+    ({"status": "prn"}, "1 medicine has no start or stop day on file.")])
+def test_an_older_course_does_not_hide_a_newer_one_without_its_days(newer, told):
+    course = _med("metformin", dose="500mg", **newer)
+    for stored in ([_OLD_COURSE, course], [course, _OLD_COURSE], [_OLD_COURSE, course, course]):
+        lines = _lines(_built(medications=stored), "Medicines")
+        assert told in lines and not any(line.startswith(_DENIED) for line in lines)
+
+
+@pytest.mark.parametrize("copy", [
+    {"start_date": "2019-01-05", "status": "discontinued"}, {"status": "discontinued"}])
+def test_a_copy_of_a_course_without_its_stop_day_is_not_counted(copy):
+    for stored in ([_OLD_COURSE, _med("Metformin", dose="500 mg", **copy)], [_med("Metformin", dose="500 mg", **copy), _OLD_COURSE]):
+        lines = _lines(_built(medications=stored), "Medicines")
+        assert lines[0].startswith(_DENIED) and " on file." not in " ".join(lines)
+
+
+def test_an_undated_ended_course_is_not_a_copy_of_one_still_running():
+    running = _med("Iron", start_date="2019-01-05", status="active")
+    lines = _lines(_built(medications=[running, _med("Iron", status="discontinued")]), "Medicines")
+    assert lines[1:3] == ["1 medicine has no start or stop day on file.", "1 stopped medicine has no stop day on file."]
+
+
 # The Word file and the routes
 
 def _sample_prep(since=None):

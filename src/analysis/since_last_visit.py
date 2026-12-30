@@ -470,6 +470,24 @@ def _dose_of(med) -> Optional[str]:
     return med.get("dosage") or med.get("dose") or None
 
 
+def _without_days(entries: list) -> tuple:
+    """The medicines (name and dose) with an entry that has no day at all, and those with an
+    ended entry that has no stop day.
+
+    Counted entry by entry, since an older course says nothing of a newer one. An
+    entry is passed over only when another of the same medicine reads as a copy of it.
+    Each entry is (medicine, (start, stop), whether it is marked ended, whether it reads as ended).
+    """
+    undated, stopped = set(), set()
+    for medicine, (start, stop), marked, ended in entries:
+        others = [(days, reads) for name, days, _, reads in entries if name == medicine]
+        if not start and not stop and not any(any(days) and reads == ended for days, reads in others):
+            undated.add(medicine)
+        if marked and not stop and not any(days[1] and start in (None, days[0]) for days, _ in others):
+            stopped.add(medicine)
+    return undated, stopped
+
+
 def medicine_changes(medications: list, since: str, today: Optional[date] = None) -> dict:
     """The medicines started, stopped or changed in dose on or after `since`, newest first,
     none after today. A medicine whose status is active is never listed as stopped.
@@ -486,19 +504,15 @@ def medicine_changes(medications: list, since: str, today: Optional[date] = None
         if _plain_dose(_dose_of(med)) and any(_days_of(med)):
             dosed.setdefault((_plain(med["name"]), _days_of(med)), set()).add(_plain_dose(_dose_of(med)))
 
-    recorded, active, undated, dated = [], [], set(), set()
-    stopped, with_stop_day = set(), set()
+    recorded, active, entries = [], [], []
     for med in named:
         name, dose, days = _plain(med["name"]), _dose_of(med), _days_of(med)
         # With no dose, and the days of a course that has one, it is a copy of that course.
         copied = None if _plain_dose(dose) else dosed.get((name, days))
         medicine = (name, min(copied) if copied else _plain_dose(dose))
-        (dated if any(days) else undated).add(medicine)
         status = (med.get("status") or "unknown").lower()
-        if days[1]:
-            with_stop_day.add(medicine)
-        elif status in _STOPPED:
-            stopped.add(medicine)
+        marked = status in _STOPPED
+        entries.append((medicine, days, marked, marked or (status != "active" and days[1] is not None)))
         if status == "active" or (status == "unknown" and not med.get("end_date")):
             active.append((medicine, _plain(med.get("prescriber"))))
         if copied:
@@ -512,6 +526,7 @@ def medicine_changes(medications: list, since: str, today: Optional[date] = None
                     "reason": med.get("reason") or None,
                     "source": _source(med), "one_day": days[0] == days[1],
                 })
+    undated, stopped = _without_days(entries)
     changes = [{key: value for key, value in change.items() if key != "one_day"}
                for change in _without_renewals(recorded)]
     on_file = [change for change in _dose_changes(_listed_once(changes)) if change["what"] != "ended"]
@@ -524,8 +539,8 @@ def medicine_changes(medications: list, since: str, today: Optional[date] = None
             "prescribers": len({prescriber for _, prescriber in active if prescriber}),
             "with_prescriber": len({medicine for medicine, prescriber in active if prescriber}),
             "newest_on_file": newest,
-            "undated": len(undated - dated),
-            "stopped_undated": len(stopped - with_stop_day),
+            "undated": len(undated),
+            "stopped_undated": len(stopped),
             "any_day_since": any(day and _last_it_can_be(day) >= since for med in named for day in _days_of(med))}
 
 
