@@ -6,11 +6,14 @@ substrings. Substring tests let short forms fire inside unrelated words:
 "tia" in "essential", "mi" in "albumin", "pe" in "hypertension", and the
 rule-out "normal EEG" inside "abnormal EEG". The Snowball engine and its
 synonym matcher route every comparison between patient text and a condition
-pattern or synonym through mentions().
+pattern or synonym through mentions(). What counts as a finding of the person
+goes through stated(), which also reads "no", "denies" and "mother had".
 """
 
 import re
 import unicodedata
+
+from src.analysis.diagnostic_engine.evidence_match import Evidence
 
 # A hyphen or underscore keeps a compound together, because its parts mean
 # something else on their own: "pre-diabetes" is not diabetes, "anti-Mi-2" is
@@ -55,3 +58,37 @@ def mentions(text: str, phrase: str) -> bool:
                 and _token_matches(found[start + size - 1], last)):
             return True
     return False
+
+
+# "H. pylori": this full stop ends no sentence.
+_SHORT_GENUS = re.compile(r"\b([A-Z])\.\s+(?=[a-z])")
+_CLOSED_UP = re.compile(r"\b([A-Z])\.(?=[a-z])")
+
+# Longer names that hold a finding's word and mean something else.
+SOMETHING_ELSE = {
+    "hypertension": ("pulmonary hypertension", "pulmonary arterial hypertension", "portal hypertension",
+                     "ocular hypertension", "intracranial hypertension"),
+    "diabetes": ("diabetes insipidus",),
+    "lupus": ("lupus anticoagulant",),
+    "depression": ("ST depression", "PR depression", "respiratory depression", "marrow depression"),
+    "edema": ("macular edema", "pulmonary edema", "cerebral edema", "corneal edema", "marrow edema"),
+    "neuropathy": ("optic neuropathy",),
+}
+
+
+def stated(text: str, phrase: str) -> str:
+    """The sentence of ``text`` that names ``phrase`` as something the person has, or "".
+
+    "No gallstones" mentions gallstones and states none. Denials, doubts and relatives are
+    read by the rules the pattern alerts use, so the app reads a sentence one way everywhere.
+    """
+    if not mentions(text, phrase):
+        return ""
+    said = Evidence(text_entries=[_SHORT_GENUS.sub(r"\1.", text)]).find_text(
+        _SHORT_GENUS.sub(r"\1.", phrase), but_not=SOMETHING_ELSE.get(phrase.lower().strip(), ()))
+    return _CLOSED_UP.sub(r"\1. ", said).rstrip(". ")
+
+
+def stated_of_a_relative(text: str, phrase: str) -> bool:
+    """True when ``text`` names ``phrase`` as a relative's: "Family history of diabetes"."""
+    return bool(Evidence(text_entries=[text]).find_family(phrase))

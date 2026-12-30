@@ -19,6 +19,7 @@ from src.standardization.record_categories import (
     flag_direction,
     flag_key,
     lab_has_result,
+    latest_results,
     says_abnormal,
 )
 
@@ -36,7 +37,8 @@ INSIGHT_FIELDS = {
 # Raised when an engine's rules change, so a result saved by the earlier rules
 # is computed again even though the record itself has not changed.
 INSIGHT_ENGINE_VERSIONS = {
-    "snowball": 2,
+    # 3: three findings in entries of their own, read with "no" and "denies" (December 30, 2026).
+    "snowball": 3,
     # 3: a chain starts from a flagged result and looks forward only (December 30, 2026).
     "biomarker_cascades": 3,
     "pgx_collisions": 1,
@@ -155,18 +157,18 @@ def _snowball_input(profile_data: dict) -> tuple[dict, dict]:
     """Adapt the canonical nested profile to SnowballEngine's input contract."""
     normalized = deepcopy(profile_data)
     timeline = _timeline(profile_data)
-    analysis = profile_data.get("analysis", {})
-    if not isinstance(analysis, dict):
-        analysis = {}
-
     normalized["diagnoses"] = timeline.get("diagnoses", [])
     normalized["medications"] = timeline.get("medications", [])
 
+    # A test listed without a result is not evidence either way, and an outcome
+    # listed with procedures would reach the engine as a bare name. Only the newest
+    # result of a test says how the person is now.
+    resulted = [lab for lab in timeline.get("labs", [])
+                if isinstance(lab, dict) and lab_has_result(lab, include_outcome=False)]
+    newest = {id(lab) for lab in latest_results(resulted)}
     normalized_labs = []
-    for lab in timeline.get("labs", []):
-        # A test listed without a result is not evidence either way, and an
-        # outcome listed with procedures would reach the engine as a bare name.
-        if not isinstance(lab, dict) or not lab_has_result(lab, include_outcome=False):
+    for lab in resulted:
+        if id(lab) not in newest:
             continue
         item = dict(lab)
         name = str(item.get("name") or item.get("test_name") or "").strip()
@@ -180,18 +182,6 @@ def _snowball_input(profile_data: dict) -> tuple[dict, dict]:
         item["text"] = " ".join(part for part in (name, direction) if part)
         normalized_labs.append(item)
     normalized["labs"] = normalized_labs
-
-    normalized_flags = []
-    for flag in analysis.get("flags", []):
-        if not isinstance(flag, dict):
-            continue
-        item = dict(flag)
-        item["text"] = " ".join(
-            str(item.get(key) or "").strip()
-            for key in ("title", "description")
-        ).strip()
-        normalized_flags.append(item)
-    normalized["flags"] = normalized_flags
 
     demographics = profile_data.get("demographics", {})
     if not isinstance(demographics, dict):

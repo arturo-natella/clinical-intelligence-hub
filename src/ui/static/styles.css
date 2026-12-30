@@ -2014,13 +2014,6 @@ div.map-item.is-lit { background: var(--accent-primary-12); }
     .snowball-detail { max-width: none; overflow: visible; }
 }
 
-.snowball-detail-empty {
-    color: var(--text-muted);
-    font-size: 13px;
-    text-align: center;
-    padding: 40px 16px;
-}
-
 .snowball-detail-card {
     animation: fadeIn 0.2s ease;
 }
@@ -2037,48 +2030,6 @@ div.map-item.is-lit { background: var(--accent-primary-12); }
     font-weight: 500;
     text-transform: uppercase;
     letter-spacing: 0.05em;
-    margin-bottom: 12px;
-}
-
-.snowball-confidence-bar {
-    position: relative;
-    height: 24px;
-    background: var(--bg-glass);
-    border-radius: 4px;
-    overflow: hidden;
-    margin-bottom: 12px;
-}
-
-.snowball-confidence-fill {
-    height: 100%;
-    border-radius: 4px;
-    transition: width 0.4s ease;
-}
-
-.snowball-confidence-label {
-    position: absolute;
-    right: 8px;
-    top: 50%;
-    transform: translateY(-50%);
-    font-size: 13px;
-    font-weight: 600;
-    color: white;
-    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
-}
-
-.snowball-detail-stat {
-    font-size: 13px;
-    color: var(--text-secondary);
-    margin-bottom: 12px;
-}
-
-.snowball-ruled-out {
-    background: rgba(240, 85, 69, 0.12);
-    color: var(--accent-crimson);
-    padding: 8px 12px;
-    border-radius: var(--radius-sm);
-    font-size: 12px;
-    font-weight: 500;
     margin-bottom: 12px;
 }
 
@@ -2153,12 +2104,6 @@ div.map-item.is-lit { background: var(--accent-primary-12); }
     text-align: left;
     cursor: pointer;
 }
-.snowball-ranked-tier {
-    font-size: 13px;
-    font-weight: 500;
-    flex-shrink: 0;
-    text-align: right;
-}
 .snowball-why-toggle {
     min-height: 32px;
     padding: 0 10px;
@@ -2187,17 +2132,20 @@ div.map-item.is-lit { background: var(--accent-primary-12); }
     border-left: 2px solid var(--border-faint);
 }
 .snowball-back { margin-bottom: 14px; }
-.snowball-more { margin-top: 12px; }
-.snowball-tier-badge {
-    display: inline-block;
-    font-size: 12px;
-    font-weight: 600;
-    padding: 3px 10px;
-    border: 1px solid;
-    border-radius: 12px;
-    margin-bottom: 10px;
-    letter-spacing: 0.5px;
-    text-transform: uppercase;
+.snowball-ask {
+    margin: 16px 0 0;
+    padding: 10px 12px;
+    background: var(--bg-glass);
+    border-radius: 8px;
+    font-size: 14px;
+    line-height: 1.5;
+    color: var(--text-primary);
+}
+.snowball-left-out {
+    margin-top: 14px;
+    font-size: 13px;
+    line-height: 1.5;
+    color: var(--text-muted);
 }
 .snowball-detail-why {
     font-size: 12px;
@@ -2278,34 +2226,6 @@ div.map-item.is-lit { background: var(--accent-primary-12); }
     border-bottom: 1px solid var(--border-faint);
     font-style: italic;
     line-height: 1.4;
-}
-
-/* Detail panel nudge */
-.snowball-detail-nudge {
-    font-size: 13px;
-    color: var(--accent-amethyst);
-    margin-top: 6px;
-    margin-bottom: 10px;
-    font-style: italic;
-    line-height: 1.4;
-}
-
-/* Reassurance message — "I'll handle this for you" */
-.snowball-reassure {
-    font-size: 13px;
-    color: var(--accent-amethyst);
-    margin-top: 10px;
-    padding: 8px 10px;
-    background: rgba(139, 92, 246, 0.06);
-    border-radius: 8px;
-    line-height: 1.5;
-    font-style: italic;
-}
-
-/* Truncated missing list "more" indicator */
-.snowball-missing-more {
-    color: var(--text-muted);
-    font-style: italic;
 }
 
 /* D3 node styling */

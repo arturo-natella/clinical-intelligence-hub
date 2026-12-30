@@ -328,7 +328,7 @@ var BiomarkerCascades = {
         } else if (d.related_test) {
             reassure.textContent = "Doctors look at this result for it: " + this._valueText(d) + ". That alone doesn\u2019t mean that you have it.";
         } else {
-            reassure.textContent = "This isn\u2019t in your records. Whether it matters for you is a question for your doctor.";
+            reassure.textContent = "Your records don\u2019t show this. Whether it matters for you is a question for your doctor.";
         }
         panel.appendChild(reassure);
     },

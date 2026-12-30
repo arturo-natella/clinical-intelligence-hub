@@ -12,7 +12,7 @@
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="/tailwind-config.js"></script>
 
-    <!-- D3.js for Snowball Differential Diagnostician graph -->
+    <!-- D3.js for the charts -->
     <script src="https://cdn.jsdelivr.net/npm/d3@7/dist/d3.min.js"></script>
 
     <!-- Text size: apply the stored scale before first paint (whitelisted values only) -->
@@ -518,7 +518,7 @@
                 <button class="btn btn-success" onclick="App.generateReport();">Generate Report</button>
                 <button class="btn btn-outline" onclick="App.navigateTo('crossdisc');">Cross-Disciplinary</button>
                 <button class="btn btn-outline" onclick="App.navigateTo('flags');">View Flags</button>
-                <button class="btn btn-outline" id="snowball-dx-btn" title="Graph-theory differential diagnosis from your findings" onclick="SnowballDx.toggle();" style="color:var(--accent-amethyst); border-color:var(--accent-amethyst);">Differential Dx</button>
+                <button class="btn btn-outline" id="snowball-dx-btn" title="Conditions worth asking your doctor about" onclick="SnowballDx.toggle();" style="color:var(--accent-amethyst); border-color:var(--accent-amethyst);">Differential Dx</button>
             </div>
         </div>
     </div>

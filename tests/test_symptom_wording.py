@@ -24,6 +24,14 @@ def test_symptoms_that_come_up_together_are_worth_telling_the_doctor():
     assert "doctor" in said[0] and "doesn't show why" in said[0] and not CLAIMS_A_CAUSE.search(said[0])
 
 
+def test_a_noted_circumstance_is_counted_and_unknown_is_none():
+    noted = symptom("Headache", [1, 5, 9])
+    for episode, circumstance in zip(noted["episodes"], ("Coffee", "coffee, unknown", "unknown")):
+        episode["triggers"] = circumstance
+    said = [item["message"] for item in SymptomAnalytics()._rule_based_insights([noted])["suggestions"]]
+    assert said == ["You noted 'coffee' in 2 of your 3 headache episodes. You can track it to see how often it's there."]
+
+
 def test_the_model_behind_these_cards_gets_the_same_rule(monkeypatch):
     from src.analysis import symptom_analytics
 

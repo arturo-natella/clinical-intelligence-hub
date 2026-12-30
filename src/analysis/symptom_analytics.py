@@ -630,28 +630,30 @@ class SymptomAnalytics:
                             ),
                         })
 
-            # Find trigger not listed as counter
-            trigger_words = set()
-            for t in all_triggers:
-                trigger_words.update(re.findall(r'\b[a-zA-Z]{3,}\b', t))
-
-            counter_claims = set()
+            # What the person noted before several episodes, unless it is tracked already
+            noted_words = Counter(
+                word for text in all_triggers for word in set(re.findall(r'\b[a-zA-Z]{3,}\b', text))
+            )
+            tracked = set()
             for c in s.get("counter_definitions", []):
                 claim = (c.get("doctor_claim") or "").lower()
-                counter_claims.update(re.findall(r'\b[a-zA-Z]{3,}\b', claim))
+                tracked.update(re.findall(r'\b[a-zA-Z]{3,}\b', claim))
 
-            new_triggers = trigger_words - counter_claims - {
-                "after", "before", "during", "when", "with", "the", "and"
+            skipped = tracked | {
+                "after", "before", "during", "when", "with", "the", "and",
+                "unknown", "none", "nothing", "unsure", "not", "sure",
             }
-            if new_triggers and len(new_triggers) <= 3:
-                for t in list(new_triggers)[:2]:
+            often = [(word, count) for word, count in sorted(noted_words.items(), key=lambda w: (-w[1], w[0]))
+                     if count >= 2 and word not in skipped]
+            if len(often) <= 3:
+                for word, count in often[:2]:
                     suggestions.append({
                         "type": "track_trigger",
                         "symptom": name,
                         "message": (
-                            f"You frequently mention '{t}' as a trigger "
-                            f"for {name.lower()} but aren't tracking it "
-                            f"as counter-evidence — consider adding it"
+                            f"You noted '{word}' in {count} of your "
+                            f"{len(s.get('episodes', []))} {name.lower()} episodes. "
+                            f"You can track it to see how often it's there."
                         ),
                     })
 

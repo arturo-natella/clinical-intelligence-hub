@@ -95,7 +95,8 @@ def test_snowball_receives_canonical_nested_profile_data():
 
     assert normalized["diagnoses"][0]["name"] == "Type 2 Diabetes"
     assert normalized["labs"][0]["text"] == "Glucose elevated"
-    assert "Glucose above range" in normalized["flags"][0]["text"]
+    # The app's own flags are its conclusions: they are no evidence for the next one.
+    assert "flags" not in normalized
     assert demographics["sex"] == "Female"
     assert demographics["age"] >= 65
 
@@ -208,11 +209,15 @@ def test_report_renders_all_deep_insights_with_provenance(tmp_path):
             snowball_differential=snapshot("snowball", {
                 "ranked_conditions": [{
                     "label": "Systemic Vasculitis",
-                    "confidence": 0.75,
-                    "matched": ["rash", "hematuria"],
-                    "missing": ["ANCA test"],
-                    "ruled_out": False,
+                    "worth_asking": True,
+                    "found_count": 3,
+                    "signs_count": 9,
+                    "evidence": [{"text": "Rash"}, {"text": "Hematuria"}, {"text": "Joint swelling"}],
+                    "missing": ["ANCA positive"],
+                    "question": "My records show rash, hematuria and joint swelling. Is it worth checking?",
                 }],
+                "about": "Conditions worth asking about.",
+                "left_out_text": "Conditions left out: 102.",
             }),
             biomarker_cascades=snapshot("biomarker_cascades", {
                 "active_cascades": [{
@@ -262,18 +267,16 @@ def test_report_renders_all_deep_insights_with_provenance(tmp_path):
     full_text = "\n".join(paragraph.text for paragraph in doc.paragraphs)
 
     assert "8b. Deep Clinical Insight Maps" in full_text
-    assert "Systemic Vasculitis" in full_text
+    assert "Systemic Vasculitis — 3 of 9 typical findings are in your records" in full_text
     assert "Elevated CRP — CRP: 12 mg/L" in full_text
     assert "CYP2D6 + Codeine" in full_text
     assert "HbA1c — rising trend" in full_text
     assert "test_records.pdf, p.9, medgemma-27b" in full_text
 
 
-def test_report_renders_a_ruled_out_snowball_condition(tmp_path, monkeypatch):
-    """The engine emits ruled_out as a bool, but the report sliced it like a
-    list (TypeError), failing the whole Word report whenever a ruled-out
-    condition reached the top 10. The snapshot comes from the real engine so
-    the fixture cannot drift from the engine's output shape again."""
+def test_report_names_a_ruled_out_snowball_condition_only_as_left_out(tmp_path, monkeypatch):
+    """The snapshot comes from the real engine, so the fixture cannot drift from the engine's
+    output shape: a ruled-out condition once failed the whole Word report (TypeError)."""
     pytest.importorskip("docx")
     from docx import Document
 
@@ -287,13 +290,13 @@ def test_report_renders_a_ruled_out_snowball_condition(tmp_path, monkeypatch):
     )
 
     profile_data = {"clinical_timeline": {
-        "symptoms": [{"symptom_name": "Cold intolerance", "episodes": []}],
+        "symptoms": [{"symptom_name": name, "episodes": []}
+                     for name in ("Cold intolerance", "Constipation", "Fatigue")],
         "labs": [{"name": "TSH", "value": 2.1, "flag": "Normal"}],
     }}
     data, _ = deep_insights.compute_deep_insight(profile_data, "snowball", force=True)
-    ranked = data["ranked_conditions"]
-    assert ranked[0]["id"] == "hypothyroidism" and ranked[0]["ruled_out"] is True
-    assert ranked[1]["id"] == "depression" and ranked[1]["ruled_out"] is False
+    thyroid = next(c for c in data["ranked_conditions"] if c["id"] == "hypothyroidism")
+    assert thyroid["ruled_out"] is True and thyroid["worth_asking"] is False
 
     profile = PatientProfile(analysis=AnalysisResults(
         snowball_differential=DeepInsightSnapshot.model_validate(
@@ -304,10 +307,5 @@ def test_report_renders_a_ruled_out_snowball_condition(tmp_path, monkeypatch):
     ReportBuilder().generate(profile, output)
     text = "\n".join(p.text for p in Document(str(output)).paragraphs)
 
-    contrary = "may work against this possibility"
-    assert text.count(contrary) == 1
-    assert (
-        text.index("Hypothyroidism —")
-        < text.index(contrary)
-        < text.index("Major Depression —")
-    )
+    assert text.count("Hypothyroidism") == 1
+    assert "1 that a result or your age speaks against (Hypothyroidism)" in text

@@ -15,59 +15,77 @@ Examples of what this catches that literal matching misses:
 """
 
 import logging
+import re
+from functools import lru_cache
 from typing import Optional
 
-from src.analysis.text_match import mentions
+from src.analysis.diagnostic_engine.evidence_match import LabNames
+from src.analysis.text_match import mentions, stated
 from src.local_llm import call_local_text_model, parse_json_array_from_text
 
 logger = logging.getLogger("CIH-AIMatcher")
 
 
-# ── Built-in Synonym Table (Tier 3 fallback) ─────────────────
-# Covers the most common clinical abbreviations and synonyms.
-# This runs when no LLM is available and catches ~80% of synonym
-# mismatches without any API calls.
+# ── Built-in word list ──────────────────────────────────────
+# A record's word counts for a finding when it means the same (CLINICAL_SYNONYMS) or is a
+# kind of it (KINDS_OF): a productive cough is a cough. It never counts the other way round,
+# and neither does a sign that only hints at a finding: a cough is not a chronic cough, a TIA
+# is not a stroke, high uric acid is not gout. No doctor has checked the list.
 
+# Each finding with other words for the same thing.
 CLINICAL_SYNONYMS = {
     # Cardiac
-    "heart failure": ["chf", "congestive heart failure", "cardiac decompensation", "hf", "hfref", "hfpef", "ventricular failure"],
+    "heart failure": ["chf", "congestive heart failure", "cardiac decompensation", "hf", "ventricular failure"],
     "cardiomegaly": ["enlarged heart", "cardiac enlargement"],
-    "atrial fibrillation": ["afib", "a-fib", "af", "irregular heartbeat", "irregular rhythm"],
+    "atrial fibrillation": ["afib", "a-fib", "af"],
+    "irregular rhythm": ["irregular heartbeat", "irregular heart rhythm"],
     "coronary artery disease": ["cad", "ischemic heart disease", "ihd", "coronary heart disease", "chd"],
-    "myocardial infarction": ["mi", "heart attack", "stemi", "nstemi", "acute coronary syndrome", "acs"],
+    "myocardial infarction": ["mi", "heart attack"],
     "hypertension": ["htn", "high blood pressure", "elevated bp", "elevated blood pressure"],
     "hypotension": ["low blood pressure", "low bp"],
     "tachycardia": ["rapid heart rate", "fast heart rate", "elevated heart rate", "elevated hr"],
     "bradycardia": ["slow heart rate", "low heart rate"],
-    "murmur": ["heart murmur", "cardiac murmur", "systolic murmur", "diastolic murmur"],
-    "edema": ["swelling", "fluid retention", "peripheral edema", "pitting edema", "leg swelling", "ankle swelling"],
+    "murmur": ["heart murmur", "cardiac murmur"],
+    "edema": ["fluid retention"],
+    "peripheral edema": ["leg swelling", "leg edema", "ankle swelling", "ankle edema", "swollen legs",
+                         "swollen ankles", "pitting edema"],
 
     # Pulmonary
     "dyspnea": ["shortness of breath", "sob", "difficulty breathing", "breathlessness", "air hunger"],
-    "copd": ["chronic obstructive pulmonary disease", "emphysema", "chronic bronchitis"],
+    "copd": ["chronic obstructive pulmonary disease"],
     "pneumonia": ["lung infection", "pulmonary infection", "community acquired pneumonia", "cap"],
     "pulmonary embolism": ["pe", "lung clot", "pulmonary thromboembolism"],
-    "wheezing": ["wheeze", "bronchospasm"],
-    "cough": ["chronic cough", "productive cough", "dry cough"],
+    "wheezing": ["wheeze"],
+    "cough": [],
     "hemoptysis": ["coughing blood", "coughing up blood", "blood in sputum"],
     "hypoxia": ["low oxygen", "low o2", "oxygen desaturation", "desaturation", "hypoxemia"],
-    "pleural effusion": ["fluid around lung", "fluid on lung", "lung fluid"],
+    "pleural effusion": ["fluid around lung", "fluid around the lung"],
+    "tuberculosis": ["tb"],
 
     # Endocrine
-    "diabetes": ["dm", "diabetes mellitus", "dm2", "type 2 diabetes", "t2dm", "hyperglycemia", "elevated glucose", "high blood sugar"],
-    "hypothyroidism": ["underactive thyroid", "low thyroid", "hashimoto", "hashimotos", "elevated tsh"],
-    "hyperthyroidism": ["overactive thyroid", "high thyroid", "graves", "graves disease", "low tsh", "suppressed tsh"],
+    "diabetes": ["dm", "diabetes mellitus"],
+    "type 2 diabetes": ["t2dm", "dm2"],
+    "hyperglycemia": ["elevated glucose", "high glucose", "high blood sugar"],
+    "hypothyroidism": ["underactive thyroid", "low thyroid"],
+    "hyperthyroidism": ["overactive thyroid", "high thyroid"],
     "thyroid nodule": ["thyroid mass", "thyroid lump"],
+    "polycystic ovary syndrome": ["pcos", "polycystic ovarian syndrome"],
 
     # Renal
-    "renal insufficiency": ["kidney disease", "ckd", "chronic kidney disease", "renal failure", "decreased gfr", "low gfr", "elevated creatinine", "high creatinine"],
-    "proteinuria": ["protein in urine", "urine protein", "albuminuria", "microalbuminuria"],
-    "hematuria": ["blood in urine", "urine blood"],
+    "kidney disease": ["renal disease"],
+    "chronic kidney disease": ["ckd", "renal insufficiency", "chronic renal insufficiency"],
+    "renal failure": ["kidney failure"],
+    "proteinuria": ["protein in urine", "protein in the urine", "albuminuria", "microalbuminuria"],
+    "hematuria": ["blood in urine", "blood in the urine"],
+    "kidney stones": ["kidney stone", "nephrolithiasis", "renal calculus", "renal calculi"],
 
     # Hepatic
-    "cirrhosis": ["liver disease", "chronic liver disease", "hepatic cirrhosis", "liver fibrosis"],
-    "hepatitis": ["liver inflammation", "elevated liver enzymes", "elevated alt", "elevated ast", "transaminitis"],
-    "jaundice": ["icterus", "yellowing", "elevated bilirubin", "high bilirubin"],
+    "liver disease": [],
+    "cirrhosis": ["hepatic cirrhosis", "liver cirrhosis"],
+    "liver fibrosis": ["hepatic fibrosis"],
+    "hepatitis": ["liver inflammation"],
+    "jaundice": ["icterus"],
+    "elevated bilirubin": ["high bilirubin", "bilirubin elevated"],
     "ascites": ["abdominal fluid", "peritoneal fluid"],
 
     # Hematologic
@@ -76,62 +94,156 @@ CLINICAL_SYNONYMS = {
     "leukocytosis": ["elevated wbc", "high wbc", "high white blood cells", "elevated white count"],
     "leukopenia": ["low wbc", "low white blood cells", "low white count"],
     "pancytopenia": ["low blood counts", "low all counts"],
-    "coagulopathy": ["bleeding disorder", "elevated inr", "elevated pt", "prolonged ptt"],
-    "dvt": ["deep vein thrombosis", "deep venous thrombosis", "leg clot", "venous thromboembolism", "vte"],
+    "coagulopathy": ["bleeding disorder"],
+    "prolonged ptt": ["elevated ptt", "prolonged aptt", "elevated aptt"],
+    "dvt": ["deep vein thrombosis", "deep venous thrombosis", "leg clot"],
 
     # Autoimmune
     "lupus": ["sle", "systemic lupus erythematosus", "systemic lupus"],
-    "rheumatoid arthritis": ["ra", "inflammatory arthritis"],
-    "sjogren": ["sjogrens", "sjogren syndrome", "sjogrens syndrome", "dry eyes dry mouth"],
+    "rheumatoid arthritis": ["ra"],
+    "sjogren": ["sjogrens", "sjogren syndrome", "sjogrens syndrome"],
     "vasculitis": ["vessel inflammation", "blood vessel inflammation"],
-    "malar rash": ["butterfly rash", "facial rash"],
-    "raynaud": ["raynauds", "raynaud phenomenon", "cold fingers", "color changes fingers"],
+    "giant cell arteritis": ["temporal arteritis"],
+    "malar rash": ["butterfly rash"],
+    "raynaud": ["raynauds", "raynaud phenomenon", "raynauds phenomenon"],
 
     # Neurologic
-    "stroke": ["cva", "cerebrovascular accident", "cerebral infarction", "ischemic stroke", "hemorrhagic stroke", "tia", "transient ischemic attack"],
-    "neuropathy": ["peripheral neuropathy", "nerve damage", "nerve pain", "numbness tingling", "paresthesia", "paresthesias"],
-    "seizure": ["epilepsy", "convulsion", "seizure disorder"],
-    "headache": ["migraine", "tension headache", "cluster headache", "cephalalgia"],
+    "stroke": ["cva", "cerebrovascular accident"],
+    "intracranial hemorrhage": ["brain hemorrhage", "cerebral hemorrhage", "intracerebral hemorrhage", "brain bleed"],
+    "neuropathy": ["nerve damage"],
+    "seizure": ["convulsion"],
+    "epilepsy": ["seizure disorder"],
+    "headache": ["cephalalgia"],
+    "migraine": [],
 
     # GI
-    "pancreatitis": ["pancreatic inflammation", "elevated lipase", "elevated amylase"],
-    "gerd": ["acid reflux", "heartburn", "gastroesophageal reflux", "reflux disease"],
+    "pancreatitis": ["pancreatic inflammation"],
+    "gerd": ["gastroesophageal reflux", "reflux disease", "acid reflux"],
+    "heartburn": [],
     "ibs": ["irritable bowel syndrome", "irritable bowel"],
-    "ibd": ["inflammatory bowel disease", "crohns", "crohn disease", "ulcerative colitis"],
-    "celiac": ["celiac disease", "coeliac", "gluten sensitivity", "gluten intolerance"],
+    "ibd": ["inflammatory bowel disease"],
+    "crohns": ["crohn", "crohn disease", "crohns disease"],
+    "ulcerative colitis": [],
+    "celiac": ["celiac disease", "coeliac"],
 
     # Musculoskeletal
-    "osteoporosis": ["low bone density", "bone loss", "osteopenia"],
-    "fibromyalgia": ["widespread pain", "chronic widespread pain", "fibro"],
-    "gout": ["gouty arthritis", "elevated uric acid", "hyperuricemia"],
+    "osteoporosis": [],
+    "osteopenia": ["low bone density"],
+    "fibromyalgia": ["fibro"],
+    "widespread pain": ["chronic widespread pain"],
+    "gout": ["gouty arthritis"],
+    "hyperuricemia": ["elevated uric acid", "high uric acid"],
 
     # Infectious
-    "sepsis": ["septicemia", "systemic infection", "bacteremia", "septic"],
-    "uti": ["urinary tract infection", "bladder infection", "cystitis", "pyelonephritis"],
+    "sepsis": ["septicemia"],
+    "bacteremia": [],
+    "uti": ["urinary tract infection"],
 
     # Metabolic
-    "metabolic syndrome": ["insulin resistance", "syndrome x"],
-    "hyperkalemia": ["high potassium", "elevated potassium", "elevated k"],
-    "hypokalemia": ["low potassium", "low k"],
-    "hypernatremia": ["high sodium", "elevated sodium", "elevated na"],
-    "hyponatremia": ["low sodium", "low na"],
-    "hypercalcemia": ["high calcium", "elevated calcium"],
-    "hypocalcemia": ["low calcium"],
+    "metabolic syndrome": ["syndrome x"],
+    "insulin resistance": [],
+    "hyperkalemia": ["elevated potassium", "elevated k"],
+    "hypokalemia": ["low k", "potassium low"],
+    "hypernatremia": ["elevated sodium", "elevated na"],
+    "hyponatremia": ["low na", "sodium low"],  # not "low sodium": that is a diet
+    "hypercalcemia": ["elevated calcium"],
+    "hypoalbuminemia": ["low albumin"],
+    "hypoglycemia": ["low glucose", "low blood sugar"],
+    "eosinophilia": ["elevated eosinophils"],
+    "iron deficiency": ["low ferritin"],
+    "vitamin d deficiency": ["low vitamin d"],
+    "b12 deficiency": ["low vitamin b12", "low b12", "vitamin b12 deficiency"],
+    "hypocalcemia": ["calcium low"],
 
     # Other
-    "obesity": ["obese", "bmi over 30", "elevated bmi", "overweight"],
+    "obesity": ["obese", "bmi over 30"],
     "fatigue": ["tiredness", "exhaustion", "malaise", "lethargy"],
     "weight loss": ["unintentional weight loss", "unexplained weight loss"],
     "fever": ["febrile", "elevated temperature", "pyrexia"],
     "lymphadenopathy": ["swollen lymph nodes", "enlarged lymph nodes", "swollen glands"],
 }
 
-# Build reverse lookup: synonym_text -> canonical_term
+# Each finding with the kinds of it. A kind that has other words above brings them along.
+KINDS_OF = {
+    "heart failure": ["hfref", "hfpef"],
+    "irregular rhythm": ["atrial fibrillation"],
+    "myocardial infarction": ["stemi", "nstemi"],
+    "murmur": ["systolic murmur", "diastolic murmur"],
+    "edema": ["peripheral edema"],
+    "copd": ["emphysema", "chronic bronchitis"],
+    "wheezing": ["bronchospasm"],
+    "cough": ["chronic cough", "productive cough", "dry cough"],
+    "diabetes": ["type 2 diabetes"],
+    "hyperglycemia": ["diabetes"],
+    "hypothyroidism": ["hashimoto", "hashimotos"],
+    "hyperthyroidism": ["graves", "graves disease"],
+    "kidney disease": ["chronic kidney disease", "renal failure"],
+    "liver disease": ["chronic liver disease", "cirrhosis", "hepatitis", "liver fibrosis"],
+    "liver fibrosis": ["cirrhosis"],
+    "elevated bilirubin": ["jaundice"],
+    "stroke": ["cerebral infarction", "ischemic stroke", "hemorrhagic stroke"],
+    "intracranial hemorrhage": ["subarachnoid hemorrhage", "hemorrhagic stroke"],
+    "neuropathy": ["peripheral neuropathy"],
+    "seizure": ["epilepsy"],
+    "headache": ["migraine", "tension headache", "cluster headache"],
+    "ibd": ["crohns", "ulcerative colitis"],
+    "widespread pain": ["fibromyalgia"],
+    "sepsis": ["septic shock"],
+    "uti": ["bladder infection", "cystitis", "pyelonephritis"],
+}
+
+# Each word of the first table -> the finding it stands for
 _REVERSE_SYNONYMS = {}
 for canonical, synonyms in CLINICAL_SYNONYMS.items():
     for syn in synonyms:
         _REVERSE_SYNONYMS[syn] = canonical
     _REVERSE_SYNONYMS[canonical] = canonical
+
+
+def meaning(finding: str) -> str:
+    """The word a finding is listed under: "DVT" and "deep vein thrombosis" are one finding."""
+    finding = finding.lower().strip()
+    return _REVERSE_SYNONYMS.get(finding, finding)
+
+
+@lru_cache(maxsize=None)
+def _words_that_say(finding: str) -> list:
+    """Every word of the two tables that says at least as much as ``finding``, itself first."""
+    words, waiting = [], [finding]
+    while waiting:
+        word = waiting.pop(0)
+        head = _REVERSE_SYNONYMS.get(word, word)
+        for same in (word, head, *CLINICAL_SYNONYMS.get(head, ())):
+            if same not in words:
+                words.append(same)
+        waiting += [kind for kind in KINDS_OF.get(head, ()) if kind not in words]
+    return words
+
+
+# A finding can name a lab result: "TSH elevated", "low platelets", "ANA positive".
+_LAB_WAYS = {
+    "elevated": "high", "high": "high", "low": "low", "reduced": "low", "suppressed": "low",
+    "positive": "positive", "detectable": "positive", "negative": "normal", "normal": "normal",
+    "abnormal": "abnormal",
+}
+# What a lab may print around the name of an antibody.
+_ANTIBODY_WORDS = (
+    "anti", "antibody", "antibodies", "ab", "abs", "iga", "igg", "igm", "screen", "titer", "ifa",
+    "direct", "w", "with", "reflex", "to", "cyclic", "citrullinated", "peptide",
+)
+
+
+@lru_cache(maxsize=None)
+def _lab_result(words: str):
+    """The test and the way it is off, when a finding names a lab result, else None."""
+    parts = words.split()
+    for way, test in ((parts[-1], parts[:-1]), (parts[0], parts[1:])) if len(parts) > 1 else ():
+        if way in _LAB_WAYS:
+            antibody = way in ("positive", "negative")
+            name = " ".join(test)
+            return LabNames(re.sub(r"^anti-", "", name) if antibody else name,
+                            also=_ANTIBODY_WORDS if antibody else ()), _LAB_WAYS[way]
+    return None
 
 
 # ── Demographic Risk Adjustments ──────────────────────────────
@@ -212,18 +324,7 @@ class AIMatcher:
         if term_lower in self._cache:
             return self._cache[term_lower]
 
-        # Check synonym table
-        result = []
-        if term_lower in CLINICAL_SYNONYMS:
-            result = list(CLINICAL_SYNONYMS[term_lower])
-        elif term_lower in _REVERSE_SYNONYMS:
-            canonical = _REVERSE_SYNONYMS[term_lower]
-            result = [canonical] + [
-                s for s in CLINICAL_SYNONYMS.get(canonical, [])
-                if s != term_lower
-            ]
-
-        return result
+        return _words_that_say(term_lower)[1:]
 
     def unknown_terms(self, terms: list) -> list:
         """Terms that neither the table nor an earlier expand_terms() covers.
@@ -329,40 +430,29 @@ class AIMatcher:
     def _synonym_match(self, text: str, pattern: str) -> bool:
         """Check if text mentions the pattern by one of its table synonyms.
 
-        Directional: the pattern must itself be a form in the table, and the
-        text must mention a form of that group as whole tokens ("ckd stage 3"
-        mentions "ckd", a form of chronic kidney disease). A pattern that only
-        contains a form names a narrower condition, so "pulmonary hypertension"
-        does not inherit the synonyms of "hypertension". A text that is only
-        part of a form ("coughing" in "coughing blood") does not mention it.
+        Directional: the text must mention a word that means the pattern or is a
+        kind of it, as whole tokens ("ckd stage 3" mentions "ckd", the same as
+        chronic kidney disease). A pattern that only contains such a word names
+        something narrower, so "pulmonary hypertension" does not inherit the
+        words of "hypertension". A text that is only part of a word ("coughing"
+        in "coughing blood") does not mention it.
         """
-        canonical = _REVERSE_SYNONYMS.get(pattern)
-        if not canonical:
-            return False
-        forms = [canonical] + CLINICAL_SYNONYMS[canonical]
-        return any(mentions(text, form) for form in forms)
+        return any(mentions(text, word) for word in _words_that_say(pattern.lower().strip())[1:])
 
-    def corpus_match(self, pattern: str, corpus: list) -> dict:
-        """Check if a pattern matches anything in the corpus using synonym awareness.
+    def said(self, item: dict, pattern: str) -> str:
+        """The sentence of a corpus item that states the pattern, in its own words or others, or "".
 
-        Returns the matched corpus item dict, or None if no match.
-        This is the main method called by SnowballEngine._score_condition().
+        "No gallstones" does not state gallstones. A lab result is read as the pattern alerts
+        read it: by every name labs print for the test, and by its mark or the printed range.
         """
-        pattern_lower = pattern.lower().strip()
+        text, lab = item.get("original") or item["text"], item.get("lab")
+        for words in (pattern.lower().strip(), *self.resolve_synonyms(pattern)):
+            said = stated(text, words)
+            result = _lab_result(words) if lab and not said else None
+            if said or result and lab.find_lab(*result):
+                return said or text
+        return ""
 
-        # 1. Direct whole-token match (fast path)
-        for item in corpus:
-            if mentions(item["text"], pattern_lower):
-                return item
-
-        # 2. Synonym-aware match. For a pattern in the table this is its whole
-        # synonym group, so it covers everything _synonym_match() accepts.
-        pattern_synonyms = self.resolve_synonyms(pattern_lower)
-
-        for item in corpus:
-            text = item["text"]
-            for form in pattern_synonyms:
-                if mentions(text, form):
-                    return item
-
-        return None
+    def corpus_match(self, pattern: str, corpus: list) -> Optional[dict]:
+        """The first corpus item that states the pattern, or None."""
+        return next((item for item in corpus if self.said(item, pattern)), None)

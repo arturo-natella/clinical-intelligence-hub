@@ -1,27 +1,29 @@
 """
-Snowball Differential Diagnostician
-====================================
+Snowball Differential
+=====================
 Clinical Intelligence Hub
 
-Graph-theory engine that starts from patient findings and "snowballs"
-outward to build ranked differential diagnoses. Returns a node/edge
-graph suitable for D3 force-directed visualization.
+Names the conditions that several findings in the records can go along with and that
+the records don't mention yet: a reason to ask the doctor, not a diagnosis.
 
 Algorithm:
-    1. Seed  - collect all patient findings (diagnoses, symptoms, labs, flags)
-    2. Match - for each known condition pattern, count matching findings
-    3. Expand - for high-scoring candidates, flag missing expected findings
-    4. Rank  - sort by match ratio weighted by severity
-    5. Return - graph JSON (nodes + edges + scores)
+    1. Seed  - list the entries of the records (diagnoses, symptoms, labs, scans)
+    2. Match - for each condition, find the entries that state one of its typical findings
+    3. Judge - worth asking about: three findings, each in an entry of its own and not all
+               of them everyday ones, and neither mentioned in the records already nor
+               contradicted by them
+    4. Return - the conditions, each with the person's own lines, and the map that joins them
 """
 
 import re
-from collections import defaultdict
 
+from src.analysis.ai_matcher import AIMatcher, meaning
+from src.analysis.diagnostic_engine.evidence_match import Evidence, LabNames
 from src.analysis.imaging_findings import normalize_findings
-from src.analysis.text_match import mentions
+from src.analysis.text_match import mentions, stated, stated_of_a_relative
 from src.local_llm import call_local_text_model, parse_json_array_from_text
-
+from src.models import is_negated_status
+from src.standardization.record_categories import lab_has_result, lab_result_text
 
 # ---------------------------------------------------------------
 #  CONDITION KNOWLEDGE BASE
@@ -1406,35 +1408,78 @@ CATEGORY_COLORS = {
     "other": "#95a5a6",
 }
 
+# A condition is worth asking about from this many findings on, each in an entry of its own,
+# and only when one of them is not an everyday one. Both rules are the app's own: no doctor
+# has checked them.
+ENOUGH_FINDINGS = 3
+
+# So many people have these, for so many reasons, that they point at nothing by themselves.
+EVERYDAY = {meaning(finding) for finding in (
+    "fatigue", "weakness", "muscle weakness", "fever", "weight gain", "weight loss", "weight change",
+    "headache", "migraine", "nausea with headache", "dizziness", "lightheadedness",
+    "back pain", "joint pain", "arthralgia", "muscle pain", "myalgia", "muscle tension", "chronic pain",
+    "numbness", "tingling", "cough", "sore throat", "dyspnea", "palpitations",
+    "abdominal pain", "nausea", "vomiting", "heartburn", "bloating", "diarrhea", "constipation",
+    "insomnia", "sleep disturbance", "decreased sleep", "restlessness", "brain fog",
+    "difficulty concentrating", "poor concentration", "anxiety", "depression",
+    "dry skin", "dry eyes", "dry mouth",
+    "hypertension", "obesity", "diabetes", "hyperglycemia", "glucose elevated", "hyperlipidemia",
+    "CRP elevated", "ESR elevated",
+)}
+
+# Conditions only one sex can have.
+_ONE_SEX = {"pcos": "f", "prostate_cancer": "m"}
+
+# Where the records mention a condition: what a doctor wrote, and what the person calls a symptom.
+_MENTIONS = {"diagnosis", "imaging", "symptom", "doctor_claim"}
+
+_PAST = re.compile(r"\b(resolved|inactive|historical|remission)\b", re.I)
+
 # Most table-unknown condition terms sent to the local model for synonyms
 # in one analysis. They all go in a single call, strongest candidates
 # first; the top five candidates on the demo profile hold 25 to 36 of them.
 MAX_SYNONYM_TERMS = 40
 
 
-class SnowballEngine:
-    """
-    Graph-theory differential diagnosis engine.
+# The printout and the page say it in the same words.
+ABOUT = (
+    "Conditions that at least three separate findings in your records can go along with, and that "
+    "your records don't mention yet. That is a reason to ask, not a diagnosis. The list of typical "
+    "findings is this app's own, and no doctor has checked it."
+)
+NOTHING_TO_ASK = (
+    "This app's list holds no further condition that enough of your findings go along with. "
+    "That is no all-clear."
+)
 
-    Builds a network of patient findings -> candidate conditions,
-    scored by how many expected findings match. Designed for
-    visualization as a D3 force-directed graph.
-    """
+
+def _left_out_text(left_out: dict) -> str:
+    against = left_out["against"]
+    parts = [text for count, text in (
+        (left_out["mentioned"], f"{left_out['mentioned']} that your records already mention"),
+        (against, f"{len(against)} that a result or your age speaks against ({', '.join(against)})"),
+        (left_out["few"], f"{left_out['few']} that fewer than three of your findings go along with, "
+                          "or only everyday ones such as tiredness or high blood pressure"),
+    ) if count]
+    return f"Conditions left out: {'; '.join(parts)}."
+
+
+def _listed(words: list) -> str:
+    """"obesity, fatigue and nocturia"."""
+    shown = words[:6] + ([f"{len(words) - 6} more"] if len(words) > 6 else [])
+    return " and ".join(filter(None, (", ".join(shown[:-1]), shown[-1])))
+
+
+class SnowballEngine:
+    """Finds the conditions several entries of the records can go along with."""
 
     def __init__(self, api_key: str = None, demographics: dict = None):
         self.condition_db = CONDITION_DB
         self._demographics = demographics or {}
-        self._matcher = None
+        self._matcher = AIMatcher(api_key=api_key)
         # Set when a local-model call gets no answer (Ollama down, model not
         # installed); the model isn't tried again during this analysis.
         self._local_model_down = False
-
-        # Initialize AI matcher if available
-        try:
-            from src.analysis.ai_matcher import AIMatcher
-            self._matcher = AIMatcher(api_key=api_key)
-        except ImportError:
-            pass
 
     def analyze(self, patient_data: dict) -> dict:
         """
@@ -1442,357 +1487,301 @@ class SnowballEngine:
 
         Args:
             patient_data: dict with keys like 'diagnoses', 'medications',
-                         'labs', 'flags', 'findings' - each a list of
+                         'labs', 'findings' - each a list of
                          dicts with at least a 'text' or 'name' field.
 
         Returns:
-            dict with 'nodes' and 'edges' for D3 force graph,
-            plus 'ranked_conditions' sorted by confidence.
+            dict with 'nodes' and 'edges' for the map, 'ranked_conditions' (those with a
+            match, the ones worth asking about first), 'left_out', how many conditions of the
+            list are not worth asking about and why, and the sentences around them.
         """
-        # Step 1: Seed - collect all patient text into a searchable corpus
         corpus = self._build_corpus(patient_data)
+        scored = {
+            cond_id: self._score_condition(cond_id, cond, corpus)
+            for cond_id, cond in self.condition_db.items() if self._can_have(cond_id)
+        }
 
-        # Step 2: Match - score each condition against corpus
-        scored = {}
-        for cond_id, cond in self.condition_db.items():
-            result = self._score_condition(cond_id, cond, corpus)
-            if result["matched_count"] > 0:
-                scored[cond_id] = result
+        # Synonyms: one local-model call for the terms that could still change
+        # these results, then their conditions are looked at again.
+        scored.update(self._rescore_with_model_synonyms(
+            {cond_id: result for cond_id, result in scored.items() if result["matched"]}, corpus))
 
-        # Step 2a: Synonyms — one local-model call for the terms that could
-        # still change these scores, then score their conditions again
-        if self._matcher:
-            scored.update(self._rescore_with_model_synonyms(scored, corpus))
+        rest = [result for result in scored.values() if not result["worth_asking"]]
+        mentioned = sum(result["named"] for result in rest)
+        against = [result["label"] for result in rest if result["enough"] and not result["named"]]
+        left_out = {"mentioned": mentioned, "against": against, "few": len(rest) - mentioned - len(against)}
 
-        # Step 2b: Demographic weighting — adjust confidence by age/sex
-        if self._matcher and self._demographics:
-            age = self._demographics.get("age")
-            sex = self._demographics.get("sex")
-            if age or sex:
-                for cond_id, result in scored.items():
-                    weight = self._matcher.assess_demographic_weight(
-                        cond_id, age=age, sex=sex
-                    )
-                    if weight != 1.0:
-                        result["confidence"] = round(
-                            result["confidence"] * weight, 3
-                        )
-                        result["demographic_weight"] = round(weight, 2)
+        scored = {cond_id: result for cond_id, result in scored.items() if result["matched"]}
+        if not self._local_model_down:
+            scored.update(self._discover_conditions(corpus, scored))
 
-        # Step 2c: LLM Discovery — find conditions not in curated DB
-        if self._matcher and not self._local_model_down:
-            discovered = self._discover_conditions(corpus, scored)
-            if discovered:
-                # Apply demographic weighting to discovered conditions too
-                if self._demographics:
-                    age = self._demographics.get("age")
-                    sex = self._demographics.get("sex")
-                    if age or sex:
-                        for cond_id, result in discovered.items():
-                            weight = self._matcher.assess_demographic_weight(
-                                cond_id, age=age, sex=sex
-                            )
-                            if weight != 1.0:
-                                result["confidence"] = round(
-                                    result["confidence"] * weight, 3
-                                )
-                                result["demographic_weight"] = round(weight, 2)
-                scored.update(discovered)
+        ranked = sorted(scored.values(), key=lambda result: (
+            not result["worth_asking"], result["ruled_out"], -result["found_count"],
+            -result["found_count"] / max(result["signs_count"], 1), -result["confidence"], result["label"]))
+        return {
+            **self._build_graph(ranked), "ranked_conditions": ranked, "left_out": left_out,
+            "about": ABOUT if any(result["worth_asking"] for result in ranked) else NOTHING_TO_ASK,
+            "left_out_text": _left_out_text(left_out),
+        }
 
-        # Step 3: Expand - find related conditions and missing findings
-        expanded = self._expand_graph(scored)
-
-        # Step 4: Rank
-        ranked = sorted(
-            expanded.values(),
-            key=lambda x: x["confidence"],
-            reverse=True,
-        )
-
-        # Step 5: Build graph
-        graph = self._build_graph(corpus, expanded)
-        graph["ranked_conditions"] = ranked
-        graph["discovery_count"] = len(
-            [r for r in ranked if r.get("is_discovered")]
-        )
-
-        return graph
+    def _can_have(self, cond_id: str) -> bool:
+        sex = str(self._demographics.get("sex") or "").strip().lower()[:1]
+        return sex not in ("f", "m") or _ONE_SEX.get(cond_id, sex) == sex
 
     def _build_corpus(self, patient_data: dict) -> list:
         """
-        Flatten all patient data into a list of finding dicts,
-        each with 'text', 'type', and 'severity'.
+        List the entries of the records, each with the 'text' it is matched by, its 'type',
+        its 'severity' and the 'original' text.
+
+        'title' is how the entry is shown. Entries with the same 'entry' are one entry: a symptom
+        and the notes under it. An entry that isn't 'present' (ruled out, only suspected, over, or
+        a measurement the app made on a picture) is no finding of the person.
+        The app's own flags stay out for the same reason: they are its conclusions, not the records.
         """
         corpus = []
 
-        # Diagnoses
+        def add(text, kind, severity, **more):
+            if text:
+                corpus.append({"text": text.lower(), "type": kind, "severity": severity,
+                               "original": text, **more})
+
         for dx in patient_data.get("diagnoses", []):
-            text = dx.get("text", dx.get("name", ""))
-            if text:
-                corpus.append({
-                    "text": text.lower(),
-                    "type": "diagnosis",
-                    "severity": dx.get("severity", "moderate"),
-                    "original": text,
-                })
+            name, status = dx.get("text", dx.get("name", "")), str(dx.get("status") or "")
+            # The status is read by the rules any sentence is read by: "Suspected" states nothing.
+            add(name, "diagnosis", dx.get("severity", "moderate"), present=bool(
+                stated(f"{status} illness", "illness")
+                and not _PAST.search(status) and not is_negated_status(status, name)))
 
-        # Labs
         for lab in patient_data.get("labs", []):
-            text = lab.get("text", lab.get("name", ""))
-            if text:
-                corpus.append({
-                    "text": text.lower(),
-                    "type": "lab",
-                    "severity": lab.get("severity", "info"),
-                    "original": text,
-                })
+            text, name, reader = lab.get("text", lab.get("name", "")), lab.get("name"), Evidence(labs=[lab])
+            line = text
+            if name and lab_has_result(lab):  # "Ferritin 900 ng/mL (high), October 1, 2026"
+                line = reader.find_lab(LabNames(name), "any") or f"{name} {lab_result_text(lab)}"
+            add(text, "lab", lab.get("severity", "info"), title=line, lab=reader)
 
-        # Flags
-        for flag in patient_data.get("flags", []):
-            text = flag.get("text", flag.get("name", ""))
-            if text:
-                corpus.append({
-                    "text": text.lower(),
-                    "type": "flag",
-                    "severity": flag.get("severity", "moderate"),
-                    "original": text,
-                })
-
-        # Generic findings
         for finding in patient_data.get("findings", []):
-            text = finding.get("text", finding.get("name", ""))
-            if text:
-                corpus.append({
-                    "text": text.lower(),
-                    "type": finding.get("type", "finding"),
-                    "severity": finding.get("severity", "moderate"),
-                    "original": text,
-                })
+            add(finding.get("text", finding.get("name", "")), finding.get("type", "finding"),
+                finding.get("severity", "moderate"))
 
-        # Medications (presence implies underlying condition)
         for med in patient_data.get("medications", []):
-            text = med.get("text", med.get("name", ""))
-            if text:
-                corpus.append({
-                    "text": text.lower(),
-                    "type": "medication",
-                    "severity": "info",
-                    "original": text,
-                })
+            add(med.get("text", med.get("name", "")), "medication", "info")
 
-        # Symptoms from the symptom logger
+        age = getattr(self, "_demographics", {}).get("age")
+        if age:
+            add("age <50" if age < 50 else "age >50", "age", "info")
+
         timeline = patient_data.get("clinical_timeline", {})
         sev_map = {"high": "high", "mid": "moderate", "low": "low"}
 
-        for symptom in timeline.get("symptoms", []):
+        for number, symptom in enumerate(timeline.get("symptoms", [])):
             name = symptom.get("symptom_name", "")
             episodes = symptom.get("episodes", [])
             if not name:
                 continue
-
-            # Symptom name as a finding (weight by episode count)
-            sev = "moderate"
-            if len(episodes) >= 10:
-                sev = "high"
-            elif len(episodes) >= 5:
-                sev = "moderate"
-            elif len(episodes) >= 1:
-                sev = "low"
-
-            corpus.append({
-                "text": name.lower(),
-                "type": "symptom",
-                "severity": sev,
-                "original": name,
-            })
+            entry = f"symptom {number}"
+            sev = "high" if len(episodes) >= 10 else "low" if 1 <= len(episodes) < 5 else "moderate"
+            add(name, "symptom", sev, entry=entry)
 
             # Episode descriptions may contain additional clinical terms
             for ep in episodes:
                 desc = (ep.get("description") or "").strip()
-                if desc and len(desc) > 10:
-                    corpus.append({
-                        "text": desc.lower(),
-                        "type": "symptom_detail",
-                        "severity": sev_map.get(ep.get("intensity", "mid"), "moderate"),
-                        "original": desc,
-                    })
+                if len(desc) > 10:
+                    add(desc, "symptom_detail", sev_map.get(ep.get("intensity", "mid"), "moderate"),
+                        entry=entry, title=name)
 
-            # Counter-evidence: penalize conditions the data contradicts
+            # What a doctor said is behind the symptom, and whether the ratings speak against it
             for counter in symptom.get("counter_definitions", []):
-                if counter.get("archived"):
+                claim = (counter.get("doctor_claim") or "").strip()
+                if counter.get("archived") or not claim:
                     continue
-                claim = (counter.get("doctor_claim") or "").lower().strip()
-                if not claim:
-                    continue
+                add(claim, "doctor_claim", "info")
 
-                # Compute counter stats to see if the claim is disproven
                 measure_type = counter.get("measure_type", "scale")
-                counter_id = counter.get("counter_id", "")
                 values = []
-
                 for ep in episodes:
-                    cv = ep.get("counter_values", {})
-                    val = cv.get(counter_id)
-                    if val is not None:
-                        if measure_type == "scale":
-                            try:
-                                values.append(float(val))
-                            except (ValueError, TypeError):
-                                pass
-                        elif measure_type == "yes_no":
-                            values.append(1 if val else 0)
+                    val = ep.get("counter_values", {}).get(counter.get("counter_id", ""))
+                    if val is None:
+                        continue
+                    if measure_type == "scale":
+                        try:
+                            values.append(float(val))
+                        except (ValueError, TypeError):
+                            pass
+                    elif measure_type == "yes_no":
+                        values.append(1 if val else 0)
 
-                if values:
-                    avg = sum(values) / len(values)
-                    # Scale: avg < 2.5/5 means claim is weakly supported
-                    # Yes/No: >60% "No" means claim is weakly supported
-                    disproven = False
-                    if measure_type == "scale" and avg < 2.5:
-                        disproven = True
-                    elif measure_type == "yes_no" and avg < 0.4:
-                        disproven = True
-
-                    if disproven:
-                        corpus.append({
-                            "text": f"counter_evidence_against_{claim}",
-                            "type": "counter_evidence",
-                            "severity": "info",
-                            "original": f"Patient data contradicts: {claim} (avg {avg:.1f})",
-                        })
-
-        # Imaging findings (from MONAI + radiomics). Findings are normally
-        # list[ImagingFinding], but legacy/demo records stored a single
-        # string — iterating that walks it character by character.
-        for study in timeline.get("imaging", []):
-            for finding in normalize_findings(study.get("findings")):
-                desc = str(finding.get("description") or "")
-                if desc:
+                # Scale: an average below 2.5 of 5 supports the claim weakly.
+                # Yes/No: so does a "No" in more than 60% of the episodes.
+                limit = {"scale": 2.5, "yes_no": 0.4}.get(measure_type)
+                if values and limit and sum(values) / len(values) < limit:
                     corpus.append({
-                        "text": desc.lower(),
-                        "type": "imaging",
-                        "severity": "moderate",
-                        "original": desc,
+                        "text": f"counter_evidence_against_{claim.lower()}",
+                        "type": "counter_evidence",
+                        "severity": "info",
+                        "original": f"Patient data contradicts: {claim.lower()} (avg {sum(values) / len(values):.1f})",
                     })
 
-                # Radiomic threshold flags boost severity
-                radiomic = finding.get("radiomic_features", {})
-                if radiomic:
-                    for flag in radiomic.get("threshold_flags", []):
-                        corpus.append({
-                            "text": flag.get("message", "").lower(),
-                            "type": "radiomic_flag",
-                            "severity": flag.get("level", "moderate"),
-                            "original": flag.get("message", ""),
-                        })
+        # Imaging findings are normally list[ImagingFinding], but legacy/demo records stored
+        # a single string, and iterating that walks it character by character.
+        for study in timeline.get("imaging", []):
+            title = study.get("modality") or "Scan"
+            if study.get("body_region") and not mentions(title, study["body_region"]):
+                title += f", {study['body_region']}"
+            for finding in normalize_findings(study.get("findings")):
+                add(str(finding.get("description") or ""), "imaging", "moderate", title=title,
+                    present=not finding.get("monai_model"))
+                for flag in (finding.get("radiomic_features") or {}).get("threshold_flags", []):
+                    add(flag.get("message", ""), "radiomic_flag", flag.get("level", "moderate"), present=False)
 
         return corpus
 
-    def _score_condition(
-        self, cond_id: str, cond: dict, corpus: list
-    ) -> dict:
-        """Score how well a condition matches the patient corpus.
+    # ── What the records state ───────────────────────────────────
 
-        Two-tier matching:
-          Tier 1: Fast whole-token match (always runs)
-          Tier 2: AI synonym-aware match via AIMatcher (when available)
+    def _evidence(self, patterns: list, corpus: list, echoes: bool = False) -> list:
+        """The entries that state one of the patterns, in the order of the records and each once.
+
+        Each holds its 'title', the 'text' to show (the person's own words) and the 'signs',
+        the patterns it states. In a scan's report every sentence is an entry of its own.
+        With ``echoes`` a pattern may also repeat a whole entry, as the local model does.
         """
-        expected = cond["expected"]
-        rules_out = cond.get("rules_out", [])
-
-        matched = []
-        matched_findings = []
-        missing = []
-        ruled_out = False
-
-        # Check expected findings — two-tier matching
-        for pattern in expected:
-            pattern_lower = pattern.lower()
-            found = False
-
-            # Tier 1: Direct whole-token match (fast path)
-            for item in corpus:
-                if mentions(item["text"], pattern_lower):
-                    found = True
-                    matched.append(pattern)
-                    matched_findings.append(item)
-                    break
-
-            # Tier 2: AI synonym-aware match (when Tier 1 misses)
-            if not found and self._matcher:
-                hit = self._matcher.corpus_match(pattern, corpus)
-                if hit:
-                    found = True
-                    matched.append(pattern)
-                    matched_findings.append(hit)
-
-            if not found:
-                missing.append(pattern)
-
-        # Check rule-outs — also two-tier
-        for pattern in rules_out:
-            pattern_lower = pattern.lower()
-
-            # Tier 1: whole tokens ("normal EEG" is not in "abnormal EEG")
-            for item in corpus:
-                if mentions(item["text"], pattern_lower):
-                    ruled_out = True
-                    break
-
-            # Tier 2: synonym match for rule-outs
-            if not ruled_out and self._matcher:
-                hit = self._matcher.corpus_match(pattern, corpus)
-                if hit:
-                    ruled_out = True
-
-        # Check counter-evidence: penalize if patient data contradicts
-        # a claimed cause that maps to this condition
-        counter_penalty = 1.0
-        cond_label_lower = cond["label"].lower()
-        cond_terms = [cond_label_lower] + [p.lower() for p in expected[:5]]
+        found = {}
         for item in corpus:
-            if item["type"] == "counter_evidence":
-                # Check if this counter-evidence relates to this condition
-                claim = item["text"].replace("counter_evidence_against_", "")
-                for term in cond_terms:
-                    if mentions(term, claim) or mentions(claim, term):
-                        counter_penalty *= 0.6  # reduce confidence
-                        break
+            if not item.get("present", True) or item["type"] in ("doctor_claim", "counter_evidence", "age"):
+                continue
+            note, scan = item["type"] == "symptom_detail", item["type"] == "imaging"
+            for pattern in patterns:
+                said = self._matcher.said(item, pattern)
+                if not said and echoes and not note and not scan and mentions(pattern, item["text"]):
+                    said = item["original"]
+                if not said:
+                    continue
+                title = f"{item['title']}: {said}" if scan and item.get("title") else (
+                    said if scan else item.get("title") or item["original"])
+                entry = found.setdefault(title if scan else item.get("entry") or id(item), {
+                    "title": title, "type": "symptom" if note else item["type"],
+                    "severity": item["severity"], "notes": [], "signs": []})
+                if note and said not in entry["notes"]:
+                    entry["notes"].append(said)
+                if pattern not in entry["signs"]:
+                    entry["signs"].append(pattern)
+        for entry in found.values():
+            entry["text"] = ": ".join(filter(None, (entry["title"], "; ".join(entry.pop("notes")))))
+        return list(found.values())
 
-        # Calculate confidence
-        if len(expected) == 0:
-            ratio = 0.0
-        else:
-            ratio = len(matched) / len(expected)
+    @staticmethod
+    def _separate(evidence: list, signs: set) -> int:
+        """How many of the signs are found when every entry may stand for one of them only.
 
-        # Weight by severity of matched findings
-        severity_boost = 0.0
-        for f in matched_findings:
-            severity_boost += SEVERITY_WEIGHTS.get(f["severity"], 1.0)
+        "Fatigue" and "Chronic fatigue" are two entries for one sign, and "Type 2 diabetes
+        with neuropathy" is one entry for two: both count as one finding.
+        """
+        taken = {}
 
-        if matched_findings:
-            severity_boost /= len(matched_findings)
-        else:
-            severity_boost = 1.0
+        def place(number, tried):
+            for sign in {meaning(sign) for sign in evidence[number]["signs"]} & signs - tried:
+                tried.add(sign)
+                if sign not in taken or place(taken[sign], tried):
+                    taken[sign] = number
+                    return True
+            return False
 
-        confidence = ratio * severity_boost * counter_penalty
+        return sum(place(number, set()) for number in range(len(evidence)))
 
-        # Penalize if ruled out
-        if ruled_out:
-            confidence *= 0.2
+    # ── What the records call it ─────────────────────────────────
 
-        return {
+    def _names(self, cond_id: str, label: str) -> set:
+        """Everything a condition is called: its label, each side of a "/", its initials, its
+        id in words, and what the word list says means the same or is a kind of it."""
+        parts = [part.strip().lower() for part in re.split(r"[/()]", label) if part.strip()]
+        names = parts + [cond_id.replace("_", " ")]
+        names += ["".join(word[0] for word in part.split()) for part in parts if " " in part]
+        return {word for name in names for word in (name, *self._matcher.resolve_synonyms(name))}
+
+    @staticmethod
+    def _only_a_name(pattern: str, names: set) -> bool:
+        """True for an "expected finding" that only repeats the condition's name ("diabetes")."""
+        initials = "".join(word[0] for word in pattern.lower().split())
+        return (len(initials) > 2 and initials in names) or any(
+            part in names or any(mentions(name, part) for name in names)
+            for part in pattern.lower().split("/"))
+
+    @staticmethod
+    def _is_mentioned(names: set, corpus: list) -> bool:
+        """True when a diagnosis of any status, a scan, a symptom's name or a doctor's explanation
+        mentions the condition, unless it is a relative's. Two letters count at the start only:
+        "PE 2019" is an embolism, "10 mg" is not myasthenia gravis."""
+        return any(
+            mentions(item["text"] if len(name) > 2 else item["text"].split()[0], name)
+            and not stated_of_a_relative(item["original"], name)
+            for item in corpus if item["type"] in _MENTIONS and item["text"].strip()
+            for name in names)
+
+    def _score_condition(
+        self, cond_id: str, cond: dict, corpus: list, echoes: bool = False
+    ) -> dict:
+        """What the records state of a condition's typical findings, and whether to ask about it."""
+        expected = cond["expected"]
+        names = self._names(cond_id, cond["label"])
+        evidence = self._evidence(expected, corpus, echoes)
+        matched = [pattern for pattern in expected if any(pattern in entry["signs"] for entry in evidence)]
+
+        # Typical findings, each meaning once; the condition's own name and an age are none.
+        signs = {}
+        for pattern in expected:
+            if not self._only_a_name(pattern, names) and not pattern.startswith("age "):
+                signs.setdefault(meaning(pattern), pattern)
+        found = self._separate(evidence, set(signs))
+        stated_signs = {meaning(pattern) for pattern in matched}
+        present = [item for item in corpus if item.get("present", True)]
+        ruled_out = any(self._matcher.corpus_match(pattern, present) for pattern in cond.get("rules_out", []))
+        named = self._is_mentioned(names, corpus)
+        enough = found >= ENOUGH_FINDINGS and not stated_signs & set(signs) <= EVERYDAY
+        worth_asking = enough and not named and not ruled_out
+
+        result = {
             "id": cond_id,
             "label": cond["label"],
             "category": cond["category"],
-            "confidence": round(confidence, 3),
+            "color": CATEGORY_COLORS.get(cond["category"], "#95a5a6"),
+            "confidence": self._weight(cond_id, cond, corpus, evidence, matched, ruled_out),
             "matched": matched,
             "matched_count": len(matched),
             "expected_count": len(expected),
-            "missing": missing,
+            "missing": [pattern for sense, pattern in signs.items() if sense not in stated_signs],
+            "evidence": evidence,
+            "found_count": found,
+            "signs_count": len(signs),
+            "enough": enough,
             "ruled_out": ruled_out,
-            "related": cond.get("related", []),
-            "color": CATEGORY_COLORS.get(cond["category"], "#95a5a6"),
+            "named": named,
+            "worth_asking": worth_asking,
         }
+        if worth_asking:
+            shown = [pattern for sense, pattern in signs.items() if sense in stated_signs]
+            result["question"] = (
+                f"My records show {_listed(shown)}. Is {cond['label']} worth checking?")
+        return result
+
+    def _weight(self, cond_id, cond, corpus, evidence, matched, ruled_out) -> float:
+        """Orders conditions with equally many findings and the terms sent to the local model.
+
+        Never shown: nobody has checked this formula, and a reader takes "39%" for a chance.
+        """
+        if not matched:
+            return 0.0
+        weight = len(matched) / len(cond["expected"])
+        weight *= sum(SEVERITY_WEIGHTS.get(entry["severity"], 1.0) for entry in evidence) / len(evidence)
+        # The person's own ratings speak against what a doctor said is behind a symptom.
+        terms = [cond["label"].lower()] + [pattern.lower() for pattern in cond["expected"][:5]]
+        for item in corpus:
+            if item["type"] == "counter_evidence":
+                claim = item["text"].replace("counter_evidence_against_", "")
+                if any(mentions(term, claim) or mentions(claim, term) for term in terms):
+                    weight *= 0.6
+        if ruled_out:
+            weight *= 0.2
+        return round(weight * self._matcher.assess_demographic_weight(
+            cond_id, age=self._demographics.get("age"), sex=self._demographics.get("sex")), 3)
 
     def _rescore_with_model_synonyms(self, scored: dict, corpus: list) -> dict:
         """Fetch local-model synonyms in one call; re-score what they reach.
@@ -1833,125 +1822,30 @@ class SnowballEngine:
                 )
         return rescored
 
-    def _expand_graph(self, scored: dict) -> dict:
-        """
-        Expand the graph by adding related conditions that aren't
-        already scored, with a lower baseline confidence.
-        """
-        expanded = dict(scored)
-
-        # For top-scoring conditions, add their related conditions
-        top = sorted(
-            scored.values(),
-            key=lambda x: x["confidence"],
-            reverse=True,
-        )[:5]
-
-        for result in top:
-            for related_id in result["related"]:
-                if related_id not in expanded and related_id in self.condition_db:
-                    cond = self.condition_db[related_id]
-                    expanded[related_id] = {
-                        "id": related_id,
-                        "label": cond["label"],
-                        "category": cond["category"],
-                        "confidence": round(result["confidence"] * 0.3, 3),
-                        "matched": [],
-                        "matched_count": 0,
-                        "expected_count": len(cond["expected"]),
-                        "missing": cond["expected"][:5],
-                        "ruled_out": False,
-                        "related": cond.get("related", []),
-                        "color": CATEGORY_COLORS.get(
-                            cond["category"], "#95a5a6"
-                        ),
-                        "is_expanded": True,
-                    }
-
-        return expanded
-
-    def _build_graph(self, corpus: list, conditions: dict) -> dict:
-        """Build D3-compatible node/edge graph."""
-        nodes = []
-        edges = []
-        node_ids = set()
-
-        # Add finding nodes (only those that matched something)
-        matched_texts = set()
-        for cond in conditions.values():
-            for m in cond["matched"]:
-                matched_texts.add(m.lower())
-
-        for item in corpus:
-            for mt in matched_texts:
-                if mentions(item["text"], mt):
-                    node_id = f"finding_{item['original'][:40]}"
-                    if node_id not in node_ids:
-                        node_ids.add(node_id)
-                        nodes.append({
-                            "id": node_id,
-                            "label": item["original"][:50],
-                            "type": "finding",
-                            "subtype": item["type"],
-                            "severity": item["severity"],
-                            "radius": 8,
-                        })
-                    break
-
-        # Add condition nodes
-        for cond_id, cond in conditions.items():
-            node_id = f"condition_{cond_id}"
-            node_ids.add(node_id)
-
-            # Size by confidence
-            radius = max(12, min(30, int(cond["confidence"] * 30)))
-
-            nodes.append({
-                "id": node_id,
+    def _build_graph(self, conditions: list) -> dict:
+        """The map: the entries that state a finding on one side, the conditions on the other."""
+        nodes, edges = {}, []
+        for cond in conditions:
+            for entry in cond["evidence"]:
+                finding_id = f"finding_{entry['title']}"
+                nodes.setdefault(finding_id, {
+                    "id": finding_id,
+                    "label": entry["title"],
+                    "type": "finding",
+                    "subtype": entry["type"],
+                    "severity": entry["severity"],
+                })
+                edges += [{"source": finding_id, "target": f"condition_{cond['id']}", "label": sign}
+                          for sign in entry["signs"]]
+        for cond in conditions:
+            nodes[f"condition_{cond['id']}"] = {
+                "id": f"condition_{cond['id']}",
                 "label": cond["label"],
                 "type": "condition",
                 "category": cond["category"],
-                "confidence": cond["confidence"],
-                "matched_count": cond["matched_count"],
-                "expected_count": cond["expected_count"],
-                "missing": cond["missing"][:5],
-                "ruled_out": cond.get("ruled_out", False),
-                "is_expanded": cond.get("is_expanded", False),
                 "color": cond["color"],
-                "radius": radius,
-            })
-
-            # Add edges from matched findings to this condition
-            for m in cond["matched"]:
-                m_lower = m.lower()
-                for item in corpus:
-                    if mentions(item["text"], m_lower):
-                        finding_id = f"finding_{item['original'][:40]}"
-                        if finding_id in node_ids:
-                            edges.append({
-                                "source": finding_id,
-                                "target": node_id,
-                                "weight": SEVERITY_WEIGHTS.get(
-                                    item["severity"], 1.0
-                                ),
-                                "label": m,
-                            })
-                        break
-
-            # Add edges between related conditions
-            for related_id in cond["related"]:
-                related_node = f"condition_{related_id}"
-                if related_node in node_ids:
-                    edge_id = tuple(sorted([node_id, related_node]))
-                    edges.append({
-                        "source": node_id,
-                        "target": related_node,
-                        "weight": 0.5,
-                        "label": "associated",
-                        "dashed": True,
-                    })
-
-        return {"nodes": nodes, "edges": edges}
+            }
+        return {"nodes": list(nodes.values()), "edges": edges}
 
     # ── LLM Condition Discovery ──────────────────────────────────
 
@@ -2104,86 +1998,28 @@ class SnowballEngine:
             if cond_id in self.condition_db:
                 continue
 
-            category = cond.get("category", "other").lower()
-            expected = cond.get("expected", [])
-            rules_out = cond.get("rules_out", [])
-            llm_matched = cond.get("matched", [])
+            def words(key):
+                listed = cond.get(key)
+                return [word.strip() for word in listed if isinstance(word, str) and word.strip()] \
+                    if isinstance(listed, list) else []
 
-            # Re-verify matches against actual corpus (don't trust LLM blindly)
-            verified_matched = []
-            verified_findings = []
-            for pattern in (llm_matched or expected):
-                if not isinstance(pattern, str):
-                    continue
-                pattern_lower = pattern.lower().strip()
-
-                # Check corpus directly
-                found = False
-                for item in corpus:
-                    if mentions(item["text"], pattern_lower) or mentions(pattern_lower, item["text"]):
-                        found = True
-                        verified_matched.append(pattern)
-                        verified_findings.append(item)
-                        break
-
-                # Also try synonym matching if available
-                if not found and self._matcher:
-                    hit = self._matcher.corpus_match(pattern, corpus)
-                    if hit:
-                        verified_matched.append(pattern)
-                        verified_findings.append(hit)
-
-            # Only include if at least 1 verified match
-            if not verified_matched:
-                continue
-
-            # Calculate confidence (same formula as curated conditions)
-            total_expected = max(len(expected), 1)
-            ratio = len(verified_matched) / total_expected
-
-            severity_boost = 0.0
-            for f in verified_findings:
-                severity_boost += SEVERITY_WEIGHTS.get(f["severity"], 1.0)
-            if verified_findings:
-                severity_boost /= len(verified_findings)
-            else:
-                severity_boost = 1.0
-
-            # LLM-discovered conditions get a small discount (0.85x) since
-            # they haven't been clinically curated
-            confidence = round(ratio * severity_boost * 0.85, 3)
-
-            # Check rule-outs
-            ruled_out = False
-            for pattern in rules_out:
-                if not isinstance(pattern, str):
-                    continue
-                pattern_lower = pattern.lower().strip()
-                for item in corpus:
-                    if mentions(item["text"], pattern_lower):
-                        ruled_out = True
-                        break
-
-            if ruled_out:
-                confidence *= 0.2
-
-            discovered[cond_id] = {
-                "id": cond_id,
+            # The model names the lines it sees a match in; each is looked up in the records.
+            expected, seen = words("expected"), words("matched")
+            result = self._score_condition(cond_id, {
                 "label": label,
-                "category": category,
-                "confidence": confidence,
-                "matched": verified_matched,
-                "matched_count": len(verified_matched),
-                "expected_count": total_expected,
-                "missing": [
-                    p for p in expected
-                    if isinstance(p, str) and p not in verified_matched
-                ][:5],
-                "ruled_out": ruled_out,
-                "related": [],
-                "color": CATEGORY_COLORS.get(category, "#95a5a6"),
-                "is_discovered": True,  # flag for frontend styling
-                "confidence_reason": cond.get("confidence_reason", ""),
-            }
+                "category": str(cond.get("category") or "other").lower(),
+                "expected": seen or expected,
+                "rules_out": words("rules_out"),
+            }, corpus, echoes=True)
+            if not result["matched"]:
+                continue
+            result["is_discovered"] = True
+            if seen and expected:
+                result["expected_count"] = len(expected)
+                result["signs_count"] = max(len(expected), result["found_count"])
+                result["missing"] = [
+                    word for word in expected if word not in result["matched"]
+                    and not self._matcher.corpus_match(word, corpus)]
+            discovered[cond_id] = result
 
         return discovered

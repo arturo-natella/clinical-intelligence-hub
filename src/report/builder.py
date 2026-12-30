@@ -1259,44 +1259,30 @@ class ReportBuilder:
             self._doc.add_paragraph("This analysis was not available.")
             return
 
-        ranked = snapshot.data.get("ranked_conditions", [])
-        if not ranked:
-            self._doc.add_paragraph(
-                "No candidate conditions were identified from the available findings."
-            )
-        else:
-            self._doc.add_paragraph(
-                "Candidate conditions are ranked by how many recorded findings match. "
-                "A match does not establish a diagnosis."
-            )
-            for condition in ranked[:10]:
-                label = condition.get("label") or condition.get("id") or "Candidate condition"
-                confidence = condition.get("confidence")
-                try:
-                    score = f"{float(confidence) * 100:.0f}% pattern match"
-                except (TypeError, ValueError):
-                    score = "pattern match score unavailable"
+        data = snapshot.data
+        if "about" not in data:
+            # Saved by the rules before December 30, 2026, which took "no pleural effusion" for a finding.
+            self._doc.add_paragraph("This analysis was not available.")
+            return
 
-                p = self._doc.add_paragraph(style="List Bullet")
-                p.add_run(f"{label} — {score}").bold = True
-
-                matched = condition.get("matched", [])
-                if matched:
-                    self._doc.add_paragraph(
-                        "    Matching record findings: " + ", ".join(map(str, matched[:6]))
-                    )
-                missing = condition.get("missing", [])
-                if missing:
-                    self._doc.add_paragraph(
-                        "    Findings not documented: " + ", ".join(map(str, missing[:5]))
-                    )
-                # The engine emits ruled_out as a bool and does not record which
-                # finding ruled the condition out, so there is nothing to list.
-                if condition.get("ruled_out"):
-                    self._doc.add_paragraph(
-                        "    Contrary evidence: a finding in your records may work "
-                        "against this possibility."
-                    )
+        self._doc.add_paragraph(data["about"])
+        worth_asking = [condition for condition in data["ranked_conditions"] if condition["worth_asking"]]
+        for condition in worth_asking[:10]:
+            p = self._doc.add_paragraph(style="List Bullet")
+            p.add_run(f"{condition['label']} — {condition['found_count']} of {condition['signs_count']} "
+                      "typical findings are in your records").bold = True
+            if condition.get("is_discovered"):
+                self._doc.add_paragraph("    Suggested by the AI model on this computer, not from the app's list.")
+            self._doc.add_paragraph(
+                "    In your records: " + "; ".join(entry["text"] for entry in condition["evidence"]))
+            if condition["missing"]:
+                self._doc.add_paragraph("    The app didn't find: " + ", ".join(condition["missing"]))
+            ask = self._doc.add_paragraph("    ")
+            ask.add_run("Ask your doctor: ").bold = True
+            ask.add_run(condition["question"])
+        if len(worth_asking) > 10:
+            self._doc.add_paragraph(f"{len(worth_asking) - 10} more are in the app, under Differential Dx.")
+        self._doc.add_paragraph(data["left_out_text"])
         self._add_deep_insight_sources(snapshot)
 
     @staticmethod
