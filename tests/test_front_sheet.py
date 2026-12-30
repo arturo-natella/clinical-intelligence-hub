@@ -139,3 +139,43 @@ def test_a_run_still_counts_when_its_newest_result_is_stored_twice():
 def test_a_result_dated_after_today_is_not_now():
     labs = [_lab("Iron", 30, "2025-07-01", 50, 150), _lab("Iron", 20, "2026-03-01", 50, 150)]
     assert slv.lab_changes(labs, "2025-06-01", TODAY)["moved_away"][0]["now"]["value"] == "30"
+
+def _both_orders(earlier, same_day):
+    return [slv.lab_changes(earlier + pair, "2025-06-01", TODAY) for pair in (same_day, same_day[::-1])]
+
+def test_two_values_on_one_day_are_not_compared_with_each_other():
+    first, second = _both_orders([], [_lab("Iron", v, "2025-07-01", 70, 100) for v in (150, 80)])
+    assert first == second
+    line = first["moved_away"][0]
+    assert line["now"]["value"] == "150" and line["first_on_file"] is True
+    assert line["also_that_day"] == ["80"]
+
+def test_before_is_from_an_earlier_day_in_either_stored_order():
+    for found in _both_orders([_lab("Iron", 90, "2025-01-01", 70, 100)],
+                              [_lab("Iron", v, "2025-07-01", 70, 100) for v in (150, 80)]):
+        line = found["moved_away"][0]
+        assert line["before"]["value"] == "90" and line["now"]["value"] == "150"
+
+def test_a_run_steps_from_day_to_day():
+    earlier = [_lab("Iron", 40, "2025-01-01", 50, 150), _lab("Iron", 30, "2025-04-01", 50, 150)]
+    for found in _both_orders(earlier, [_lab("Iron", v, "2025-07-01", 50, 150) for v in (20, 25)]):
+        assert found["moved_away"][0]["run"] == {"direction": "lower", "values": ["40", "30", "20"]}
+
+@pytest.mark.parametrize("low, high, values", [(50, 150, (40, 30, 20)), (0.7, 1.3, (1.0, 1.1, 1.2))])
+def test_nothing_steps_between_two_results_of_one_day(low, high, values):
+    first, second, third = (_lab("Iron", v, "2025-07-01", low, high) for v in values)
+    first["test_date"] = "2025-01-01"
+    for found in _both_orders([first], [second, third]):
+        assert not found["inside_moving"]
+        assert all(line["run"] is None for line in found["moved_away"])
+
+def test_the_copy_that_can_be_measured_is_kept():
+    ranged, bare = _lab("Iron", 150, "2025-07-01", 70, 100), _lab("Iron", 150, "2025-07-01")
+    for found in _both_orders([], [ranged, bare]):
+        assert _names(found["moved_away"]) == ["Iron"] and not found["no_range"]
+
+def test_among_measurable_copies_the_one_with_a_source_is_kept():
+    plain, sourced = (_lab("Iron", 150, "2025-07-01", 70, 100) for _ in range(2))
+    sourced["provenance"] = {"source_file": "panel.pdf", "source_page": 2}
+    for found in _both_orders([], [plain, sourced]):
+        assert found["moved_away"][0]["source"] == {"file": "panel.pdf", "page": 2}

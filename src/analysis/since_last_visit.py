@@ -156,11 +156,25 @@ def _run(series) -> Optional[dict]:
     return None
 
 
+def _standing(lab) -> tuple:
+    """How strongly a result speaks for its day: outside first, then further out, then higher."""
+    number = plain_number(lab)
+    return _outside(lab), _distance(lab), float("-inf") if number is None else number
+
+
 def _once(results) -> list:
-    """The results with one stored twice (same day, unit and result) counted once."""
+    """The results with one stored twice (same day, unit and result) counted once.
+
+    The copy kept is one that can be measured, then one that names its source.
+    """
+    def worth(lab):
+        return _measurable(lab), _source(lab) is not None, _standing(lab)
+
     kept = {}
     for lab in results:
-        kept.setdefault((_lab_day(lab), unit_key(lab), lab_result_text(lab, include_unit=False)), lab)
+        key = (_lab_day(lab), unit_key(lab), lab_result_text(lab, include_unit=False))
+        if key not in kept or worth(lab) > worth(kept[key]):
+            kept[key] = lab
     return list(kept.values())
 
 
@@ -169,7 +183,9 @@ def lab_changes(labs: list, since: str, today: Optional[date] = None) -> dict:
 
     Each result is measured against the range printed with it, and only results
     in one unit are compared. A result with no plain date cannot be placed, so
-    it is left out, as is one dated after today. Where the result before cannot
+    it is left out, as is one dated after today. Results are compared day to
+    day, never within a day, since nothing says which came first: each day is
+    stood for by the result furthest outside its range. Where the result before cannot
     be measured, a result now outside its range is listed with compared False.
     """
     latest = (today or date.today()).isoformat()
@@ -185,20 +201,29 @@ def lab_changes(labs: list, since: str, today: Optional[date] = None) -> dict:
                       if (day := _lab_day(lab)) and day <= latest)
         if not dated or _lab_day(dated[0]) < since:
             continue
-        now = dated[0]
+        newest = _lab_day(dated[0])
+        now = max((lab for lab in dated if _lab_day(lab) == newest), key=_standing)
         if not _measurable(now):
             found["no_range"].append({"name": lab_name(now), "now": _value(now),
                                       "flagged": is_flagged(lab_flag(now)), "source": _source(now)})
             continue
 
-        series = [lab for lab in dated if unit_key(lab) == unit_key(now)]
+        by_day = {}
+        for lab in dated:
+            if unit_key(lab) == unit_key(now):
+                by_day.setdefault(_lab_day(lab), []).append(lab)
+        series = [max(results, key=_standing) for results in by_day.values()]
+        others = sorted(((_standing(lab), _value(lab)["value"]) for lab in by_day[newest]), reverse=True)
+        also = [value for value in dict.fromkeys(value for _, value in others)
+                if value != _value(now)["value"]]
         before = series[1] if len(series) > 1 else None
         test = {"name": lab_name(now), "unit": str(now.get("unit") or ""), "range": range_text(now)}
 
-        newest_three = dated[:3][::-1]
+        newest_three = series[:3][::-1]
+        # A day measured only in another unit, among the newest three, breaks the sequence.
         if (len(newest_three) == 3
-                and all(unit_key(lab) == unit_key(now) and _measurable(lab) and not _outside(lab)
-                        for lab in newest_three)
+                and list(by_day)[:3] == list(dict.fromkeys(map(_lab_day, dated)))[:3]
+                and all(_measurable(lab) and not _outside(lab) for lab in newest_three)
                 and (direction := _direction(newest_three))):
             found["inside_moving"].append({**test, "values": [_value(lab) for lab in newest_three],
                                            "direction": direction, "source": _source(now)})
@@ -218,7 +243,7 @@ def lab_changes(labs: list, since: str, today: Optional[date] = None) -> dict:
         else:
             continue
         found[moved].append({**test, "before": None if before is None else _value(before),
-                             "now": _value(now), "run": _run(series),
+                             "now": _value(now), "also_that_day": also, "run": _run(series),
                              "first_on_file": before is None, "compared": compared,
                              "source": _source(now)})
 
