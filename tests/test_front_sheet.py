@@ -469,3 +469,43 @@ def test_a_blood_albumin_or_another_b_vitamin_does_not_count():
     assert [f["check"] for f in checks.not_found(_diabetes(albumin), TODAY)] == ["A urine albumin result"]
     timeline = {"medications": [{"name": "Metformin"}], "labs": [{"name": "Vitamin B6", "value": 20}]}
     assert [f["check"] for f in checks.not_found(timeline, TODAY)] == ["A vitamin B12 result"]
+
+
+@pytest.mark.parametrize("name", [
+    "Albumin, Urine", "ALBUMIN, URINE", "Albumin, Random Urine", "Albumin Urine", "Albumin (Urine)",
+    "Albumin, Ur", "MALB/CREAT", "Albumin, 24 Hour Urine"])
+def test_the_urine_albumin_result_counts_in_either_word_order(name):
+    assert checks.not_found(_diabetes({"name": name, "value": 12, "test_date": "2025-06-01"}), TODAY) == []
+
+
+@pytest.mark.parametrize("name", ["Albumin", "Albumin/Globulin Ratio", "Creatinine, Urine", "Prealbumin"])
+def test_half_of_a_urine_albumin_name_does_not_count(name):
+    found = checks.not_found(_diabetes({"name": name, "value": 12, "test_date": "2025-06-01"}), TODAY)
+    assert [f["check"] for f in found] == ["A urine albumin result"]
+
+
+def _asked(*names):
+    found = checks.not_found({"diagnoses": [{"name": name} for name in names]}, TODAY)
+    return [(f["check"], f["applies"]) for f in found]
+
+
+def test_a_condition_written_as_absent_asks_for_no_eye_check():
+    name = "Type 2 diabetes without diabetic retinopathy"
+    assert _asked(name) == [("A urine albumin result", name)]
+
+
+@pytest.mark.parametrize("name", [
+    "No diabetic neuropathy", "No evidence of diabetic retinopathy", "Family history of type 2 diabetes",
+    "Family-history: type 2 diabetes", "FHx type 2 diabetes", "Family hx of type 2 diabetes",
+    "Screening for diabetic retinopathy", "Risk of diabetic neuropathy", "At risk for type 2 diabetes"])
+def test_a_negated_family_or_risk_name_asks_for_nothing(name):
+    assert _asked(name) == []
+
+
+def test_a_negation_more_than_three_words_back_does_not_apply():
+    name = "Type 2 diabetes not at goal with diabetic neuropathy"
+    assert _asked(name) == [("A urine albumin result", name), ("A nerve or foot check", name)]
+
+
+def test_another_condition_can_still_make_the_check_apply():
+    assert _asked("No diabetic neuropathy", "Diabetic neuropathy") == [("A nerve or foot check", "Diabetic neuropathy")]

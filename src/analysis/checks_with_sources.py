@@ -11,7 +11,7 @@ from calendar import monthrange
 from datetime import date
 
 from src.analysis.flag_questions import day_text, lab_name
-from src.analysis.text_match import mentions
+from src.analysis.text_match import _tokens, mentions
 from src.standardization.record_categories import lab_has_result
 
 
@@ -24,7 +24,10 @@ CHECKS = [
     {"when": {"kind": "diagnosis", "phrases": ["type 2 diabetes"]},
      "check": "A urine albumin result",
      "found_in": {"labs": ["urine albumin", "microalbumin", "albumin creatinine ratio", "uacr",
-                           "albumin creat", "alb creat", "microalb", "urine alb"]},
+                           "albumin creat", "alb creat", "microalb", "urine alb"],
+                  # One word of each, in either order: "Albumin, Urine" is the same test.
+                  "labs_both": [["albumin", "alb", "microalbumin", "microalb", "malb"],
+                                ["urine", "urinary", "ur", "creatinine", "creat"]]},
      "months": 12,
      "source": _ada("11, recommendation 11.1a", "PMC12690176")},
     {"when": {"kind": "diagnosis", "phrases": ["diabetic retinopathy"]},
@@ -49,6 +52,9 @@ CHECKS = [
 ]
 
 _DAY_FIELDS = {"procedures": "procedure_date", "imaging": "study_date"}
+# A condition name with one of these is not this person having the condition.
+_NEGATIONS = {"no", "not", "without", "denies", "denied", "negative", "ruled", "rule", "absent"}
+_NOT_THEIRS = ["family history", "family hx", "fhx", "screening for", "risk of", "at risk"]
 
 
 def usable(entries: list) -> list:
@@ -63,12 +69,23 @@ def _months_before(day: date, months: int) -> date:
     return date(year, month + 1, min(day.day, monthrange(year, month + 1)[1]))
 
 
+def _spaced(text: str) -> str:
+    """"Albumin-Creatinine" and "Albumin/Creatinine" are the same words as written apart."""
+    return re.sub(r"[-/]", " ", text)
+
+
+def _says(texts: list, words: list) -> bool:
+    return any(mentions(text, word) for text in texts for word in words)
+
+
 def _matching_days(timeline: dict, found_in: dict, today: date) -> list:
     """The day of each record that shows the check, None for an undated one, none after today."""
     from src.analysis.since_last_visit import _iso_day, _lab_day
 
     days = []
     for section, words in found_in.items():
+        if section == "labs_both":
+            continue
         for record in timeline.get(section, []):
             if section == "labs":
                 if not lab_has_result(record):
@@ -77,9 +94,9 @@ def _matching_days(timeline: dict, found_in: dict, today: date) -> list:
             else:
                 texts = [str(record.get(key) or "") for key in ("name", "description", "modality")]
                 day = _iso_day(record.get(_DAY_FIELDS[section]))
-            # "Albumin-Creatinine" and "Albumin/Creatinine" are the same words as written apart.
-            texts = [re.sub(r"[-/]", " ", text) for text in texts]
-            if any(mentions(text, word) for text in texts for word in words):
+            texts = [_spaced(text) for text in texts]
+            both = found_in.get("labs_both") if section == "labs" else None
+            if _says(texts, words) or (both and all(_says(texts, one) for one in both)):
                 days.append(day)
     return [day for day in days if day is None or day <= today.isoformat()]
 
@@ -123,13 +140,23 @@ def _medicine_applies(medications: list, phrases: list, today: date):
     return f"{name} since {day_text(day)}" if day else name
 
 
+def _has(name: str, phrase: str) -> bool:
+    """Whether the name says the person has what the phrase names: mentioned, and in
+    none of the three words before it negated."""
+    if _says([_spaced(name)], _NOT_THEIRS):
+        return False
+    words, size = _tokens(name), len(_tokens(phrase))
+    return any(mentions(" ".join(words[at:at + size]), phrase) and not _NEGATIONS & set(words[max(at - 3, 0):at])
+               for at in range(len(words)))
+
+
 def _condition_applies(timeline: dict, phrases: list):
     """The first condition Visit Prep lists that a phrase names, or None."""
     from src.analysis.visit_prep import VisitPrepGenerator
 
     for condition in VisitPrepGenerator()._active_conditions(timeline):
         name = str(condition["name"] or "")
-        if any(mentions(name, phrase) for phrase in phrases):
+        if any(_has(name, phrase) for phrase in phrases):
             return name
     return None
 
