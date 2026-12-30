@@ -146,6 +146,7 @@ def series(labs, days=MIN_DAYS, medicines=()) -> list:
     typical: the range may be the app's own (loinc.is_typical_range), and every text about it says so.
     mark: what the records call the newest point when its range says something else: "High" inside or below the
     range or without one, "Normal" outside a typical one.
+    flag: the mark of the last point, whatever its range says.
     by_dose: some of the results were raised on purpose by a dose of warfarin, so a line through them foretells nothing.
     """
     found, worded = [], newest_in_words(labs)
@@ -171,8 +172,9 @@ def series(labs, days=MIN_DAYS, medicines=()) -> list:
             newer = in_words(last, bool(dosed_by_inr(last, measured_on(last), medicines)))
             if (newer["day"], newer["outside"]) > (points[-1][0], points[-1][2]):
                 newest, item["newer"] = last, newer
-        item["mark"] = "" if item["newer"] else _other_mark(
-            item, [lab for lab, value, day in dated if (day, value) == points[-1][:2]])
+        at_the_end = [lab for lab, value, day in dated if (day, value) == points[-1][:2]]
+        item["flag"] = next((mark_text(lab) for lab in at_the_end if is_flagged(lab_flag(lab))), "")
+        item["mark"] = "" if item["newer"] else _other_mark(item, at_the_end)
         if thinner := dosed_by_inr(newest, measured_on(newest), medicines):
             item.update(low=None, high=None, range="", typical=False, mark="",
                         unfit=f"The range doesn't fit with {thinner['name']}",

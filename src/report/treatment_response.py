@@ -19,7 +19,9 @@ from src.report.one_axis import (
     _STRENGTH, _acts_on, _count, _day, _full, _key, _known, _linked, _listing, _off, _plain, _same_symptom, _side, _span,
     _unit, _when, _words, dosed_by_kidneys, is_egfr, is_kidney_value, medicines_of,
 )
-from src.standardization.record_categories import is_flagged, number_text
+from src.standardization.record_categories import (
+    against, flag_direction, is_flagged, lab_flag, lab_result_text, number_text, plain_number,
+)
 from src.standardization.rxnorm_db import generic_name
 
 ABOUT = ("For each medicine you take: the results of the tests it acts on, before you started it or before its "
@@ -118,6 +120,22 @@ def _source(item, med) -> str:
     return "; ".join(dict.fromkeys(pages))
 
 
+def _failing(lab) -> bool:
+    """Whether a kidney value is off in the way that counts for a dose: a low eGFR, a high creatinine.
+    A low creatinine speaks of little muscle, not of the kidneys."""
+    egfr, value = is_egfr(lab_name(lab)), plain_number(lab)
+    bad, beyond = ("low", "below") if egfr else ("high", "above")
+    return (is_flagged(lab_flag(lab)) and flag_direction(lab) in ("", bad)
+            or against(lab, lab.get("reference_low"), lab.get("reference_high")) == beyond
+            or (egfr and value < _KIDNEYS if value is not None else lab_result_text(lab).startswith("<" if egfr else ">")))
+
+
+def _last(item) -> dict:
+    """The last point of a course as a lab result."""
+    return {"name": item["name"], "value": item["points"][-1][1], "flag": item["flag"],
+            "reference_low": item["low"], "reference_high": item["high"]}
+
+
 def _kidneys(med, label, courses, labs) -> tuple:
     """For a medicine dosed by the kidney values: what they are, and a question if they moved or are missing.
 
@@ -132,9 +150,8 @@ def _kidneys(med, label, courses, labs) -> tuple:
     worded = []
     for lab in newest_in_words(labs).values():
         if is_kidney_value(name := lab_name(lab)):
-            said, egfr = in_words(lab), is_egfr(name)
-            off = said["outside"] or said["result"].startswith("<" if egfr else ">")
-            worded.append((said["day"], off, egfr, name, said))
+            said = in_words(lab)
+            worded.append((said["day"], _failing(lab), is_egfr(name), name, said))
     when, off, egfr, name, said = max(worded, key=lambda value: value[:3], default=(date.min, False, False, "", None))
     lead, ask = "Its dose depends on the kidneys.", ""
     if said and ((when, egfr) > (day, egfr_first) or off and when == day):
@@ -160,10 +177,11 @@ def _kidneys(med, label, courses, labs) -> tuple:
     if fell and before != now:
         return text, (f"My {item['name']} went from {number_text(first)} to {number_text(last)}{_unit(item)}. "
                       f"Is {label} still the right dose for me?"), ""
-    if now[2] or egfr_first and last < _KIDNEYS:
+    if _failing(_last(item)):
         return text, f"My {item['name']} was {_said(item, now)}{how_off(item)}. Is {label} still the right dose for me?", ""
-    for when, _, other in values:  # the creatinine of the same day may be marked although the eGFR isn't
-        if not ask and when == day and other is not item and other["points"][-1][2] and not other["newer"]:
+    for when, _, other in values:  # of the same day; the app's own range alone doesn't outweigh a fine eGFR
+        if (not ask and when == day and other is not item and not other["newer"] and _failing(_last(other))
+                and (other["flag"] or not other["typical"])):
             text += f" {other['name']}: {_newest(other)}."
             ask = f"My {other['name']} was {_newest(other)}{how_off(other)}. Is {label} still the right dose for me?"
     return text, ask, ""

@@ -451,3 +451,22 @@ def test_the_labs_page_doesnt_just_say_not_flagged(monkeypatch, tmp_path):
     answer = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=30)
     assert answer.returncode == 0, answer.stderr[-800:]
     assert json.loads(answer.stdout) == [["Above typical range", "badge badge-moderate"], ["Not flagged", "badge badge-info"], ["HIGH", "badge badge-high"]]
+
+
+@pytest.mark.parametrize("creatinine, mark, printed, egfr, asked", [
+    (0.5, "", None, 85, None), (0.5, "L", None, 85, None), (0.5, "Low", None, None, None), ("<0.2", "L", None, None, None),
+    (1.28, "", None, 85, None),  # only the app's own range says so, and the eGFR of that day is fine
+    (1.28, "H", None, 85, "My Creatinine was 1.28 mg/dL"), (1.4, "", (0.7, 1.3), 85, "My Creatinine was 1.4 mg/dL"),
+    (1.28, "", None, None, "My Creatinine was 1.28 mg/dL"),  # no eGFR that says otherwise
+    (1.1, "*", None, None, "My Creatinine was 1.1 mg/dL"), (0.5, "", None, 52, "My eGFR was 52 mL/min/1.73"),
+])
+def test_only_a_low_egfr_or_a_high_creatinine_asks_about_the_dose(creatinine, mark, printed, egfr, asked):
+    """A creatinine of 0.5, as many small or older people have it, asked "Is Metformin still the right dose for me?" """
+    labs = [read_from_a_page("Creatinine", creatinine, "2026-12-01", "mg/dL", mark, printed)]
+    if egfr:
+        labs.append(read_from_a_page("eGFR", egfr, "2026-12-01", "mL/min/1.73"))
+    (row,) = everything_said(labs)["before and now"]["medicines"]
+    if asked:
+        assert row["question"].startswith(asked) and row["question"].endswith("Is Metformin 1000mg still the right dose for me?")
+    else:
+        assert row["question"] == ""
