@@ -519,8 +519,9 @@ var Trajectories = {
                         Trajectories._openInvestigation(testName, anomaly);
                     });
 
-                // What pressing the point does, in words
-                write("What happened here?", Math.min(Math.max(cx, 62), width - 62), cy - 20,
+                // What pressing the point does, in words, on the side away from the line
+                var under = anomaly.direction === "drop" && cy + 44 < height - 6;
+                write("What happened here?", Math.min(Math.max(cx, 62), width - 62), under ? cy + 44 : cy - 20,
                     "middle", "#fb923c")
                     .attr("class", "anomaly-label")
                     .attr("font-weight", "600")

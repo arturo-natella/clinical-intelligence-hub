@@ -3845,6 +3845,9 @@ div.map-item.is-lit { background: var(--accent-primary-12); }
     color: var(--text-primary);
 }
 
+/* Without a dose written in it, a bar is as wide as its time */
+.dose-bar:empty { padding: 0; }
+
 /* A bar of the timeline of two medicines taken together */
 .treatment-bar {
     position: absolute;

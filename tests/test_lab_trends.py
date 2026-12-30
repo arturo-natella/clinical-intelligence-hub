@@ -153,8 +153,8 @@ def test_what_came_before_a_result_is_told_in_the_same_words():
         ("2025-06-01", "Metformin changed from 1000mg to 500mg")]
     summary = found["correlation_summary"]
     assert summary["discuss_because"] == (
-        "Your HbA1c of 8.5 % on Jun 10, 2025 lies away from the line through your results. In the 90 days before, your records "
-        "and your log hold 1 change of medicine. That it came first doesn't mean that it is the reason.")
+        "Your HbA1c of 8.5 % on Jun 10, 2025 lies away from the line through your results. In the 90 days before, the app "
+        "finds 1 change of medicine. That it came first doesn't mean that it is the reason.")
     assert summary["how_to_bring_up"] == (
         "I noticed that my HbA1c of 8.5 % (Jun 10, 2025) is away from my other results. "
         "Could anything in the 90 days before have to do with it?")

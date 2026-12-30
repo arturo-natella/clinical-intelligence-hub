@@ -527,7 +527,7 @@ class AnomalyInvestigator:
         counts = [f"{len(found)} {one if len(found) == 1 else many}" for found, one, many in (
             (medical_records, "diagnosis or procedure", "diagnoses or procedures"),
             (medication_changes, "change of medicine", "changes of medicine"),
-            (symptom_reports, "entry in the symptom log", "entries in the symptom log")) if found]
+            (symptom_reports, "entry in your symptom log", "entries in your symptom log")) if found]
         about = f"Your {test}{value} on {day} lies away from the line through your results. In the {window_days} days before, "
         noticed = f"I noticed that my {test}{value} ({day}) is away from my other results"
         if not counts:
@@ -540,7 +540,7 @@ class AnomalyInvestigator:
         only_one = len(medical_records) + len(medication_changes) + len(symptom_reports) == 1
         first = f"{'it' if only_one else 'they'} came first doesn't mean that {'it is' if only_one else 'they are'}"
         return {
-            "discuss_because": about + f"your records and your log hold {held}. That {first} the reason.",
+            "discuss_because": about + f"the app finds {held}. That {first} the reason.",
             "how_to_bring_up": noticed + f". Could anything in the {window_days} days before have to do with it?",
         }
 
