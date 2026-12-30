@@ -340,7 +340,7 @@ def test_the_sample_patient_has_four_checks_not_found():
     found = checks.not_found(_timeline(), TODAY)
     assert [f["check"] for f in found] == ["A urine albumin result", "A dilated eye exam", "A nerve or foot check", "A vitamin B12 result"]
     assert [f["last"] for f in found] == [None, "2024-06-20", "2023-11-05", None]
-    assert found[3]["applies"] == "Metformin since April 1, 2019"
+    assert found[3]["applies"] == "Metformin since April 2019"
 
 
 def test_a_check_on_file_within_its_months_is_not_reported():
@@ -430,12 +430,12 @@ def test_a_change_of_dose_carries_the_start_back_to_the_first_course():
                _course("2024-03-01", "2025-03-01", "discontinued", "metformin "),
                _course("2019-04-01", "2024-03-01", "discontinued"))
     for stored in (courses, courses[::-1]):
-        assert _applies(*stored) == ["Metformin since April 1, 2019"]
+        assert _applies(*stored) == ["Metformin since April 2019"]
 
 
 def test_a_gap_between_courses_is_not_carried_back():
     assert _applies(_course("2025-03-01"), _course("2019-04-01", "2025-02-01", "discontinued")) == [
-        "Metformin since March 1, 2025"]
+        "Metformin since March 2025"]
 
 
 def test_a_course_with_no_start_on_file_leaves_the_name_alone():
@@ -446,7 +446,7 @@ def test_a_course_with_no_start_on_file_leaves_the_name_alone():
 def test_the_earliest_start_of_several_active_records_is_used():
     courses = (_course("2025-03-01"), _course(), _course("2022-05-01"))
     for stored in (courses, courses[::-1]):
-        assert _applies(*stored) == ["Metformin since May 1, 2022"]
+        assert _applies(*stored) == ["Metformin since May 2022"]
 
 
 def test_the_first_listed_condition_is_the_one_it_applies_to():
@@ -563,9 +563,9 @@ def test_the_lines_read_as_approved():
     text = _all_text(_sheet("2025-09-01"))
     assert "eGFR: 82 → 78, range 90 to 120 mL/min. Four results in a row, each lower: 92, 88, 82, 78." in text
     assert "No medicine started or stopped since September 1, 2025 in the records uploaded." in text
-    assert "9 active medicines from 4 prescribers. Newest change on file: Vitamin D3 started March 1, 2024." in text
+    assert "9 active medicines from 4 prescribers. Newest change on file: Vitamin D3 started March 2024." in text
     assert "Numbness in hands: 2 entries, mild → medium (new)" in text
-    assert "A vitamin B12 result. None on file. The records list Metformin since April 1, 2019." in text
+    assert "A vitamin B12 result. None on file. The records list Metformin since April 2019." in text
     assert ("A dilated eye exam newer than the one on June 20, 2024. "
             "The records list Non-proliferative Diabetic Retinopathy.") in text
     assert "Four?" not in text and "Three?" in text
@@ -657,15 +657,15 @@ def test_a_dose_change_is_one_line_and_can_be_the_newest_change():
         _med("Metformin", dosage="1000 mg", start_date="2025-10-01", status="active",
              prescriber="Dr. A", reason="worsening sugar")])
     assert _lines(text, "Medicines") == [
-        'Metformin: dose changed October 1, 2025, 500 mg → 1000 mg, Dr. A, "worsening sugar"',
-        "1 active medicine from 1 prescriber. Newest change on file: Metformin dose changed October 1, 2025."]
+        'Metformin: dose changed October 2025, 500 mg → 1000 mg, Dr. A, "worsening sugar"',
+        "1 active medicine from 1 prescriber. Newest change on file: Metformin dose changed October 2025."]
 
 
 def test_a_medicine_with_no_dose_and_no_prescriber():
     text = _built(medications=[_med("Aspirin", start_date="2025-10-01", status="active")])
     assert _lines(text, "Medicines") == [
-        "Aspirin: started October 1, 2025",
-        "1 active medicine. Newest change on file: Aspirin started October 1, 2025."]
+        "Aspirin: started October 2025",
+        "1 active medicine. Newest change on file: Aspirin started October 2025."]
 
 
 def test_medicines_with_no_dates_are_still_medicines_on_file():
@@ -1006,6 +1006,43 @@ def test_a_day_that_cannot_be_measured_in_the_same_unit_ends_a_run(between):
     # Three days in a row after it are a run of their own.
     later = [_lab("Iron", v, d, 50, 100) for v, d in ((108, "2025-10-02"), (106, "2025-10-03"))]
     assert "Three results in a row, each lower: 110, 108, 106." in _all_text(_built(labs=labs + later))
+
+
+# A medicine's day, no more exact than its record
+
+@pytest.mark.parametrize("day, told", [
+    ("2025-10-01", "October 2025"), ("2025-01-01", "2025"), ("2025-10-02", "October 2, 2025")])
+def test_a_medicines_day_is_told_no_more_exactly_than_its_record_may_give_it(day, told):
+    for field, what in (("start_date", "started"), ("end_date", "stopped")):
+        assert _lines(_built("2025-01-01", medications=[_med("Iron", dose="65 mg", **{field: day})]), "Medicines") == [
+            f"Iron 65 mg: {what} {told}",
+            f"{int(what == 'started')} active medicine{'' if what == 'started' else 's'}. "
+            f"Newest change on file: Iron {what} {told}."]
+
+
+@pytest.mark.parametrize("day, since, listed", [
+    ("2025-10-01", "2025-10-15", True), ("2025-10-01", "2025-10-31", True), ("2025-10-01", "2025-11-01", False),
+    ("2025-01-01", "2025-12-12", True), ("2024-01-01", "2024-12-31", True), ("2024-01-01", "2025-01-01", False),
+    ("2025-10-02", "2025-10-15", False)])
+def test_a_month_or_a_year_counts_until_its_last_day(day, since, listed):
+    text = _built(since, medications=[_med("Metformin", start_date=day, status="active")])
+    first = _lines(text, "Medicines")[0]
+    assert first.startswith("Metformin: started" if listed else "No medicine started or stopped since")
+
+
+def test_a_dose_change_known_only_by_its_year_is_two_lines():
+    courses = [_med("Metformin", dosage="500 mg", start_date="2023-01-01", end_date="2025-01-01", status="discontinued"),
+               _med("Metformin", dosage="1000 mg", start_date="2025-01-01", status="active")]
+    for stored in (courses, courses[::-1]):
+        assert sorted(_lines(_built("2025-01-01", medications=stored), "Medicines")[:2]) == [
+            "Metformin 1000 mg: started 2025", "Metformin 500 mg: stopped 2025"]
+
+
+def test_the_newest_record_is_told_as_a_month_when_only_a_medicine_gives_it():
+    meds = [_med("Iron", start_date="2025-10-01")]
+    assert _built(medications=meds)["subtitle"].endswith("Newest record on file: October 2025")
+    labs = [_lab("Iron", 5, "2025-10-01")]
+    assert _built(medications=meds, labs=labs)["subtitle"].endswith("Newest record on file: October 1, 2025")
 
 
 # The Word file and the routes

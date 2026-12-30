@@ -7,6 +7,7 @@ day the app suggests, so the person is asked nothing.
 
 import math
 import re
+from calendar import monthrange
 from datetime import date, timedelta
 from functools import lru_cache
 from typing import Optional, TypedDict
@@ -373,12 +374,36 @@ def _listed_once(changes) -> list:
             for group in copies.values()]
 
 
+def _known_by_year(day: str) -> bool:
+    return day.endswith("-01-01")
+
+
+def medicine_day_text(day: str) -> str:
+    """A medicine's day in words, no more exact than its record may have given it.
+
+    A record often gives only a month or a year, and that is stored as its first
+    day. So a first of the month reads "October 2025", and January 1 reads "2025".
+    """
+    if _known_by_year(day):
+        return day[:4]
+    return f"{date.fromisoformat(day):%B %Y}" if day.endswith("-01") else day_text(day)
+
+
+def _last_it_can_be(day: str) -> str:
+    """The latest day a medicine's stored day may stand for: the end of its year or month."""
+    if _known_by_year(day):
+        return f"{day[:4]}-12-31"
+    if day.endswith("-01"):
+        return f"{day[:8]}{monthrange(int(day[:4]), int(day[5:7]))[1]}"
+    return day
+
+
 def _dose_changes(changes) -> list:
     """The changes with a dose that stopped the day another began told as one "changed".
 
     A dose on both sides carried on, so it is no change. A change needs both doses
     on file. With more than one other dose on a side, nothing says which became
-    which, so they stay as recorded.
+    which, so they stay as recorded; so do two that share only a year.
     """
     days = {}
     for change in changes:
@@ -390,7 +415,7 @@ def _dose_changes(changes) -> list:
                  for what in ("started", "stopped")}
         new = [c for c in group if c["what"] == "started" and _plain_dose(c["dose"]) not in doses["stopped"]]
         old = [c for c in group if c["what"] == "stopped" and _plain_dose(c["dose"]) not in doses["started"]]
-        if len(new) == 1 and len(old) == 1 and all(_plain_dose(c["dose"]) for c in new + old):
+        if len(new) == 1 and len(old) == 1 and not _known_by_year(new[0]["day"]) and all(_plain_dose(c["dose"]) for c in new + old):
             group = [c for c in group if c is not new[0] and c is not old[0]]
             group.append({**new[0], "what": "changed", "before_dose": old[0]["dose"]})
         told += group
@@ -427,7 +452,7 @@ def medicine_changes(medications: list, since: str, today: Optional[date] = None
     on_file.sort(key=lambda c: (_plain(c["name"]), c["what"], str(c)))
     on_file.sort(key=lambda c: c["day"], reverse=True)
     newest = {key: on_file[0][key] for key in ("name", "what", "day")} if on_file else None
-    return {"changes": [c for c in on_file if c["day"] >= since],
+    return {"changes": [c for c in on_file if _last_it_can_be(c["day"]) >= since],
             "active": len({(name, dose) for name, dose, _ in active}),
             "prescribers": len({prescriber for _, _, prescriber in active if prescriber}),
             "with_prescriber": len({(name, dose) for name, dose, prescriber in active if prescriber}),
@@ -475,10 +500,13 @@ def front_sheet(profile_data: dict, since: Optional[str] = None, today: Optional
     start = suggest_start(timeline, today, since)
     day = start["day"]
     medications = timeline.get("medications", [])
+    newest = newest_record_day(timeline, today)
     return {
         "start": start,
         "choices": visit_days(timeline, today),
-        "newest_record": newest_record_day(timeline, today),
+        "newest_record": newest,
+        # A day only a medicine gives may stand for its month or year.
+        "newest_is_a_medicine": newest != newest_record_day({**timeline, "medications": []}, today),
         "labs": lab_changes(timeline.get("labs", []), day, today),
         "medicines": {**medicine_changes(medications, day, today),
                       "on_file": any(med.get("name") for med in medications)},
@@ -568,7 +596,7 @@ def _not_sorted_line(lab: dict) -> dict:
 
 
 def _change_line(change: dict) -> dict:
-    day, dose = day_text(change["day"]), change["dose"]
+    day, dose = medicine_day_text(change["day"]), change["dose"]
     if change["what"] == "changed":
         text = f"{change['name']}: dose changed {day}, {change['before_dose']} → {dose}"
     else:
@@ -599,7 +627,7 @@ def _medicine_lines(found: dict, day: str) -> list:
     text += "."
     if newest := found["newest_on_file"]:
         what = "dose changed" if newest["what"] == "changed" else newest["what"]
-        text += f" Newest change on file: {newest['name']} {what} {day_text(newest['day'])}."
+        text += f" Newest change on file: {newest['name']} {what} {medicine_day_text(newest['day'])}."
     return lines + [_line(text)]
 
 
@@ -631,7 +659,8 @@ def as_text(sheet: dict, questions: list[str]) -> dict:
     if start["from"] == "visit" and start["provider"]:
         subtitle += f", with {start['provider']}"
     newest = sheet["newest_record"]
-    subtitle += f" · Newest record on file: {day_text(newest)}" if newest else " · No dated records on file"
+    in_words = medicine_day_text if sheet["newest_is_a_medicine"] else day_text
+    subtitle += f" · Newest record on file: {in_words(newest)}" if newest else " · No dated records on file"
 
     log_note = None
     if symptoms["log_begins"]:

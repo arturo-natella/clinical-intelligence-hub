@@ -10,7 +10,7 @@ import re
 from calendar import monthrange
 from datetime import date
 
-from src.analysis.flag_questions import day_text, lab_name
+from src.analysis.flag_questions import lab_name
 from src.analysis.text_match import _tokens, mentions
 from src.standardization.record_categories import lab_has_result
 
@@ -121,7 +121,7 @@ def _began(record: dict, courses: list):
 
 def _medicine_applies(medications: list, phrases: list, today: date):
     """'<name> since <day>' for the active medicine a phrase names, or None."""
-    from src.analysis.since_last_visit import _iso_day, _plain
+    from src.analysis.since_last_visit import _iso_day, _plain, medicine_day_text
 
     found = []
     for med in medications:
@@ -137,7 +137,7 @@ def _medicine_applies(medications: list, phrases: list, today: date):
     if not found:
         return None
     _, day, name = min(found)  # the earliest start on file, then the name
-    return f"{name} since {day_text(day)}" if day else name
+    return f"{name} since {medicine_day_text(day)}" if day else name
 
 
 def _has(name: str, phrase: str) -> bool:
