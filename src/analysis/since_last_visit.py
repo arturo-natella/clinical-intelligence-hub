@@ -645,8 +645,16 @@ def _not_found_line(missing: dict) -> dict:
         text = f"{check} newer than the one on {day_text(missing['last'])}."
     elif missing["undated"]:
         text = f"{check} with a day. One is on file with no day given."
+    elif near := missing["near"]:
+        if near["name"]:
+            on = day_text(near["day"]) if near["day"] else "no day given"
+            how = "Not found by that name. On file" if near["resulted"] else "On file with no result"
+            text = f'{check}. {how}: "{near["name"]}", {on}.'
+        else:
+            note = f"A note dated {day_text(near['day'])}" if near["day"] else "A note with no day given"
+            text = f"{check}. Not found by that name. {note} mentions it."
     else:
-        text = f"{check}. None on file."
+        text = f"{check}. No entry by that name was found."
     text += f" The records list {missing['applies']}."
     return _line(text, source=missing["source"]["title"])
 

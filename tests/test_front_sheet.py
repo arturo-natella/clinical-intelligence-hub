@@ -404,9 +404,9 @@ def test_an_undated_result_counts_when_any_day_counts():
 
 def test_a_procedure_or_imaging_study_counts_by_name_description_or_modality():
     timeline = {"diagnoses": [{"name": "Diabetic Retinopathy"}]}
-    for section, record in (("procedures", {"name": "Retinal exam", "procedure_date": "2025-06-01"}),
+    for section, record in (("procedures", {"name": "Dilated retinal exam", "procedure_date": "2025-06-01"}),
                             ("procedures", {"description": "Dilated eye exam", "procedure_date": "2025-06-01"}),
-                            ("imaging", {"modality": "Fundoscopy", "study_date": "2025-06-01"})):
+                            ("imaging", {"modality": "Dilated fundoscopy", "study_date": "2025-06-01"})):
         assert checks.not_found({**timeline, section: [record]}, TODAY) == []
 
 
@@ -565,7 +565,7 @@ def test_the_lines_read_as_approved():
     assert "No medicine started or stopped since September 1, 2025 in the records uploaded." in text
     assert "9 active medicines from 4 prescribers. Newest change on file: Vitamin D3 started March 2024." in text
     assert "Numbness in hands: 2 entries, mild → medium (new)" in text
-    assert "A vitamin B12 result. None on file. The records list Metformin since April 2019." in text
+    assert "A vitamin B12 result. No entry by that name was found. The records list Metformin since April 2019." in text
     assert ("A dilated eye exam newer than the one on June 20, 2024. "
             "The records list Non-proliferative Diabetic Retinopathy.") in text
     assert "Four?" not in text and "Three?" in text
@@ -733,7 +733,7 @@ def test_a_dated_record_is_named_over_an_undated_one(order):
 def test_a_check_never_on_file_is_not_marked_undated():
     assert checks.not_found(_diabetes(), TODAY)[0]["undated"] is False
     assert _lines(_built(**_diabetes()), _NOT_FOUND) == [
-        "A urine albumin result. None on file. The records list Type 2 Diabetes."]
+        "A urine albumin result. No entry by that name was found. The records list Type 2 Diabetes."]
 
 
 @pytest.mark.parametrize("value, unit, told", [
@@ -1043,6 +1043,134 @@ def test_the_newest_record_is_told_as_a_month_when_only_a_medicine_gives_it():
     assert _built(medications=meds)["subtitle"].endswith("Newest record on file: October 2025")
     labs = [_lab("Iron", 5, "2025-10-01")]
     assert _built(medications=meds, labs=labs)["subtitle"].endswith("Newest record on file: October 1, 2025")
+
+
+# What may be the check, and what says it is
+
+_EYE, _NERVE, _URINE, _B12 = checks.CHECKS[1], checks.CHECKS[2], checks.CHECKS[0], checks.CHECKS[3]
+_APPLIES = {"A urine albumin result": {"diagnoses": [{"name": "Type 2 diabetes"}]},
+            "A dilated eye exam": {"diagnoses": [{"name": "Diabetic retinopathy"}]},
+            "A nerve or foot check": {"diagnoses": [{"name": "Diabetic neuropathy"}]},
+            "A vitamin B12 result": {"medications": [{"name": "Metformin", "status": "active"}]}}
+_REASON = {"A urine albumin result": "Type 2 diabetes", "A dilated eye exam": "Diabetic retinopathy",
+           "A nerve or foot check": "Diabetic neuropathy", "A vitamin B12 result": "Metformin"}
+
+
+def _recorded(section, name, day="2025-10-01"):
+    fields = {"labs": {"name": name, "value": 12, "test_date": day}, "imaging": {"modality": name, "study_date": day},
+              "procedures": {"name": name, "procedure_date": day}}
+    return {section: [fields[section]]}
+
+
+def _told(entry, **timeline):
+    """The line for one check, or None when the check is not reported."""
+    text = _built(**_APPLIES[entry["check"]], **timeline)
+    lines = _lines(text, _NOT_FOUND) if _NOT_FOUND in _headings(text) else []
+    return next((line for line in lines if line.startswith(entry["check"])), None)
+
+
+def _line_for(entry, words):
+    return f"{entry['check']}. {words} The records list {_REASON[entry['check']]}."
+
+
+@pytest.mark.parametrize("entry", checks.CHECKS, ids=lambda entry: entry["check"])
+def test_every_listed_name_finds_the_check_or_comes_near_it(entry):
+    for section, names in entry["found_in"].items():
+        if section != "labs_both":
+            for name in names:
+                assert _told(entry, **_recorded(section, name)) is None, name
+    assert entry["near"]
+    for section, names in entry["near"].items():
+        for name in names:
+            assert _told(entry, **_recorded(section, name)) == _line_for(
+                entry, f'Not found by that name. On file: "{name}", October 1, 2025.'), name
+
+
+@pytest.mark.parametrize("entry, section, name", [
+    (_EYE, "procedures", "Dilated eye examination"),
+    (_EYE, "procedures", "Comprehensive dilated ophthalmic examination"),
+    (_NERVE, "procedures", "Annual diabetic foot check"), (_NERVE, "procedures", "Nerve conduction studies"),
+    (_URINE, "labs", "Urine ACR"), (_URINE, "labs", "Alb/Cre Ratio"), (_URINE, "labs", "Albumin/Creatinine (ACR)")])
+def test_a_name_that_can_only_be_the_check_is_the_check(entry, section, name):
+    assert _told(entry, **_recorded(section, name)) is None
+
+
+@pytest.mark.parametrize("entry, section, name", [
+    (_EYE, "procedures", "Retinal examination"), (_EYE, "procedures", "Comprehensive eye exam"),
+    (_EYE, "procedures", "Eye exam"), (_EYE, "procedures", "Ophthalmology exam"), (_EYE, "imaging", "OCT retina"),
+    (_EYE, "procedures", "Retinal photography"), (_EYE, "imaging", "Fundoscopy"),
+    (_NERVE, "procedures", "NCV study"), (_NERVE, "procedures", "Podiatry visit"),
+    (_NERVE, "procedures", "Laceration repair, monofilament suture"), (_URINE, "labs", "ACR")])
+def test_a_name_that_may_be_the_check_is_quoted_with_its_day(entry, section, name):
+    assert _told(entry, **_recorded(section, name)) == _line_for(
+        entry, f'Not found by that name. On file: "{name}", October 1, 2025.')
+    assert _told(entry, **_recorded(section, name, None)) == _line_for(
+        entry, f'Not found by that name. On file: "{name}", no day given.')
+
+
+def test_nothing_on_file_is_told_as_no_entry_by_that_name():
+    for entry in checks.CHECKS:
+        assert _told(entry) == _line_for(entry, "No entry by that name was found.")
+        assert _told(entry, **_recorded("procedures", "Colonoscopy")) == _told(entry)
+
+
+def _note(text, day="2025-10-01", field="summary"):
+    return {"note_type": "visit_summary", "note_date": day, field: text}
+
+
+@pytest.mark.parametrize("entry, text", [
+    (_EYE, "Dilated eye exam performed today."), (_EYE, "Due for a dilated eye examination."),
+    (_NERVE, "Foot exam normal."), (_URINE, "Urine albumin/creatinine ordered."), (_B12, "Vitamin B12 level was low.")])
+def test_a_note_that_mentions_the_check_is_near_and_never_a_finding(entry, text):
+    for field in ("summary", "text"):
+        assert _told(entry, notes=[_note(text, field=field)]) == _line_for(
+            entry, "Not found by that name. A note dated October 1, 2025 mentions it.")
+    assert _told(entry, notes=[_note(text, None)]) == _line_for(
+        entry, "Not found by that name. A note with no day given mentions it.")
+    assert _told(entry, notes=[_note(text, "2026-01-01")]) == _told(entry)
+
+
+@pytest.mark.parametrize("entry, text", [
+    (_B12, "Takes vitamin B12 1000 mcg daily."), (_EYE, "Eye exam next month."),
+    (_URINE, "Albumin 4.1, creatinine 0.9."), (_NERVE, None)])
+def test_a_note_about_something_else_is_not_near(entry, text):
+    assert _told(entry, notes=[_note(text)]) == _told(entry)
+
+
+def test_the_newest_of_several_near_matches_is_told():
+    procedures = [{"name": "Eye exam", "procedure_date": "2025-03-04"}, {"name": "Retinal imaging"},
+                  {"name": "Ophthalmology exam", "procedure_date": "2025-06-07"}]
+    for stored in (procedures, procedures[::-1]):
+        assert '"Ophthalmology exam", June 7, 2025.' in _told(_EYE, procedures=stored)
+        assert "A note dated July 8, 2025" in _told(
+            _EYE, procedures=stored, notes=[_note("Dilated eye exam", "2025-07-08"), _note("Dilated eye exam", None)])
+        assert '"Ophthalmology exam"' in _told(_EYE, procedures=stored, notes=[_note("Dilated eye exam", "2025-06-07")])
+
+
+def test_an_older_exact_match_is_told_over_a_near_one():
+    procedures = [{"name": "Dilated eye exam", "procedure_date": "2020-03-04"},
+                  {"name": "Eye exam", "procedure_date": "2025-06-07"}]
+    assert _told(_EYE, procedures=procedures) == (
+        "A dilated eye exam newer than the one on March 4, 2020. The records list Diabetic retinopathy.")
+
+
+def test_a_near_imaging_study_with_a_long_description_is_quoted_short():
+    study = {"modality": "Photography", "description": "Retinal photography of both eyes. " * 20, "study_date": "2025-10-01"}
+    quoted = re.search('"(.*)"', _told(_EYE, imaging=[study]))[1]
+    assert quoted.startswith("Retinal photography of both eyes.") and quoted.endswith("\u2026") and len(quoted) <= 80
+
+
+def test_a_test_on_file_with_no_result_is_not_told_as_no_entry():
+    for name in ("Urine Microalbumin", "Albumin, Urine"):
+        lab = {"name": name, "test_date": "2025-10-01"}
+        assert _told(_URINE, labs=[lab]) == _line_for(_URINE, f'On file with no result: "{name}", October 1, 2025.')
+    assert _told(_URINE, labs=[{"name": "UACR"}]) == _line_for(_URINE, 'On file with no result: "UACR", no day given.')
+
+
+def test_checks_read_lists_stored_as_none():
+    empty = dict.fromkeys(("labs", "procedures", "imaging", "notes"))
+    found = checks.not_found({**empty, "diagnoses": [{"name": "Type 2 diabetes"}, {"name": "Diabetic retinopathy"}]}, TODAY)
+    assert [f["check"] for f in found] == ["A urine albumin result", "A dilated eye exam"]
 
 
 # The Word file and the routes
