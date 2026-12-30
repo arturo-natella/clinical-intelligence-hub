@@ -789,7 +789,7 @@ var Trajectories = {
             noEvents.className = "investigation-window";
             noEvents.style.textAlign = "center";
             noEvents.style.padding = "16px";
-            noEvents.textContent = "Your records and your log hold nothing from this time.";
+            noEvents.textContent = "The app finds no diagnosis, procedure, change of medicine or symptom entry from this time.";
             panel.appendChild(noEvents);
         }
 
@@ -853,7 +853,7 @@ var Trajectories = {
                 desc.textContent = evt.detail || "";
             } else if (eventType === "symptom") {
                 var symText = (evt.symptom_name || "") +
-                    (evt.intensity ? " (" + evt.intensity + ")" : "") +
+                    (evt.intensity ? " (" + (SymptomLandscape.STRENGTH[evt.intensity] || evt.intensity).toLowerCase() + ")" : "") +
                     (evt.description ? " \u2014 " + evt.description : "");
                 desc.textContent = symText;
             }

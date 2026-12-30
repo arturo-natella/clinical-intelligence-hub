@@ -20,9 +20,11 @@ Results feed into:
 
 import logging
 import math
+import re
 from datetime import date, datetime, timedelta
 from typing import Optional
 
+from src.models import is_negated_status
 from src.standardization.record_categories import lab_has_result, number_text
 
 logger = logging.getLogger("CIH-AnomalyInvestigator")
@@ -36,7 +38,9 @@ logger = logging.getLogger("CIH-AnomalyInvestigator")
 
 INVESTIGATION_WINDOWS = {
     "hba1c": 90, "hemoglobin a1c": 90,       # 3-month glycation window
+    "average glucose": 90,                    # worked out from the HbA1c
     "glucose": 7, "fasting glucose": 7,       # point-in-time, 1 week context
+    "blood sugar": 7,
     "crp": 14, "c-reactive protein": 14,      # acute phase, 2 weeks
     "tsh": 60,                                # thyroid is slow-moving
     "egfr": 60, "creatinine": 60,             # kidney changes over weeks
@@ -338,7 +342,8 @@ class AnomalyInvestigator:
 
         # Build correlation summary
         correlation_summary = self._build_correlation_summary(
-            anomaly_info, window_days, medical_records, medication_changes, symptom_reports
+            anomaly_info, window_days, medical_records, medication_changes, symptom_reports,
+            *self._taken_then(timeline, anom_date, test_name)
         )
 
         return {
@@ -365,11 +370,9 @@ class AnomalyInvestigator:
         if key in INVESTIGATION_WINDOWS:
             return INVESTIGATION_WINDOWS[key]
 
-        # Partial match
+        # Whole words only: "fasting" holds the letters of AST, "cobalt" those of ALT
         for wk, wv in INVESTIGATION_WINDOWS.items():
-            if wk == "default":
-                continue
-            if wk in key or key in wk:
+            if wk != "default" and (re.search(rf"\b{re.escape(wk)}\b", key) or re.search(rf"\b{re.escape(key)}\b", wk)):
                 return wv
 
         return INVESTIGATION_WINDOWS["default"]
@@ -409,61 +412,29 @@ class AnomalyInvestigator:
     def _gather_medical_records(
         self, timeline: dict, window_start: date, window_end: date
     ) -> list:
-        """Gather diagnoses and procedures within the window."""
+        """Gather diagnoses and procedures within the window. What was ruled out is no diagnosis."""
         records = []
 
-        # Diagnoses
-        for dx in timeline.get("diagnoses", []):
-            dx_date = self._parse_date(
-                dx.get("date_diagnosed") or dx.get("date")
-            )
-            if not dx_date:
-                continue
-            if window_start <= dx_date <= window_end:
-                provenance = {}
-                if dx.get("source_file"):
-                    provenance["source_file"] = dx["source_file"]
-                if dx.get("source_page"):
-                    provenance["source_page"] = dx["source_page"]
-                if dx.get("provider"):
-                    provenance["provider"] = dx["provider"]
-
+        def add(kind, day, name, more, entry):
+            day = self._parse_date(day)
+            if name and day and window_start <= day <= window_end:
+                # The page the entry comes from; older records hold it beside the other fields
+                held = {"provider": entry.get("diagnosing_provider"), **entry, **(entry.get("provenance") or {})}
                 records.append({
-                    "date": dx_date.isoformat(),
-                    "title": "Diagnosis: " + (dx.get("name") or "Unknown"),
-                    "description": (
-                        (dx.get("name") or "Unknown condition") +
-                        (" — " + dx.get("icd10") if dx.get("icd10") else "") +
-                        (" (severity: " + dx.get("severity") + ")" if dx.get("severity") else "")
-                    ),
-                    "event_type": "diagnosis",
-                    "provenance": provenance,
+                    "date": day.isoformat(), "title": f"{kind}: {name}", "description": f"{name}{more}",
+                    "event_type": kind.lower(),
+                    "provenance": {key: held[key] for key in ("source_file", "source_page", "provider") if held.get(key)},
                 })
 
-        # Procedures
-        for proc in timeline.get("procedures", []):
-            proc_date = self._parse_date(proc.get("procedure_date"))
-            if not proc_date:
-                continue
-            if window_start <= proc_date <= window_end:
-                provenance = {}
-                if proc.get("source_file"):
-                    provenance["source_file"] = proc["source_file"]
-                if proc.get("source_page"):
-                    provenance["source_page"] = proc["source_page"]
-                if proc.get("provider"):
-                    provenance["provider"] = proc["provider"]
+        for dx in timeline.get("diagnoses") or []:
+            name, status = dx.get("name"), str(dx.get("status") or "").strip()
+            if not is_negated_status(status, name):
+                usual = status.lower() in ("", "active", "current", "chronic")
+                add("Diagnosis", dx.get("date_diagnosed") or dx.get("date"), name, "" if usual else f" ({status.lower()})", dx)
 
-                records.append({
-                    "date": proc_date.isoformat(),
-                    "title": "Procedure: " + (proc.get("name") or "Unknown"),
-                    "description": (
-                        (proc.get("name") or "Unknown procedure") +
-                        (" — " + proc.get("notes") if proc.get("notes") else "")
-                    ),
-                    "event_type": "procedure",
-                    "provenance": provenance,
-                })
+        for proc in timeline.get("procedures") or []:
+            add("Procedure", proc.get("procedure_date"), proc.get("name"),
+                f" \u2014 {proc['outcome']}" if proc.get("outcome") else "", proc)
 
         # Sort by date
         records.sort(key=lambda r: r["date"])
@@ -516,10 +487,20 @@ class AnomalyInvestigator:
         return reports
 
     @staticmethod
-    def _build_correlation_summary(anomaly_info: dict, window_days: int, medical_records: list,
-                                   medication_changes: list, symptom_reports: list) -> dict:
+    def _taken_then(timeline: dict, day: date, test_name: str) -> tuple:
+        """Of the medicines the app's list names for this test: those taken on that day, and those without any day."""
+        from src.report.one_axis import _acts_on, _medicines
+
+        dated, _, loose = _medicines(timeline, day)
+        return ([med["name"] for med in dated if _acts_on(med, test_name)
+                 and any(start <= day and (end is None or day <= end) for start, end, _ in med["periods"])],
+                [med["name"] for med in loose if _acts_on(med, test_name)])
+
+    @staticmethod
+    def _build_correlation_summary(anomaly_info: dict, window_days: int, medical_records: list, medication_changes: list,
+                                   symptom_reports: list, taken: list, undated: list) -> dict:
         """What the records hold from the time before, and one question for the doctor. It names no reason."""
-        from src.report.one_axis import _full
+        from src.report.one_axis import _full, _listing
 
         test, day = anomaly_info["test_name"], _full(date.fromisoformat(anomaly_info["date"]))
         value = "" if anomaly_info.get("value") is None else (
@@ -530,17 +511,23 @@ class AnomalyInvestigator:
             (symptom_reports, "entry in your symptom log", "entries in your symptom log")) if found]
         about = f"Your {test}{value} on {day} lies away from the line through your results. In the {window_days} days before, "
         noticed = f"I noticed that my {test}{value} ({day}) is away from my other results"
+        also = (f" You were taking {_listing(taken)} then, which the app's list names for this test." if taken else "") + (
+            f" When {_listing(undated)} {'was' if len(undated) == 1 else 'were'} started or changed isn't in your records."
+            if undated else "")
         if not counts:
             return {
-                "discuss_because": about + "your records and your log hold nothing. What isn't in them, like a missed dose, "
-                                   "a change of diet or an infection, is worth telling your doctor.",
-                "how_to_bring_up": noticed + ", and I don't know of anything that changed. Should it be checked again?",
+                "discuss_because": about + "the app finds no diagnosis, no procedure, no change of medicine and no entry in your "
+                                   f"symptom log.{also} What isn't in your records, like a missed dose, a change of diet or an "
+                                   "infection, is worth telling your doctor.",
+                "how_to_bring_up": noticed + (f". I was taking {_listing(taken)} then. Could that have to do with it, and should "
+                                              "it be checked again?" if taken else
+                                              ", and I don't know of anything that changed. Should it be checked again?"),
             }
         held = ", ".join(counts[:-1]) + (" and " if counts[1:] else "") + counts[-1]
         only_one = len(medical_records) + len(medication_changes) + len(symptom_reports) == 1
         first = f"{'it' if only_one else 'they'} came first doesn't mean that {'it is' if only_one else 'they are'}"
         return {
-            "discuss_because": about + f"the app finds {held}. That {first} the reason.",
+            "discuss_because": about + f"the app finds {held}. That {first} the reason.{also}",
             "how_to_bring_up": noticed + f". Could anything in the {window_days} days before have to do with it?",
         }
 

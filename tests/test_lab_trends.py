@@ -154,12 +154,64 @@ def test_what_came_before_a_result_is_told_in_the_same_words():
     summary = found["correlation_summary"]
     assert summary["discuss_because"] == (
         "Your HbA1c of 8.5 % on Jun 10, 2025 lies away from the line through your results. In the 90 days before, the app "
-        "finds 1 change of medicine. That it came first doesn't mean that it is the reason.")
+        "finds 1 change of medicine. That it came first doesn't mean that it is the reason. You were taking Metformin then, "
+        "which the app's list names for this test. When Glipizide was started or changed isn't in your records.")
     assert summary["how_to_bring_up"] == (
         "I noticed that my HbA1c of 8.5 % (Jun 10, 2025) is away from my other results. "
         "Could anything in the 90 days before have to do with it?")
     page = (ROOT / "src/ui/static/js/trajectories.js").read_text()
     assert "Expected ~" not in page and "may explain this result" not in page
+
+
+def before_a_high_sugar(**timeline):
+    from src.analysis.anomaly_investigator import AnomalyInvestigator
+
+    labs = [{"name": "Glucose", "value": 310, "unit": "mg/dL", "test_date": "2025-12-01"}]
+    return AnomalyInvestigator().investigate("2025-12-01", "Glucose", {"clinical_timeline": {"labs": labs, **timeline}})
+
+
+def test_a_ruled_out_diagnosis_is_no_diagnosis_and_a_suspected_one_is_called_that():
+    """"Pancreatic cancer", ruled out, stood beside the result as "Diagnosis: Pancreatic cancer"."""
+    source = {"source_file": "er.pdf", "source_page": 4}
+    found = before_a_high_sugar(diagnoses=[
+        {"name": "Pancreatic cancer", "status": "Ruled out", "date_diagnosed": "2025-11-28", "provenance": source},
+        {"name": "Heart attack", "status": "Suspected", "date_diagnosed": "2025-11-28", "provenance": source},
+        {"name": "Type 2 diabetes", "status": "Active", "date_diagnosed": "2025-11-29", "provenance": source}])
+    entries = found["events_by_source"]["medical_records"]
+    assert [(entry["description"], entry["provenance"]) for entry in entries] == [
+        ("Heart attack (suspected)", source), ("Type 2 diabetes", source)]
+    assert "the app finds 2 diagnoses or procedures." in found["correlation_summary"]["discuss_because"]
+
+
+def test_a_medicine_that_was_being_taken_is_named_though_it_began_earlier():
+    """Prednisone, taken since twelve days before: "your records and your log hold nothing"."""
+    prednisone = {"name": "Prednisone", "dosage": "40 mg", "start_date": "2025-11-19"}
+    summary = before_a_high_sugar(medications=[prednisone])["correlation_summary"]
+    assert summary["discuss_because"] == (
+        "Your Glucose of 310 mg/dL on Dec 1, 2025 lies away from the line through your results. In the 7 days before, the app "
+        "finds no diagnosis, no procedure, no change of medicine and no entry in your symptom log. You were taking Prednisone "
+        "then, which the app's list names for this test. What isn't in your records, like a missed dose, a change of diet or an "
+        "infection, is worth telling your doctor.")
+    assert summary["how_to_bring_up"] == (
+        "I noticed that my Glucose of 310 mg/dL (Dec 1, 2025) is away from my other results. I was taking Prednisone then. "
+        "Could that have to do with it, and should it be checked again?")
+    for other in ({**prednisone, "end_date": "2025-11-23"}, {**prednisone, "start_date": "2025-12-05"}, {"name": "Aspirin", "start_date": "2025-11-01"}):
+        assert "You were taking" not in before_a_high_sugar(medications=[other])["correlation_summary"]["discuss_because"]
+
+
+def test_a_medicine_without_a_day_is_not_passed_over():
+    summary = before_a_high_sugar(medications=[{"name": "Prednisone", "dosage": "40 mg"}])["correlation_summary"]
+    assert "When Prednisone was started or changed isn't in your records." in summary["discuss_because"]
+
+
+@pytest.mark.parametrize("test, days", [
+    ("Glucose, random", 7), ("Fasting blood sugar", 7), ("A1c", 90), ("Estimated average glucose", 90), ("Alkaline phosphatase", 60),
+    ("Cobalt", 60), ("AST (SGOT)", 30)])
+def test_how_far_back_the_app_looks_goes_by_whole_words(test, days):
+    """"Fasting" and "Cobalt" hold the letters of the liver tests AST and ALT."""
+    from src.analysis.anomaly_investigator import AnomalyInvestigator
+
+    assert AnomalyInvestigator()._get_window_days(test) == days
 
 
 def _printed(labs, tmp_path):
