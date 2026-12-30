@@ -23,7 +23,7 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Optional
 
-from src.analysis.flag_questions import question_for_flag
+from src.analysis.flag_questions import own_goal, question_for_flag
 from src.models import (
     AlertSeverity,
     AnalysisResults,
@@ -405,6 +405,7 @@ class ReportBuilder:
 
         # A test is flagged by an entry with a result: one listed without a
         # result never stands in for it.
+        entries = timeline.model_dump(mode="json")
         flagged_labs = []
         for group in lab_groups.values():
             resulted = newest_results(group)
@@ -430,11 +431,12 @@ class ReportBuilder:
                         f"    {self._other_result_label(latest, flagged)}: {lab_result_text(latest)}"
                         f"{f' [{label}]' if label else ''} on {self._lab_date(latest)}"
                     )
+                if goal := own_goal(latest.model_dump(mode="json"), entries):
+                    self._doc.add_paragraph(f"    {goal['says']}")
                 trend = self._lab_trend(resulted)
                 if trend:
                     self._doc.add_paragraph(f"    Trend: {trend}")
 
-        entries = timeline.model_dump(mode="json")
         readings = readings_of({"vitals_log": self._tracked, "clinical_timeline": entries})
         shown = add_one_axis(self._doc, entries, level=2, readings=readings)
         add_lab_charts(self._doc, entries["labs"], level=2, without=shown, medicines=medicines_of(entries))
@@ -687,7 +689,7 @@ class ReportBuilder:
 
     def _section_7_patterns_flags(self, analysis: AnalysisResults, timeline: ClinicalTimeline):
         """Clinical flags, drug interactions, and patterns."""
-        labs = [lab.model_dump(mode="json") for lab in timeline.labs]
+        entries = timeline.model_dump(mode="json")
         self._doc.add_heading("7. Patterns, Flags & Drug Interactions", level=1)
 
         # Drug interactions
@@ -731,7 +733,7 @@ class ReportBuilder:
                     self._doc.add_paragraph(
                         f"    Evidence: {'; '.join(flag.evidence)}"
                     )
-                self._ask(question_for_flag(flag.model_dump(mode="json"), {"labs": labs}), indent="    ")
+                self._ask(question_for_flag(flag.model_dump(mode="json"), entries), indent="    ")
 
         if not analysis.drug_interactions and not analysis.flags:
             self._doc.add_paragraph(
@@ -1149,6 +1151,8 @@ class ReportBuilder:
                 self._doc.add_paragraph(f"    Points the other way: {'; '.join(condition['against'])}. "
                                         "How much that says, your doctor can tell.")
             self._ask(condition["question"], indent="    ")
+            if condition.get("right_away"):
+                self._doc.add_paragraph().add_run(f"    {condition['right_away']}").bold = True
         if len(worth_asking) > 10:
             self._doc.add_paragraph(f"{len(worth_asking) - 10} more are in the app, under Differential Dx.")
         self._doc.add_paragraph(data["left_out_text"])

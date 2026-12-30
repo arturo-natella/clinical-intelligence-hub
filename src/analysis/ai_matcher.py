@@ -20,7 +20,7 @@ from functools import lru_cache
 from typing import Optional
 
 from src.analysis.diagnostic_engine.evidence_match import LabNames
-from src.analysis.text_match import mentions, stated
+from src.analysis.text_match import may_mention, mentions, stated, words_in
 from src.local_llm import call_local_text_model, parse_json_array_from_text
 
 logger = logging.getLogger("CIH-AIMatcher")
@@ -139,6 +139,13 @@ CLINICAL_SYNONYMS = {
     "diplopia": ["double vision"],
     "ptosis": ["drooping eyelid", "droopy eyelid"],
     "dysarthria": ["slurred speech"],
+    "aphasia": ["trouble speaking", "difficulty speaking", "trouble finding words", "word finding difficulty"],
+    "facial droop": ["face drooping", "drooping face", "facial weakness"],
+    "hemiparesis": ["hemiplegia", "weakness on one side", "one-sided weakness", "left-sided weakness",
+                    "right-sided weakness"],
+    "anhedonia": ["loss of interest", "loss of pleasure"],
+    "depressed mood": ["low mood"],
+    "suicidal ideation": ["suicidal thoughts", "thoughts of suicide"],
     "visual loss": ["vision loss", "loss of vision"],
     "insomnia": ["trouble sleeping", "difficulty sleeping", "sleeplessness"],
     "daytime sleepiness": ["daytime drowsiness", "excessive sleepiness"],
@@ -200,6 +207,157 @@ CLINICAL_SYNONYMS = {
     "breast mass": ["breast lump", "lump in breast", "lump in the breast"],
 }
 
+# What people write in the symptom log, for the findings a person can feel or see.
+IN_EVERYDAY_WORDS = {
+    # Heart, breath and sleep
+    "chest pain": ["pain in chest", "chest hurts"],
+    "chest tightness": ["tight chest", "tightness in chest"],
+    "pleuritic chest pain": ["chest pain when breathing", "chest pain with breathing", "pain when breathing", "hurts to breathe"],
+    "tearing chest pain": ["ripping chest pain"],
+    "left arm pain": ["pain in left arm", "left arm hurts"],
+    "diaphoresis": ["sweating", "cold sweat", "clammy skin"],
+    "tachycardia": ["fast heartbeat", "rapid heartbeat", "fast pulse", "rapid pulse", "heart beats fast", "heart beating fast"],
+    "palpitations": ["skipped heartbeat", "heart fluttering", "heart flutter", "heart pounding", "heart skips"],
+    "syncope": ["passing out", "blacked out", "fainting spell"],
+    "lightheadedness": ["lightheaded", "light headed", "feeling faint"],
+    "dizziness": ["dizzy", "dizzy spell"],
+    "peripheral edema": ["swollen leg", "swollen foot", "swollen feet", "swollen ankle", "swelling in leg", "swelling in ankle",
+                         "swelling in feet"],
+    "unilateral edema": ["one swollen leg", "one leg swollen", "swelling in one leg"],
+    "calf pain": ["pain in calf", "sore calf", "calf hurts"],
+    "dyspnea": ["short of breath", "trouble breathing", "hard to breathe", "out of breath", "cant catch my breath"],
+    "exertional dyspnea": ["dyspnea on exertion", *(f"{breath} {doing}" for breath in (
+        "short of breath", "shortness of breath", "out of breath") for doing in (
+        "on exertion", "with exertion", "when walking", "with exercise", "climbing stairs", "on stairs"))],
+    "orthopnea": [f"{breath}{when} lying down" for breath in ("short of breath", "shortness of breath", "trouble breathing")
+                  for when in ("", " when")],
+    "productive cough": ["cough with phlegm", "cough with mucus", "coughing up phlegm", "coughing up mucus", "wet cough"],
+    "hemoptysis": ["coughed up blood", "blood in phlegm", "bloody phlegm"],
+    "snoring": ["snore"],
+    "witnessed apneas": ["stops breathing at night", "stops breathing during sleep", "gasping at night"],
+    "unrefreshing sleep": ["wake up tired", "waking up tired", "wakes up tired"],
+    "morning headache": ["headache in morning", "wake up with headache", "waking up with headache"],
+    "daytime sleepiness": ["sleepy during day", "falling asleep during day", "dozing off"],
+    "insomnia": ["cant sleep", "cannot sleep", "trouble falling asleep", "trouble staying asleep", "poor sleep", "bad sleep"],
+    "hypersomnia": ["sleeping too much", "oversleeping"],
+
+    # Head, nerves and mood
+    "temporal headache": ["headache at temple", "headache in temple", "temple headache", "pain in temple", "temple pain"],
+    "jaw claudication": ["jaw pain when chewing", "jaw pain with chewing", "jaw pain while chewing", "pain when chewing",
+                         "jaw hurts when chewing"],
+    "scalp tenderness": ["tender scalp", "sore scalp", "scalp hurts", "scalp pain"],
+    "unilateral headache": ["headache on one side", "one-sided headache"],
+    "pulsating headache": ["throbbing headache", "pounding headache"],
+    "photophobia": ["sensitivity to light", "light sensitivity", "sensitive to light"],
+    "phonophobia": ["sensitivity to sound", "sound sensitivity", "sensitive to sound", "sensitivity to noise",
+                    "sensitive to noise"],
+    "photosensitivity": ["sensitive to sun", "sensitive to sunlight", "rash from sun"],
+    "visual disturbance": ["visual changes", "vision change", "blurred vision", "blurry vision", "vision problem"],
+    "visual loss": ["lost vision", "losing vision", "blind in one eye"],
+    "diplopia": ["seeing double"],
+    "altered mental status": ["confused"],
+    "memory loss": ["forgetful", "poor memory", "trouble remembering"],
+    "difficulty concentrating": ["poor concentration", "trouble concentrating", "cant concentrate", "trouble focusing", "cant focus",
+                                 "hard to concentrate", "hard to focus"],
+    "brain fog": ["foggy", "mental fog"],
+    "ataxia": ["balance problem", "loss of balance", "poor balance", "unsteady gait", "unsteady on feet"],
+    "fasciculations": ["muscle twitching", "muscle twitch", "muscles twitch"],
+    "tremor": ["shaking hands", "shaky hands", "trembling hands", "hands shake"],
+    "resting tremor": ["tremor at rest", "shaking at rest"],
+    "shuffling gait": ["shuffling walk", "shuffling steps"],
+    "micrographia": ["small handwriting"],
+    "numbness": ["numb"],
+    "muscle weakness": ["weak muscles", "weak legs", "weak arms", "leg weakness", "arm weakness", "weakness in legs",
+                        "weakness in arms"],
+    "muscle tension": ["tense muscles"],
+    "depressed mood": ["sadness", "feeling sad", "feeling down", "feeling low", "feeling depressed", "hopelessness",
+                       "feeling hopeless"],
+    "anhedonia": ["no interest", "lost interest"],
+    "anxiety": ["anxious", "nervousness"],
+    "excessive worry": ["constant worry", "worrying a lot", "worry a lot"],
+    "restlessness": ["feeling restless", "cant sit still"],
+    "racing thoughts": ["thoughts racing", "mind racing"],
+    "suicidal ideation": ["suicidal", "want to die", "wanting to die", "better off dead", "thinking about suicide"],
+
+    # Stomach, bowel and urine
+    "abdominal pain": ["belly pain", "stomach pain", "stomach ache", "stomachache", "tummy pain", "belly ache", "pain in belly",
+                       "pain in stomach", "abdominal cramp", "stomach cramp", "belly cramp"],
+    "epigastric pain": ["upper belly pain", "upper abdominal pain", "upper stomach pain", "pain in upper belly",
+                        "pain in upper abdomen"],
+    "right upper quadrant pain": [way for side in ("upper right", "right upper") for way in (
+        f"{side} belly pain", f"{side} abdominal pain", f"pain in {side} belly", f"pain in {side} abdomen")],
+    "left lower quadrant pain": [way for side in ("lower left", "left lower") for way in (
+        f"{side} belly pain", f"{side} abdominal pain", f"pain in {side} belly", f"pain in {side} abdomen")],
+    "nausea": ["nauseous", "nauseated", "queasy", "queasiness", "upset stomach"],
+    "vomiting": ["throwing up", "threw up", "vomited"],
+    "hematemesis": ["throwing up blood", "vomited blood", "blood in vomit"],
+    "diarrhea": ["loose stool", "watery stool", "loose bowel movement"],
+    "bloody diarrhea": ["diarrhea with blood", "blood in diarrhea"],
+    "constipation": ["constipated"],
+    "bloating": ["bloated"],
+    "regurgitation": ["food coming back up"],
+    "dysphagia": ["food gets stuck", "food stuck in throat", "hard to swallow", "cant swallow"],
+    "melena": ["black poop", "black bowel movement"],
+    "rectal bleeding": ["blood in poop", "blood when wiping", "blood on toilet paper", "bloody bowel movement"],
+    "steatorrhea": ["greasy stool", "oily stool", "fatty stool", "floating stool"],
+    "altered bowel habits": ["change in bowel habits", "changes in bowel habits", "bowel changes"],
+    "jaundice": ["yellow eyes", "yellowing of eyes", "yellowish skin"],
+    "dark urine": ["brown urine", "tea colored urine", "cola colored urine", "dark colored urine", "dark pee"],
+    "hematuria": ["bloody urine", "pink urine", "red urine", "blood in pee"],
+    "polyuria": ["frequent urination", "increased urination", "urinating often", "urinating a lot", "peeing often",
+                 "peeing a lot"],
+    "nocturia": ["peeing at night", "urination at night", "getting up at night to urinate", "getting up at night to pee"],
+    "polydipsia": ["thirsty", "extreme thirst"],
+    "urinary obstruction": ["weak urine stream", "weak stream", "slow urine stream", "trouble urinating",
+                            "difficulty urinating", "trouble peeing"],
+    "flank pain": ["pain in flank", "kidney pain"],
+
+    # The body as a whole, skin, joints and muscles
+    "fatigue": ["tired", "exhausted", "no energy", "low energy", "lack of energy", "worn out"],
+    "fever": ["high temperature"],
+    "night sweats": ["night sweating", "sweating at night"],
+    "weight loss": ["losing weight", "lost weight"],
+    "weight gain": ["gaining weight", "gained weight"],
+    "cold intolerance": ["cold all the time", "sensitive to cold"],
+    "heat intolerance": ["always hot", "sensitive to heat"],
+    "salt craving": ["craving salt", "crave salt"],
+    "joint pain": ["sore joints", "painful joints", "joint ache", "joints hurt", "joints ache", "pain in joints"],
+    "joint swelling": ["swollen joint", "swollen knuckle", "swollen knee", "swelling in joints"],
+    "morning stiffness": ["stiff in morning", "stiffness in morning"],
+    "muscle pain": ["body ache", "muscles hurt", "muscles ache", "achy muscles"],
+    "back pain": ["backache", "back ache", "back hurts", "sore back", "pain in back"],
+    "bone pain": ["aching bones", "bones ache", "bones hurt", "pain in bones"],
+    "widespread pain": ["pain all over", "hurts all over", "aching all over", "sore all over"],
+    "shoulder girdle pain": ["pain in both shoulders", "both shoulders hurt"],
+    "hip girdle pain": ["pain in both hips", "both hips hurt"],
+    "podagra": ["big toe pain", "pain in big toe", "swollen big toe", "painful big toe"],
+    "easy bruising": ["unexplained bruise", "bruises for no reason"],
+    "raynaud": ["fingers turn white", "fingers turning white", "white fingers"],
+    "dry eyes": ["eye dryness", "gritty eyes"],
+    "dry mouth": ["mouth dryness"],
+    "dry skin": ["skin dryness"],
+    "oral ulcers": ["sores in mouth", "sore in mouth", "ulcers in mouth"],
+    "genital ulcers": ["genital sore"],
+    "blistering skin": ["skin blister", "blisters on skin"],
+    "hyperpigmentation": ["skin darkening", "darkening of skin"],
+    "skin thickening": ["thick skin", "tight skin"],
+    "flushing": ["flushed face", "face flushing", "flushed skin"],
+    "pallor": ["pale skin", "paleness", "looking pale"],
+    "acne": ["pimple"],
+    "lymphadenopathy": ["swollen lymph glands"],
+    "cervical lymphadenopathy": ["lump in neck", "swollen glands in neck"],
+    "axillary lymphadenopathy": ["lump in armpit", "swollen glands in armpit"],
+    "exophthalmos": ["bulging eyes"],
+    "hoarseness": ["hoarse"],
+    "sore throat": ["throat pain", "throat hurts"],
+    "height loss": ["loss of height", "lost height", "getting shorter"],
+    "kyphosis": ["hunched back"],
+}
+for _finding, _ways in IN_EVERYDAY_WORDS.items():
+    # "Pain in left arm" is also "pain in my left arm" and "pain in the left arm"
+    _ways = [re.sub(r" (in|at|of|on|during) (?!one\b|both\b)", rf" \1 {_small}", _way) for _way in _ways for _small in ("", "my ", "the ")]
+    CLINICAL_SYNONYMS.setdefault(_finding, []).extend(way for way in dict.fromkeys(_ways) if way not in CLINICAL_SYNONYMS[_finding])
+
 # Each finding with the kinds of it. A kind that has other words above brings them along.
 KINDS_OF = {
     "heart failure": ["hfref", "hfpef"],
@@ -210,6 +368,7 @@ KINDS_OF = {
     "copd": ["emphysema", "chronic bronchitis"],
     "wheezing": ["bronchospasm"],
     "cough": ["chronic cough", "productive cough", "dry cough"],
+    "chest pain": ["chest pressure", "chest tightness", "chest discomfort"],
     "diabetes": ["type 2 diabetes"],
     "hyperglycemia": ["diabetes"],
     "hypothyroidism": ["hashimoto", "hashimotos"],
@@ -223,6 +382,8 @@ KINDS_OF = {
     "neuropathy": ["peripheral neuropathy"],
     "seizure": ["epilepsy"],
     "headache": ["migraine", "tension headache", "cluster headache"],
+    "dizziness": ["vertigo"],
+    "abdominal pain": ["epigastric pain", "right upper quadrant pain", "left lower quadrant pain"],
     "ibd": ["crohns", "ulcerative colitis"],
     "widespread pain": ["fibromyalgia"],
     "sepsis": ["septic shock"],
@@ -485,8 +646,10 @@ class AIMatcher:
         read it: by every name labs print for the test, and by its mark or the printed range.
         """
         text, lab = item.get("original") or item["text"], item.get("lab")
+        if "words" not in item:  # read once: a large record is asked for thousands of findings
+            item["words"] = words_in(text)
         for words in (pattern.lower().strip(), *self.resolve_synonyms(pattern)):
-            said = stated(text, words)
+            said = stated(text, words) if may_mention(item["words"], words) else ""
             result = _lab_result(words) if lab and not said else None
             if said or result and lab.find_lab(*result):
                 return said or text

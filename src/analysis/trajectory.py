@@ -20,6 +20,7 @@ from collections import Counter
 from datetime import date, timedelta
 from typing import Optional
 
+from src.analysis.flag_questions import day_text
 from src.standardization.record_categories import number_text
 
 logger = logging.getLogger("CIH-Trajectory")
@@ -265,7 +266,10 @@ class TrajectoryForecaster:
         trend_line = [{"date": day.isoformat(), "value": round(slope * (day - first_date).days + intercept, 4)}
                       for day in (first_date, end)]
 
-        when = f"between {first_date:%B %Y} and {last_date:%B %Y} ({n} results)."
+        first, last = f"{first_date:%B %Y}", f"{last_date:%B %Y}"
+        if first == last:
+            first, last = day_text(first_date), day_text(last_date)
+        when = f"between {first} and {last} ({n} results)."
         low, high = number_text(min(ys)), said(max(ys))
         ask = "Should we keep an eye on it, and how often should it be checked?"
         if item["unfit"]:
@@ -274,7 +278,7 @@ class TrajectoryForecaster:
         if direction == "stable":
             about = f"Hardly changed: {f'{low} to {high}' if min(ys) != max(ys) else high} {when}"
         elif direction == "varying":
-            about = f"Goes up and down between {low} and {high} ({n} results, {first_date:%B %Y} to {last_date:%B %Y})."
+            about = f"Goes up and down between {low} and {high} ({n} results, {first} to {last})."
             moved = moved if item["unfit"] else f"goes up and down between {low} and {high}"
         else:
             about = f"{direction.capitalize()} from {number_text(ys[0])} to {said(ys[-1])} {when} {_FIT[fit]}"

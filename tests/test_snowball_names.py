@@ -10,6 +10,7 @@ import pytest
 
 import src.analysis.ai_matcher as ai_matcher
 from src.analysis import deep_insights
+from src.analysis.ai_matcher import AIMatcher
 from src.analysis.snowball_engine import CONDITION_DB, SnowballEngine
 
 
@@ -272,3 +273,77 @@ def test_no_typical_finding_is_a_word_the_app_cannot_find():
     found = [(condition["label"], finding) for condition in CONDITION_DB.values() for finding in condition["expected"]
              if any(word in finding.lower() for word in vague) and finding.lower() not in allowed]
     assert found == []
+
+
+# ── What people write in the log ────────────────────────────
+
+@pytest.mark.parametrize("entry, finding", [
+    ("Sweating", "diaphoresis"), ("Cold sweat", "diaphoresis"), ("Fast heartbeat", "tachycardia"),
+    ("Pain in my left arm", "left arm pain"), ("Chest pain when breathing in", "pleuritic chest pain"),
+    ("Tight chest", "chest tightness"), ("Pressure: chest pressure at night", "chest pain"),
+    ("Short of breath climbing stairs", "exertional dyspnea"), ("Short of breath climbing stairs", "dyspnea"),
+    ("Shortness of breath when lying down", "orthopnea"), ("Swollen leg", "leg swelling"), ("Swelling in one leg", "unilateral edema"),
+    ("Pain in the calf", "calf pain"), ("Coughing up phlegm", "productive cough"), ("Stops breathing at night", "witnessed apneas"),
+    ("Wake up tired", "unrefreshing sleep"), ("Can't sleep", "insomnia"), ("Tired all the time", "fatigue"), ("No energy", "fatigue"),
+    ("Jaw pain when chewing", "jaw claudication"), ("Headache at the temples", "temporal headache"),
+    ("Headache on one side", "unilateral headache"), ("Throbbing headache", "pulsating headache"),
+    ("Sensitivity to light", "photophobia"), ("Blurry vision", "visual changes"), ("Seeing double", "diplopia"),
+    ("Dizzy spells", "dizziness"), ("Vertigo", "dizziness"), ("Loss of balance", "ataxia"), ("Muscle twitching", "fasciculations"),
+    ("Shaky hands", "tremor"), ("Numb feet", "numbness"), ("Weakness in my legs", "muscle weakness"),
+    ("Trouble focusing", "poor concentration"), ("Feeling down", "depressed mood"), ("Lost interest in things", "anhedonia"),
+    ("I want to die", "suicidal ideation"), ("Nervousness", "anxiety"),
+    ("Stomach ache", "abdominal pain"), ("Pain in the upper right belly", "right upper quadrant pain"),
+    ("Pain in my lower left belly", "left lower quadrant pain"), ("Upper belly pain", "epigastric pain"),
+    ("Upper belly pain", "abdominal pain"), ("Nauseous", "nausea"), ("Throwing up", "vomiting"),
+    ("Loose stools", "diarrhea"), ("Constipated", "constipation"), ("Bloated", "bloating"),
+    ("Food gets stuck", "dysphagia"), ("Blood in my poop", "rectal bleeding"), ("Yellow eyes", "jaundice"),
+    ("Change in bowel habits", "altered bowel habits"), ("Greasy stools", "steatorrhea"),
+    ("Frequent urination", "polyuria"), ("Peeing at night", "nocturia"), ("Always thirsty", "polydipsia"),
+    ("Weak urine stream", "urinary obstruction"), ("Pink urine", "hematuria"), ("Lost weight", "weight loss"),
+    ("Sweating at night", "night sweats"), ("Swollen knuckles", "joint swelling"), ("Stiff in the morning", "morning stiffness"),
+    ("Backache", "back pain"), ("Pain all over", "widespread pain"), ("Pain in both shoulders", "shoulder girdle pain"),
+    ("Swollen big toe", "podagra"), ("Fingers turn white in the cold", "Raynaud phenomenon"), ("Pale skin", "pallor"),
+    ("Sores in my mouth", "oral ulcers"), ("Bulging eyes", "exophthalmos"), ("Lump in my neck", "cervical lymphadenopathy"),
+])
+def test_everyday_words_count_as_the_finding(entry, finding):
+    assert AIMatcher().said({"text": entry}, finding), (entry, finding)
+
+
+@pytest.mark.parametrize("entry, finding", [
+    ("Restless legs", "restlessness"), ("Night sweats", "diaphoresis"), ("Sensitivity to sunlight", "photophobia"),
+    ("Weak urine stream", "weakness"), ("Pale stools", "pallor"), ("Bruise on my arm after a fall", "easy bruising"),
+    ("Pain in the side of my head", "flank pain"), ("Eyelid twitching", "fasciculations"), ("No stomach pain", "abdominal pain"),
+    ("Not dizzy", "dizziness"), ("Sore throat", "dysphagia"), ("Hot flashes", "flushing"), ("Swollen ankles", "joint swelling"),
+    ("Tremor", "resting tremor"), ("Cough", "productive cough"), ("Headache", "temporal headache"),
+])
+def test_everyday_words_that_mean_something_else_dont_count(entry, finding):
+    assert not AIMatcher().said({"text": entry}, finding), (entry, finding)
+
+
+def test_no_word_stands_for_two_findings():
+    from src.analysis.ai_matcher import CLINICAL_SYNONYMS
+
+    owner = {}
+    for finding, words in CLINICAL_SYNONYMS.items():
+        for word in (finding, *words):
+            assert owner.setdefault(word, finding) == finding, (word, owner[word], finding)
+
+
+@pytest.mark.parametrize("entries, cond_id", [
+    (("Chest pressure", "Pain in my left arm", "Sweating"), "coronary_artery_disease"),
+    (("Swollen leg", "Pain in the calf", "D-dimer"), "deep_vein_thrombosis"),
+    (("Headache at the temples", "Jaw pain when chewing", "Tender scalp"), "giant_cell_arteritis"),
+    (("Fast heartbeat", "Coughing up blood", "Chest pain when breathing in"), "pulmonary_embolism"),
+])
+def test_an_emergency_is_noticed_in_everyday_words(entries, cond_id):
+    timeline = {"symptoms": [symptom(name) for name in entries if name != "D-dimer"],
+                "labs": [{"name": "D-dimer", "value": 1900, "flag": "High", "test_date": "2026-12-01"}] if "D-dimer" in entries else []}
+    condition = ranked(**timeline)[cond_id]
+    assert condition["worth_asking"] and "911" in condition["right_away"]
+
+
+def test_everyday_complaints_in_everyday_words_name_no_condition():
+    tired = ("Tired all the time", "Stomach ache", "Loss of balance", "Blurry vision", "Fast heartbeat", "Sweating",
+             "Frequent urination", "Backache", "Dizzy spells", "Can't sleep", "Nauseous", "Loose stools", "Trouble focusing")
+    assert [cond_id for cond_id, condition in ranked(symptoms=[symptom(name) for name in tired]).items()
+            if condition["worth_asking"]] == []

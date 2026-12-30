@@ -295,3 +295,39 @@ def test_the_printout_names_ten_conditions_and_counts_the_rest(tmp_path):
     text = _printed(data, tmp_path)
     assert "Condition 9 —" in text and "Condition 10 —" not in text
     assert "2 more are in the app, under Differential Dx." in text
+
+
+# ── What can't wait for an appointment ──────────────────────
+
+STROKE = [symptom("Facial droop"), symptom("Slurred speech"), symptom("Weakness on one side")]
+CLOT = {"symptoms": [symptom("Leg swelling"), symptom("Calf pain")],
+        "labs": [{"name": "D-dimer", "value": 1900, "unit": "ng/mL", "flag": "High", "test_date": "2026-12-01"}]}
+
+
+@pytest.mark.parametrize("timeline, cond_id, words", [
+    ({"symptoms": STROKE}, "stroke", "Call 911"),
+    (CLOT, "deep_vein_thrombosis", "the same day"),
+    ({"symptoms": [symptom("Depressed mood"), symptom("Insomnia"), symptom("Loss of pleasure"),
+                   symptom("Suicidal thoughts")]}, "depression", "call or text 988"),
+])
+def test_an_emergency_is_no_question_for_the_next_visit(timeline, cond_id, words, tmp_path):
+    data, _ = deep_insights.compute_deep_insight({"clinical_timeline": timeline}, "snowball", force=True)
+    condition = next(condition for condition in data["ranked_conditions"] if condition["id"] == cond_id)
+    assert condition["worth_asking"] and words in condition["right_away"]
+    assert condition["right_away"] in _printed(data, tmp_path)
+
+
+def test_what_can_wait_says_nothing_about_911():
+    assert ranked(**SLEEP)["sleep_apnea"]["right_away"] == ""
+
+
+def test_every_sudden_illness_of_the_list_says_so():
+    from src.analysis.snowball_engine import RIGHT_AWAY
+    assert set(RIGHT_AWAY) <= set(CONDITION_DB)
+    now = {cond_id for cond_id, words in RIGHT_AWAY.items() if "Call 911." in words}
+    assert now == {"stroke", "coronary_artery_disease", "pulmonary_embolism", "aortic_dissection", "sepsis", "meningitis"}
+
+
+def test_the_page_shows_it_in_the_list_and_beside_the_question():
+    page = (ROOT / "src/ui/static/js/snowball.js").read_text()
+    assert page.count("right_away") >= 2

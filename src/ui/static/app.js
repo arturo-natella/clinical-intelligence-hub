@@ -1518,7 +1518,7 @@ var App = {
                 } else if (data.flags_outside_range > 0) {
                     urgencyMsg = "Results outside their range are not rated here. Ask your doctor what they mean.";
                 } else if (data.flags_count > 0) {
-                    urgencyMsg = "No urgent findings. Review the rest at your convenience.";
+                    urgencyMsg = "None of these is marked critical or high. That is no all-clear: ask your doctor what they mean.";
                 }
                 urgencyEl.textContent = urgencyMsg;
                 urgencyEl.style.display = urgencyMsg ? "block" : "none";

@@ -123,9 +123,13 @@ def taken_on(medicine: dict, day) -> bool:
     return medicine["taken"]
 
 
+def is_inr(test: str) -> bool:
+    return bool(_INR.search(str(test or "").lower()))
+
+
 def dosed_by_inr(test: str, day, medicines) -> str:
     """The medicine taken on that day whose dose the test decides, when the test is an INR."""
-    if not _INR.search(str(test or "").lower()):
+    if not is_inr(test):
         return ""
     return next((medicine["name"] for medicine in medicines if taken_on(medicine, day)
                  and _DOSED_BY_INR.search(" ".join([medicine["name"].lower(), *medicine["known_as"]]))), "")

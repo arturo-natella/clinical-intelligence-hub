@@ -1396,9 +1396,9 @@ ENOUGH_FINDINGS = 3
 # So many people have these, for so many reasons, that they point at nothing by themselves.
 EVERYDAY = {meaning(finding) for finding in (
     "fatigue", "weakness", "muscle weakness", "fever", "weight gain", "weight loss", "weight change",
-    "headache", "migraine", "nausea with headache", "dizziness", "lightheadedness",
+    "headache", "migraine", "nausea with headache", "dizziness", "lightheadedness", "ataxia", "visual disturbance",
     "back pain", "joint pain", "arthralgia", "muscle pain", "myalgia", "muscle tension", "chronic pain",
-    "numbness", "tingling", "cough", "sore throat", "dyspnea", "palpitations",
+    "numbness", "tingling", "cough", "sore throat", "dyspnea", "palpitations", "tachycardia", "diaphoresis", "polyuria",
     "abdominal pain", "nausea", "vomiting", "heartburn", "bloating", "diarrhea", "constipation",
     "insomnia", "sleep disturbance", "decreased sleep", "restlessness", "brain fog",
     "difficulty concentrating", "poor concentration", "anxiety", "depression",
@@ -1406,6 +1406,20 @@ EVERYDAY = {meaning(finding) for finding in (
     "hypertension", "obesity", "diabetes", "hyperglycemia", "glucose elevated", "hyperlipidemia",
     "CRP elevated", "ESR elevated", "WBC elevated", "recurrent infections",
 )}
+
+# Conditions whose findings can be an emergency: "ask at your next visit" would be the wrong advice.
+# CDC on stroke, heart attack, sepsis and meningitis, MedlinePlus on pulmonary embolism and aortic
+# dissection: 911. NHLBI on deep vein thrombosis, NHS on giant cell arteritis: a doctor at once. SAMHSA: 988.
+_NEW = "If any of this is new or came on suddenly, don't wait for an appointment. "
+RIGHT_AWAY = {
+    **dict.fromkeys(("stroke", "coronary_artery_disease", "pulmonary_embolism", "aortic_dissection", "sepsis",
+                     "meningitis"), _NEW + "Call 911."),
+    **dict.fromkeys(("deep_vein_thrombosis", "giant_cell_arteritis", "guillain_barre", "ttp", "epilepsy",
+                     "hemolytic_uremic_syndrome", "endocarditis", "pericarditis", "pancreatitis", "cholecystitis",
+                     "diverticulitis", "pneumonia"), _NEW + "Call a doctor the same day, or 911 if it is severe."),
+    **dict.fromkeys(("depression", "bipolar_disorder"),
+                    "If you think about harming yourself, call or text 988 now, at any hour."),
+}
 
 # A diagnosis with one of these names, or with a word of ai_matcher's list for the condition,
 # leaves nothing to ask: the records know the condition, a kind of it, or what it comes from.
@@ -1699,16 +1713,19 @@ class SnowballEngine:
         return list(found.values())
 
     @staticmethod
-    def _separate(evidence: list, signs: set) -> set:
+    def _separate(evidence: list, signs: list) -> set:
         """The signs that are found when every entry may stand for one of them only.
 
         "Fatigue" and "Chronic fatigue" are two entries for one sign, and "Type 2 diabetes
-        with neuropathy" is one entry for two: both count as one finding.
+        with neuropathy" is one entry for two: both count as one finding. Where an entry fits two,
+        the first of the list counts, so that the same records always give the same sentence.
         """
-        taken = {}
+        taken, meant = {}, [{meaning(sign) for sign in entry["signs"]} for entry in evidence]
 
         def place(number, tried):
-            for sign in {meaning(sign) for sign in evidence[number]["signs"]} & signs - tried:
+            for sign in signs:
+                if sign not in meant[number] or sign in tried:
+                    continue
                 tried.add(sign)
                 if sign not in taken or place(taken[sign], tried):
                     taken[sign] = number
@@ -1779,7 +1796,7 @@ class SnowballEngine:
         for pattern in expected:
             if not self._only_a_name(pattern, names) and not pattern.startswith("age "):
                 signs.setdefault(meaning(pattern), pattern)
-        found = self._separate(evidence, set(signs))
+        found = self._separate(evidence, list(signs))
         stated_signs = {meaning(pattern) for pattern in matched}
         unlikely = cond.get("rules_out", [])
         against = []
@@ -1821,6 +1838,7 @@ class SnowballEngine:
             shown = list(dict.fromkeys(logged.get(sense, pattern) for sense, pattern in signs.items() if sense in found))
             result["question"] = (
                 f"My records show {_listed(shown)}. Is {cond['label']} worth checking?")
+            result["right_away"] = RIGHT_AWAY.get(cond_id, "")
         return result
 
     def _weight(self, cond_id, cond, evidence, matched, against) -> float:

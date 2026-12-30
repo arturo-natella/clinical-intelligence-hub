@@ -125,6 +125,14 @@ def test_a_line_goes_no_farther_ahead_than_the_results_reach_back():
     assert falling["projection_6mo"]["value"] > 0 and falling["projection_12mo"] is None
 
 
+def test_results_of_one_month_are_named_by_their_days():
+    """"Falling from 240 to 60 mg/L between December 2026 and December 2026"."""
+    (found,) = TrajectoryForecaster().analyze({"clinical_timeline": {"labs": [
+        {"name": "CRP", "value": value, "unit": "mg/L", "test_date": day}
+        for value, day in ((240, "2026-12-01"), (130, "2026-12-03"), (60, "2026-12-06"))]}})["trajectories"]
+    assert "between December 1, 2026 and December 6, 2026 (3 results)" in found["about"]
+
+
 def test_a_newest_result_that_went_the_other_way_is_named():
     """An HbA1c of 9.4, 9.1, 8.5, 7.8 and then 8.2 was "falling", and nothing said that it had just risen."""
     turned = trend(*results("HbA1c", (9.4, 9.1, 8.5, 7.8, 8.2), "%", 4, 5.6))

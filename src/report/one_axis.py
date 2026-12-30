@@ -111,6 +111,13 @@ def _full(day) -> str:
     return f"{day:%b} {day.day}, {day.year}"
 
 
+def _both(first, last) -> tuple:
+    """The months of two results, or their days when both are of one month."""
+    if (first.year, first.month) == (last.year, last.month):
+        return _full(first), _full(last)
+    return f"{first:%b %Y}", f"{last:%b %Y}"
+
+
 def _when(day) -> str:
     """A medicine's day, no more exact than the records may have given it."""
     return _month(day) if day.day == 1 else _full(day)
@@ -600,7 +607,7 @@ def _around(item, i, medicines, symptoms, events, readings) -> dict:
         if that:
             before = item["points"][i - 1]
             question = (f"My {item['name']} went from {number_text(before[1])} to {number_text(value)}{unit} between "
-                        f"{before[0]:%b %Y} and {day:%b %Y}. {that}. Could any of this have to do with it?")
+                        f"{' and '.join(_both(before[0], day))}. {that}. Could any of this have to do with it?")
     return {"title": f"Before the result of {_full(day)}: {number_text(value)}{unit}", "days": window, "question": question,
             "steady": f"Taken all this time: {', '.join(_few(steady))}" if steady else "",
             "groups": [{"title": title, "lines": lines[:8], "more": len(lines[8:])} for title, lines in (
@@ -625,7 +632,7 @@ def _lab_words(item, mine) -> list:
     points, unit = item["points"], _unit(item)
     (start, first, _), (end, last, outside) = points[0], points[-1]
     moved = "stayed at" if first == last else f"{'fell' if last < first else 'rose'} from {number_text(first)} to"
-    lab = [f"{item['name']} {moved} {number_text(last)}{unit} between {start:%b %Y} and {end:%b %Y}." if end > start
+    lab = [f"{item['name']} {moved} {number_text(last)}{unit} between {' and '.join(_both(start, end))}." if end > start
            else f"{item['name']} was {number_text(last)}{unit} on {_full(end)}."]
     if item["range"]:
         lab.append(f"The newest result is {_side(item, last) or 'inside'} the range ({item['range']}).")
@@ -634,7 +641,8 @@ def _lab_words(item, mine) -> list:
     for (since, before, _), (until, after, _) in reversed(list(zip(points, points[1:]))):
         between = [short for day, _, short in turns if since < day <= until]
         if between and len(lab) < 5 + len(item["notes"]):
-            lab.append(f"From {number_text(before)} ({since:%b %Y}) to {number_text(after)} ({until:%b %Y}), "
+            since, until = _both(since, until)
+            lab.append(f"From {number_text(before)} ({since}) to {number_text(after)} ({until}), "
                        f"with this in between: {', '.join(between)}.")
     return lab
 

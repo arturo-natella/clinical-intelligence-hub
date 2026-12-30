@@ -38,7 +38,9 @@ BASE_DIR = Path(__file__).resolve().parent.parent.parent
 if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
 
-from src.analysis.flag_questions import gaps_by_test, lab_flags, question_for_flag, question_for_gap
+from src.analysis.flag_questions import (
+    OUTSIDE, OWN_GOAL, gaps_by_test, lab_flags, question_for_flag, question_for_gap,
+)
 from src.models import is_negated_status
 from src.standardization.record_categories import (
     is_flagged,
@@ -2794,7 +2796,7 @@ def get_dashboard():
     # Flags: the same ones the Flags page lists, so that both say one number. A result
     # that is only outside its range has no severity and is counted on its own.
     flags = _all_flags()
-    outside_range = [f for f in flags if f.get("severity_label") == "Outside range"]
+    outside_range = [f for f in flags if f.get("severity_label") in (OUTSIDE, OWN_GOAL)]
     severity_counts = _count_severities(f for f in flags if f not in outside_range)
     flags_list = [{"title": f.get("title") or f.get("flag") or "—",
                    "severity": (f.get("severity") or "low").lower(),

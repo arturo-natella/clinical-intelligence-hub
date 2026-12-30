@@ -12,6 +12,7 @@ goes through stated(), which also reads "no", "denies" and "mother had".
 
 import re
 import unicodedata
+from functools import lru_cache
 
 from src.analysis.diagnostic_engine.evidence_match import Evidence
 
@@ -43,6 +44,21 @@ def _token_matches(found: str, wanted: str) -> bool:
     if found == wanted:
         return True
     return len(wanted) >= 4 and found in (wanted + "s", wanted + "es")
+
+
+def words_in(text: str) -> frozenset:
+    return frozenset(_tokens(text))
+
+
+@lru_cache(maxsize=None)
+def _begins_with(phrase: str) -> tuple:
+    first, *more = _tokens(phrase) or ("",)
+    return (first,) if more or len(first) < 4 else (first, first + "s", first + "es")
+
+
+def may_mention(words: frozenset, phrase: str) -> bool:
+    """False when the phrase's first word is not among a text's words. Spares a look at every sentence."""
+    return any(first in words for first in _begins_with(phrase))
 
 
 def mentions(text: str, phrase: str) -> bool:

@@ -792,7 +792,7 @@ class SymptomAnalytics:
             max_date = max(dates)
             center_date = min_date + (max_date - min_date) / 2
 
-            body_systems = list(set(e["body_system"] for e in episodes_in_cluster))
+            body_systems = list(dict.fromkeys(e["body_system"] for e in episodes_in_cluster))
 
             # Determine attribution status
             attributed_count = sum(1 for e in episodes_in_cluster if e["linked_medication"])

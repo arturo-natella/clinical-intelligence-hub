@@ -93,6 +93,74 @@ def test_only_the_newest_result_counts_and_nothing_is_listed_twice():
     assert len(lab_flags({"labs": ldl}, [{"title": "Watch LDL 118", "category": "Monitoring Gap"}])) == 1
 
 
+# ── The INR of somebody who takes warfarin ────────────────
+
+def _inr(value, flag="High", **more):
+    return _lab("INR", value, "", flag, reference_low=0.9, reference_high=1.1, test_date="2026-11-01", **more)
+
+
+def _takes(name, **more):
+    return {"name": name, "dosage": "5 mg", "status": "active", "start_date": "2024-01-10", **more}
+
+
+@pytest.mark.parametrize("value, flag, where, label", [
+    (2.6, "High", "within", "Has its own goal"),
+    (4.9, "High", "above", "Outside range"),
+    (1.4, "High", "below", "Outside range"),  # high for the lab, too low for warfarin
+    (1.0, "Normal", "below", "Outside range"),
+    (7.2, "Critical high", "above", "Marked critical"),
+])
+def test_the_inr_on_warfarin_is_measured_by_its_own_goal(value, flag, where, label):
+    (found,) = lab_flags({"labs": [_inr(value, flag)], "medications": [_takes("Warfarin")]}, [])
+    assert found["title"] == f"INR {value:g} with Warfarin"
+    assert f"The usual goal with Warfarin is 2 to 3, with some heart valves up to 3.5: the newest result is {where} that." \
+        in found["description"]
+    assert "The lab's range (0.9 to 1.1) is for people who don't take it." in found["description"]
+    assert found["severity_label"] == label
+    assert found["question_for_doctor"] == (
+        f"My INR was {value:g} on November 1, 2026. Is that where it should be for me with Warfarin?")
+
+
+def test_the_brand_name_counts_and_the_analysis_own_finding_asks_the_same():
+    timeline = {"labs": [_inr(2.6)], "medications": [_takes("Coumadin")]}
+    flag = {"title": "Elevated INR", "category": "Lab Finding", "severity": "moderate"}
+    assert question_for_flag(flag, timeline).endswith("Is that where it should be for me with Coumadin?")
+
+
+@pytest.mark.parametrize("medicines", [
+    [], [_takes("Apixaban")], [_takes("Warfarin", status="discontinued", end_date="2025-03-01")]])
+def test_without_warfarin_the_labs_range_counts(medicines):
+    (found,) = lab_flags({"labs": [_inr(2.6)], "medications": medicines}, [])
+    assert found["title"] == "INR above the reference range" and found["severity_label"] == "Outside range"
+    assert lab_flags({"labs": [_inr(1.0, "Normal")], "medications": medicines}, []) == []
+
+
+def test_the_printout_says_what_the_newest_inr_means_with_warfarin(tmp_path):
+    from docx import Document
+
+    from src.models import PatientProfile
+    from src.report.builder import ReportBuilder
+
+    source = {"provenance": {"source_file": "invented.pdf", "source_page": 1}}
+    labs = [{**_inr(2.6), "test_date": "2026-10-01", **source}, {**_inr(1.0, "Normal"), **source}]
+    profile = PatientProfile.model_validate({"clinical_timeline": {
+        "labs": labs, "medications": [{**_takes("Warfarin"), **source}]}})
+    ReportBuilder().generate(profile, tmp_path / "report.docx")
+    text = [paragraph.text for paragraph in Document(str(tmp_path / "report.docx")).paragraphs]
+    start = next(i for i, line in enumerate(text) if line.startswith("INR: 2.6 [High]"))
+    assert any("the newest result is below that. The lab's range" in line for line in text[start:start + 4])
+
+
+def test_the_dashboard_counts_the_inr_as_unrated(sample):
+    client, profile = sample
+    before = client.get("/api/dashboard").get_json()
+    profile["clinical_timeline"]["labs"].append(_inr(2.6))
+    profile["clinical_timeline"]["medications"].append(_takes("Warfarin"))
+    after = client.get("/api/dashboard").get_json()
+    assert after["flags_outside_range"] == before["flags_outside_range"] + 1
+    assert after["flags_by_severity"] == before["flags_by_severity"]
+
+
 # ── Missing tests ─────────────────────────────────────────
 
 def _gaps(labs, *conditions):

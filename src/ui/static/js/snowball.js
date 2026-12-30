@@ -206,6 +206,7 @@ var SnowballDx = {
         ask.appendChild(mapPart('strong', '', 'Ask your doctor: '));
         ask.appendChild(document.createTextNode(c.question));
         card.appendChild(ask);
+        if (c.right_away) card.appendChild(mapPart('p', 'snowball-right-away', c.right_away));
 
         panel.appendChild(card);
         panel.scrollTop = 0;
@@ -260,6 +261,7 @@ var SnowballDx = {
                 + c.evidence.map(function(entry) { return entry.text; }).join('; '));
             box.style.display = 'none';
             item.appendChild(box);
+            if (c.right_away) item.appendChild(mapPart('div', 'snowball-right-away', c.right_away));
             why.onclick = function(e) {
                 e.stopPropagation();
                 var closed = box.style.display === 'none';

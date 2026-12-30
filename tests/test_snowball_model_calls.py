@@ -132,13 +132,13 @@ def test_synonym_batch_holds_unknown_terms_of_matched_conditions(demo_profile, m
 
 
 def test_model_synonym_counts_toward_a_matched_condition(monkeypatch):
-    """"Constipation" is not in the synonym table; the model's synonym for it
+    """"Myxedema" is not in the synonym table; the model's synonym for it
     must still match the record, as the per-term lookup did."""
     monkeypatch.setattr(
         ai_matcher,
         "call_local_text_model",
         lambda *a, **k: (
-            '{"terms": [{"term": "constipation", "synonyms": ["infrequent bowel movements"]}]}'
+            '{"terms": [{"term": "myxedema", "synonyms": ["puffy face"]}]}'
         ),
     )
     monkeypatch.setattr(
@@ -149,11 +149,11 @@ def test_model_synonym_counts_toward_a_matched_condition(monkeypatch):
 
     result = engine.analyze({"findings": [
         {"text": "Cold intolerance"},
-        {"text": "Infrequent bowel movements"},
+        {"text": "Puffy face"},
     ]})
 
     [hypothyroidism] = result["ranked_conditions"]
-    assert "constipation" in hypothyroidism["matched"]
+    assert "myxedema" in hypothyroidism["matched"]
 
 
 def test_capped_batch_takes_the_strongest_candidate_first(monkeypatch):
@@ -184,8 +184,8 @@ def test_capped_batch_takes_the_strongest_candidate_first(monkeypatch):
     ]})
 
     # Hypothyroidism leads, with the missing findings the table can't
-    # resolve ("hypothyroidism" and "fatigue" are in it).
-    assert sent == ["weight gain", "constipation", "dry skin"]
+    # resolve ("fatigue", "weight gain" and "dry skin" are in it).
+    assert sent == ["myxedema", "goiter", "tsh normal"]
 
 
 def test_expand_terms_skips_terms_the_table_covers(monkeypatch):
