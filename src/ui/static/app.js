@@ -1992,7 +1992,7 @@ var App = {
     _buildSparkline: function(history, latest) {
         var nums = [];
         for (var i = history.length - 1; i >= 0; i--) {
-            if (latest && !LabResults.sameUnit(history[i], latest)) continue;
+            if (!LabResults.resultDay(history[i]) || latest && !LabResults.sameUnit(history[i], latest)) continue;
             var n = App._numericLabValue(history[i]);
             if (n != null) nums.push(n);
         }
@@ -3620,10 +3620,7 @@ var App = {
         // Section: Flagged Labs
         var labs = data.flagged_labs || [];
         if (labs.length > 0) {
-            container.appendChild(
-                self._vpTable("Flagged Lab Results", ["Test", "Value", "Flag", "Since last time", "Date"],
-                    labs.map(function(l) { return [l.name, l.result || LabResults.resultText(l, true), App._normalizedFlagLabel(l.flag), l.trend, formatDate(l.test_date)]; }))
-            );
+            container.appendChild(self._vpLabs(labs));
         }
 
         // Section: Medications
@@ -3698,23 +3695,35 @@ var App = {
         return card;
     },
 
-    _vpMeds: function(meds) {
-        var card = this._vpTable("Current Medications", ["Medication", "Dosage", "Frequency", "For"],
-            meds.map(function(m) { return [m.name, m.dosage, m.frequency, m.reason]; }));
-        // A warning comes with each of its medicines: say it once, with both names as the Word file has them.
-        // The list may write one of them differently ("Metoprolol Succinate" for "Metoprolol").
-        var warnings = new Map();
-        meds.forEach(function(m) {
-            (m.interactions || []).forEach(function(ix) {
-                if (ix.description) warnings.set(ix.drugs + ": " + ix.description, true);
-            });
-        });
-        warnings.forEach(function(_, text) {
+    _vpLabs: function(labs) {
+        var card = this._vpTable("Flagged Lab Results", ["Test", "Value", "Flag", "Since last time", "Date"],
+            labs.map(function(l) { return [l.name, l.result || LabResults.resultText(l, true), App._normalizedFlagLabel(l.flag), l.trend, formatDate(l.test_date)]; }));
+        this._vpWarnings(card, labs.map(function(l) { return l.note; }));
+        return card;
+    },
+
+    // Each one once, whatever number of rows it belongs to
+    _vpWarnings: function(card, texts) {
+        new Set(texts.filter(Boolean)).forEach(function(text) {
             var w = document.createElement("div");
             w.className = "visit-prep-warning";
             w.textContent = "\u26a0 " + text;
             card.appendChild(w);
         });
+    },
+
+    _vpMeds: function(meds) {
+        var card = this._vpTable("Current Medications", ["Medication", "Dosage", "Frequency", "For"],
+            meds.map(function(m) { return [m.name, m.dosage, m.frequency, m.reason]; }));
+        // A warning comes with each of its medicines: say it once, with both names as the Word file has them.
+        // The list may write one of them differently ("Metoprolol Succinate" for "Metoprolol").
+        var warnings = [];
+        meds.forEach(function(m) {
+            (m.interactions || []).forEach(function(ix) {
+                if (ix.description) warnings.push(ix.drugs + ": " + ix.description);
+            });
+        });
+        this._vpWarnings(card, warnings);
         return card;
     },
 

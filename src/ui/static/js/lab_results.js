@@ -347,10 +347,10 @@ var LabResults = {
         return LabResults.unitKey(a) === LabResults.unitKey(b);
     },
 
-    // Two results a trend can compare: plain numbers, one unit, two days.
+    // Two results a trend can compare: plain numbers, one unit, two known days.
     comparable: function(a, b) {
         return !!a && !!b && LabResults.trendNumber(a) != null && LabResults.trendNumber(b) != null
-            && LabResults.sameUnit(a, b) && !!a.test_date && !!b.test_date && a.test_date !== b.test_date;
+            && LabResults.sameUnit(a, b) && !!LabResults.resultDay(a) && !!LabResults.resultDay(b) && a.test_date !== b.test_date;
     },
 
     // A missing flag is never shown as "Normal": the record did not say so.

@@ -331,6 +331,8 @@ class MissingNegativeDetector:
             except (ValueError, TypeError):
                 continue
 
+            if test_date > date.today():  # misread: it can't have been done
+                continue
             if name not in history or test_date > history[name]:
                 history[name] = test_date
 

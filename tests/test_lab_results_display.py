@@ -261,8 +261,8 @@ def test_visit_prep_flags_the_measured_result_not_a_newer_listing():
             value_text="Specimen hemolyzed - test not performed"),
     ]})
     assert [(f["name"], f["result"], f["flag"], f["test_date"]) for f in flagged] == [
-        ("Urine protein", "2+", "high", "2000-01-02"),
-        ("Potassium", "5.9 mmol/L", "high", "2000-01-02"),
+        ("Urine protein", "2+", "High", "2000-01-02"),
+        ("Potassium", "5.9 mmol/L", "High", "2000-01-02"),
     ]
 
 
@@ -774,7 +774,7 @@ def test_on_the_same_day_a_measured_result_outranks_a_listed_one():
     labs = [_a1c("2026-10-01", source_procedure={"outcome": "9.4 percent"}),
             _a1c("2026-10-01", **FLAGGED_A1C)]
     flagged = VisitPrepGenerator()._flagged_labs({"labs": labs})
-    assert [(f["result"], f["flag"]) for f in flagged] == [("9.4 %", "high")]
+    assert [(f["result"], f["flag"]) for f in flagged] == [("9.4 %", "High")]
     assert [item["value"] for item in _current_flagged_labs(labs, limit=5)] == [9.4]
     assert [item["value"] for item in _get_latest_labs(labs)] == [9.4]
     assert _js_latest(labs)["value"] == 9.4

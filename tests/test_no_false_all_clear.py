@@ -10,6 +10,7 @@ import docx
 import pytest
 
 from src.analysis.biomarker_cascades import BiomarkerCascadeEngine
+from src.analysis.flag_questions import CRITICAL as CALL_TODAY
 from src.analysis.interaction_timeline import InteractionTimelineAnalyzer
 from src.analysis.visit_prep import VisitPrepGenerator
 from src.models import PatientProfile
@@ -152,7 +153,7 @@ def test_before_and_now_says_so_too():
     lisinopril = {"name": "Lisinopril 10mg", "start_date": "2026-05-01", "status": "active"}
     row = before_and_now([lisinopril], [*POTASSIUM, CRITICAL])
     text = next(test["text"] for test in row["tests"] if test["name"] == "Potassium")
-    assert text == f"4.3 mmol/L (Apr 1, 2026) before, in between 4.2. {SAID}"
+    assert text == f"4.3 mmol/L (Apr 1, 2026) before, in between 4.2. {SAID} {CALL_TODAY}"
     assert row["question"] == ("My Potassium was >8.0 mmol/L (Dec 15, 2026), marked Critical High in the records. "
                                "Is that where we want it with Lisinopril 10mg?")
 

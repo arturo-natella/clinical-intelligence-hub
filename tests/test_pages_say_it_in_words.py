@@ -88,7 +88,7 @@ def test_a_warning_about_two_medicines_names_both(sample):
     shown = app_module._profile_data
     medicines = VisitPrepGenerator()._medication_review(shown["clinical_timeline"], shown["analysis"])
     script = (STATIC / "app.js").read_text(encoding="utf-8")
-    script = script[script.index("_vpMeds: function"):script.index("_vpQuestions: function")]
+    script = script[script.index("_vpWarnings: function"):script.index("_vpQuestions: function")]
     answer = subprocess.run(["node", "-e", f"""
         const document = {{createElement: () => ({{}})}};
         const page = {{_vpTable: () => ({{shown: [], appendChild(node) {{ this.shown.push(node.textContent); }}}}), {script}}};

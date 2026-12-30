@@ -20,7 +20,7 @@ from datetime import datetime, date, timedelta
 from pathlib import Path
 from typing import Optional
 
-from src.analysis.flag_questions import gaps_by_test, lab_flags, question_for_flag, question_for_gap, unmarked_outside
+from src.analysis.flag_questions import CRITICAL, gaps_by_test, lab_flags, question_for_flag, question_for_gap, unmarked_outside
 from src.analysis.interaction_timeline import medicine_pairs, question_for_pair
 from src.analysis.symptom_analytics import STRENGTHS, claim_ratings, part_of_day, standout, strength_over_time
 from src.local_llm import call_local_text_model
@@ -29,8 +29,11 @@ from src.standardization.record_categories import (
     lab_flag,
     lab_result_text,
     lab_test_key,
+    mark_text,
+    marked_critical,
     newest_results,
     plain_number,
+    result_day,
     unit_key,
 )
 
@@ -150,12 +153,12 @@ class VisitPrepGenerator:
             latest = entries[0]
             outside = unmarked.get(lab_test_key(latest))
             if outside or is_flagged(lab_flag(latest)):
-                # Unknown unless two plain numbers in one unit, from two days, compare.
+                # Unknown unless two plain numbers in one unit, from two known days, compare.
                 trend = "—"
                 previous = entries[1] if len(entries) >= 2 else {}
                 v1, v2 = plain_number(latest), plain_number(previous)
                 if (v1 is not None and v2 is not None and unit_key(latest) == unit_key(previous)
-                        and latest.get("test_date") != previous.get("test_date")):
+                        and result_day(latest) != result_day(previous) != ""):
                     trend = "↑" if v1 > v2 * 1.05 else "↓" if v1 < v2 * 0.95 else "→"
 
                 flagged.append({
@@ -163,7 +166,8 @@ class VisitPrepGenerator:
                     "value": latest.get("value"),
                     "unit": latest.get("unit") or "",
                     "result": lab_result_text(latest),
-                    "flag": f"{outside['side']} {outside['of']}, not marked" if outside else lab_flag(latest).lower(),
+                    "flag": f"{outside['side']} {outside['of']}, not marked" if outside else mark_text(latest),
+                    "note": CRITICAL if marked_critical(latest) else "",
                     "reference_range": latest.get("reference_range", ""),
                     "test_date": latest.get("test_date"),
                     "trend": trend,
@@ -461,9 +465,11 @@ class VisitPrepGenerator:
                 row = table.add_row().cells
                 row[0].text = lab.get("name", "")
                 row[1].text = lab.get("result") or lab_result_text(lab)
-                row[2].text = {"h": "High", "l": "Low"}.get(lab.get("flag", ""), lab.get("flag", ""))
+                row[2].text = lab.get("flag", "")
                 row[3].text = lab.get("trend") or "—"
                 row[4].text = lab.get("test_date", "") or "—"
+            for note in dict.fromkeys(lab["note"] for lab in flagged if lab.get("note")):
+                doc.add_paragraph().add_run(f"⚠ {note}").bold = True
 
         # Section 3b: labs, medicines and symptoms on one page, then every test's course on the next
         timeline = sections.get("timeline") or {}

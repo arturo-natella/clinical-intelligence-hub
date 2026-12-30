@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Optional
 
 from src.analysis.flag_questions import (
-    TYPICAL, outside_words, own_goal, question_for_flag, range_text, unmarked_outside,
+    CRITICAL, TYPICAL, outside_words, own_goal, question_for_flag, range_text, unmarked_outside,
 )
 from src.models import (
     AlertSeverity,
@@ -45,10 +45,13 @@ from src.standardization.record_categories import (
     lab_result_text,
     lab_result_token,
     lab_test_key,
+    mark_text,
+    marked_critical,
     newest_results,
     number_text,
     plain_number,
     procedure_outcome,
+    result_day,
     unit_key,
 )
 
@@ -420,11 +423,12 @@ class ReportBuilder:
 
         if flagged_labs:
             self._doc.add_heading("Flagged Results", level=2)
+            flagged_labs.sort(key=lambda pair: not marked_critical(pair[1][0]))
             typical = False
             for flagged, resulted in flagged_labs:
                 p = self._doc.add_paragraph()
                 p.add_run(f"{flagged.name}: ").bold = True
-                p.add_run(f"{lab_result_text(flagged)} [{lab_flag(flagged)}] on {self._lab_date(flagged)}")
+                p.add_run(f"{lab_result_text(flagged)} [{mark_text(flagged)}] on {self._lab_date(flagged)}")
                 reference = range_text(flagged.model_dump(mode="json"))
                 if reference:
                     whose = "Typical range" if is_typical_range(flagged.model_dump()) else "Reference"
@@ -433,6 +437,8 @@ class ReportBuilder:
                 p.add_run(f"  [{self._format_provenance(flagged.provenance)}]")
 
                 latest = resulted[0]
+                if marked_critical(latest):
+                    self._doc.add_paragraph().add_run(f"    {CRITICAL}").bold = True
                 if latest is not flagged:
                     label = self._flag_label(latest, beside)
                     self._doc.add_paragraph(
@@ -540,13 +546,13 @@ class ReportBuilder:
 
     @staticmethod
     def _flag_label(lab, beside) -> str:
-        """The flag as recorded, or what stands beside the result, like "Above typical range"; 'Not flagged' only
+        """The record's flag in words, or what stands beside the result, like "Above typical range"; 'Not flagged' only
         for the entry's own result.
 
         An outcome copied from a procedure list never carried a flag, so no
         claim is made about one.
         """
-        return (lab_flag(lab) or beside.get(id(lab))
+        return (mark_text(lab) or beside.get(id(lab))
                 or ("Not flagged" if lab_has_result(lab, include_outcome=False) else ""))
 
     @staticmethod
@@ -570,7 +576,7 @@ class ReportBuilder:
         A direction is stated only when both ends are plain numbers in one
         unit, and neither end's day holds another value that could be that end.
         """
-        dated = [lab for lab in resulted if lab.test_date]
+        dated = [lab for lab in resulted if result_day(lab)]
         if len(dated) < 2 or dated[0] is not resulted[0]:
             return ""
         latest, first = dated[0], dated[-1]

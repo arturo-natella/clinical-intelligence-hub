@@ -11,7 +11,8 @@ import subprocess
 
 import pytest
 
-from src.analysis.flag_questions import lab_flags, question_for_flag
+from src.analysis.flag_questions import CRITICAL, lab_flags, question_for_flag
+from src.analysis.missing_negatives import MissingNegativeDetector
 from src.analysis.visit_prep import VisitPrepGenerator
 from src.report.lab_charts import series
 from src.standardization.record_categories import against, marked_critical
@@ -133,8 +134,7 @@ HEMOGLOBIN = read_from_a_page("Hemoglobin", 6.5, "2026-12-01", "g/dL", "LL")
 @pytest.mark.parametrize("lab, known, listed", [
     (HEMOGLOBIN, finding("Hemoglobin A1c above goal", "high", "Hemoglobin A1c 8.2 %"), True),
     (HEMOGLOBIN, finding("Hemoglobin A1c at 6.5 %", "high"), True),                             # the same number by chance
-    (HEMOGLOBIN, finding("Hemoglobin 6.5 g/dL, far below the range", "critical"), False),
-    (HEMOGLOBIN, finding("Hemoglobin slightly low at 6.5 g/dL", "low"), True),                  # not taken as seriously
+    (HEMOGLOBIN, finding("Hemoglobin 6.5 g/dL, far below the range", "critical"), True),        # it doesn't say to call today
     (potassium(7.5, mark="HH"), finding("Potassium slightly low in 2019", "low", "Potassium 3.3 mmol/L"), True),
     (potassium(7.5), finding("Potassium slightly low in 2019", "low", "Potassium 3.3 mmol/L"), True),
     (potassium(7.5), finding("Potassium at 7.5 mmol/L", "high"), False),
@@ -293,6 +293,71 @@ def test_what_the_analysis_asks_about_isnt_asked_twice():
     high = read_from_a_page("BUN", 22, "2026-12-01", "mg/dL", "H")
     written = {**finding("BUN at 22 mg/dL", "high"), "question_for_doctor": "Am I drinking enough?"}
     assert asked([high], {"flags": [written]}) == ["Am I drinking enough?"]
+
+
+# ── A critical result can't wait for the next visit ───────
+
+def test_a_critical_result_says_to_call_today_wherever_it_stands(tmp_path):
+    bun = read_from_a_page("BUN", 22, "2026-12-01", "mg/dL", "H")
+    labs = [bun, potassium(4.0, "2025-12-01"), *(potassium(value, day) for value, day in EARLIER), potassium(7.5, mark="HH")]
+    said = everything_said(labs, LISINOPRIL)
+    assert [CRITICAL in flag["description"] for flag in said["flags"]] == [False, True]
+    assert CRITICAL in said["chart"]["cards"][0]["summary"]["lab"] and CRITICAL in said["trends"]["trajectories"][0]["about"]
+    assert CRITICAL in said["before and now"]["medicines"][0]["tests"][0]["text"]
+    rows = {row["name"]: row for row in VisitPrepGenerator()._flagged_labs({"labs": labs})}
+    assert (rows["Potassium"]["flag"], rows["Potassium"]["note"], rows["BUN"]["note"]) == ("Critical High", CRITICAL, "")
+    text = printout(labs, tmp_path)
+    assert "BUN: 22 mg/dL [High]" in text and text.index("Potassium: 7.5 mmol/L [Critical High]") < text.index(CRITICAL) < text.index("BUN: 22")
+
+
+def test_the_word_file_of_visit_prep_says_it_too(tmp_path):
+    from docx import Document
+
+    def words(labs):
+        sections = {"flagged_labs": VisitPrepGenerator()._flagged_labs({"labs": labs})}
+        document = Document(str(VisitPrepGenerator().generate_docx(sections, tmp_path / "visit.docx")))
+        return [cell.text for cell in document.tables[0].rows[1].cells][2], sum(CRITICAL in p.text for p in document.paragraphs)
+
+    assert words([potassium(7.5, mark="HH"), HEMOGLOBIN]) == ("Critical High", 1)
+    assert words([potassium(5.4, mark="H")]) == ("High", 0)
+
+
+@needs_node
+def test_the_page_of_visit_prep_says_it_once():
+    page = """(() => { const made = []; tidyTable = formatDate = () => 0;
+        document.createElement = () => { made.push({appendChild() {}}); return made[made.length - 1]; };
+        App._vpLabs(%s);
+        return made.filter(el => (el.textContent || "").includes("call your doctor today")).length; })()"""
+    rows = lambda labs: json.dumps(VisitPrepGenerator()._flagged_labs({"labs": labs}))
+    assert in_the_page(page % rows([potassium(7.5, mark="HH"), HEMOGLOBIN])) == 1
+    assert in_the_page(page % rows([potassium(5.4, mark="H")])) == 0
+
+
+# ── A day still to come compares with nothing ─────────────
+
+@pytest.mark.parametrize("day, trend", [("2026-08-10", "↑"), ("2062-06-10", "—"), (None, "—")])
+def test_nothing_changed_since_a_day_still_to_come_or_unknown(day, trend, tmp_path):
+    """The printout called a result of 2062 "the earliest dated", and Visit Prep said it rose "since last time"."""
+    labs = [potassium(7.5, mark="HH"), potassium(4.2, day)]
+    assert [row["trend"] for row in VisitPrepGenerator()._flagged_labs({"labs": labs})] == [trend]
+    assert ("the earliest dated result: 4.2 mmol/L" in printout(labs, tmp_path)) is (trend == "↑")
+
+
+@needs_node
+def test_the_labs_page_compares_with_no_day_still_to_come():
+    newest, others = potassium(7.5), [potassium(4.2, day) for day in ("2026-08-10", "2062-06-10", None)]
+    assert in_the_page(f"{json.dumps(others)}.map(prior => LabResults.comparable({json.dumps(newest)}, prior))") == [True, False, False]
+    assert in_the_page(f"App._buildSparkline({json.dumps([newest, *others[1:]])}, {json.dumps(newest)})") is None
+
+
+def test_a_test_dated_ahead_is_still_missing():
+    """A misread year closed the gap for decades."""
+    def missing(day):
+        labs = [read_from_a_page("HbA1c", 6.1, day, "%")]
+        diagnoses = [{"name": "Type 2 Diabetes Mellitus", "status": "active"}]
+        return [gap["missing_test"] for gap in MissingNegativeDetector().analyze({"clinical_timeline": {"diagnoses": diagnoses, "labs": labs}})]
+
+    assert "HbA1c" in missing("2062-06-10") and "HbA1c" not in missing("2026-12-01")
 
 
 def test_no_result_from_before_is_said_with_its_day():

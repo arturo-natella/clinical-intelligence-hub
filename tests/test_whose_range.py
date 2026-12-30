@@ -394,7 +394,7 @@ def test_visit_prep_and_the_printout_name_them_too(tmp_path):
     row, _ = VisitPrepGenerator()._flagged_labs({"labs": labs, "medications": []})
     assert (row["name"], row["flag"]) == ("Potassium", "above a typical range, not marked")
     text = printout(labs, tmp_path)
-    assert "Total Cholesterol: 180 mg/dL [H] on 2026-12-01 (Typical range: up to 200 mg/dL)" in text
+    assert "Total Cholesterol: 180 mg/dL [High] on 2026-12-01 (Typical range: up to 200 mg/dL)" in text
     assert "Potassium: 7.5 mmol/L on 2026-12-01 (above the typical range, 3.5 to 5 mmol/L)  [lab.pdf, p.1]" in text and TYPICAL in text
 
 
@@ -442,7 +442,7 @@ def test_the_labs_page_doesnt_just_say_not_flagged(monkeypatch, tmp_path):
 
     table = printout(labs, tmp_path).split("All Lab Results")[1].split("\n")
     assert [table[table.index(name) + 3] for name in ("Potassium", "Sodium", "Calcium", "Creatinine")] == [
-        "Above typical range", "Above its range", "Not flagged", "H"]
+        "Above typical range", "Above its range", "Not flagged", "High"]
     if not shutil.which("node"):
         pytest.skip("node is not installed")
     script = f"""const vm = require("vm"), fs = require("fs"), page = {{document: {{addEventListener() {{}}, createElement: () => ({{}})}}, window: {{}}}};
