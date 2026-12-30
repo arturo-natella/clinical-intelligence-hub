@@ -4,7 +4,7 @@
  * Renders inside the Symptoms view "Analytics" sub-tab:
  *   1. Entries per month — a table of symptoms by month
  *   2. Time-of-day heatmap — 4×7 grid
- *   3. Correlation matrix — symptom co-occurrence
+ *   3. Which symptoms were logged close together
  *   4. Counter-evidence scorecards — bar/donut + verdict
  *   5. Trigger frequency chart
  *   6. AI Insights cards
@@ -80,8 +80,7 @@ var SymptomAnalytics = {
         // Time-of-day heatmap
         self._renderTimeHeatmap(c);
 
-        // Correlation matrix
-        self._renderCorrelationMatrix(c);
+        self._renderTogether(c);
 
         // Trigger chart
         self._renderTriggerChart(c);
@@ -330,7 +329,12 @@ var SymptomAnalytics = {
         var heatmaps = this._data.time_heatmap || [];
         if (heatmaps.length === 0) return;
 
-        var card = this._makeCard("When Symptoms Cluster", parent);
+        // An empty grid says nothing: symptoms without a time of day are named below
+        var total = function(hm) { return d3.sum(hm.grid, function(row) { return d3.sum(row); }); };
+        var untimed = heatmaps.filter(function(hm) { return !total(hm); });
+        heatmaps = heatmaps.filter(total);
+
+        var card = this._makeCard("When They Were Logged", parent);
         var sub = document.createElement("div");
         sub.style.cssText = "font-size:13px; color:var(--text-muted); margin-bottom:16px;";
         sub.textContent = "Time of day × day of week";
@@ -342,7 +346,7 @@ var SymptomAnalytics = {
 
             var label = document.createElement("div");
             label.style.cssText = "font-size:14px; font-weight:600; color:var(--text-primary); margin-bottom:8px;";
-            label.textContent = hm.symptom_name + (hm.peak ? " — peaks " + hm.peak : "");
+            label.textContent = hm.symptom_name + (hm.peak ? " — most often " + hm.peak + " (" + hm.max_count + " of " + total(hm) + ")" : "");
             section.appendChild(label);
 
             // Table grid
@@ -381,45 +385,22 @@ var SymptomAnalytics = {
             section.appendChild(table);
             card.appendChild(section);
         });
+        if (untimed.length) {
+            card.appendChild(mapPart("div", "pattern-note", "No time of day noted: "
+                + untimed.map(function(hm) { return hm.symptom_name; }).join(", ") + "."));
+        }
     },
 
-    // ── Correlation Matrix ──────────────────────────────
+    // ── Symptoms logged close together ──────────────────
 
-    _renderCorrelationMatrix: function(parent) {
-        var corr = this._data.correlations || {};
-        if (!corr.names || corr.names.length < 2) return;
+    _renderTogether: function(parent) {
+        // Which two symptoms were logged close together, in the words of symptom_analytics.py
+        var together = this._data.together || {pairs: [], notes: []};
+        if (!together.notes.length) return;
 
-        var card = this._makeCard("Symptom Co-occurrence", parent);
-        var sub = document.createElement("div");
-        sub.style.cssText = "font-size:13px; color:var(--text-muted); margin-bottom:16px;";
-        sub.textContent = "Which symptoms flare together (within 1-2 days)";
-        card.appendChild(sub);
-
-        // Pairs list. Two symptoms that never came together are not listed.
-        var pairs = (corr.pairs || []).filter(function(pair) { return Math.round(pair.jaccard * 100) > 0; });
-        if (!pairs.length) sub.textContent = "No two symptoms were logged within 1-2 days of each other.";
-        pairs.forEach(function(pair) {
-            var row = document.createElement("div");
-            row.style.cssText = "display:flex; flex-wrap:wrap; align-items:center; gap:2px 12px; padding:10px 14px; background:var(--bg-inset); border-radius:8px; margin-bottom:8px;";
-
-            var names = document.createElement("div");
-            names.style.cssText = "font-weight:600; color:var(--text-primary); flex:1 1 220px;";
-            names.textContent = pair.symptom_a + " ↔ " + pair.symptom_b;
-
-            var score = document.createElement("div");
-            var pct = Math.round(pair.jaccard * 100);
-            score.style.cssText = "font-weight:600; color:var(--text-primary);";
-            score.textContent = pct + "% overlap";
-
-            var lag = document.createElement("div");
-            lag.style.cssText = "font-size:14px; color:var(--text-muted);";
-            lag.textContent = pair.avg_lag_days !== null ? "avg " + pair.avg_lag_days + " days apart" : "";
-
-            row.appendChild(names);
-            row.appendChild(score);
-            row.appendChild(lag);
-            card.appendChild(row);
-        });
+        var card = this._makeCard("Symptoms Logged Close Together", parent);
+        together.pairs.forEach(function(pair) { card.appendChild(mapPart("div", "pattern-line", pair.text)); });
+        together.notes.forEach(function(note) { card.appendChild(mapPart("div", "pattern-note", note)); });
     },
 
     // ── Trigger Chart ───────────────────────────────────

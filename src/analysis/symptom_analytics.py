@@ -5,7 +5,7 @@ Deep statistical analysis of symptom data. Returns visualization-ready
 structures for D3.js charts in the frontend.
 
 Analyses:
-  1. Symptom-to-symptom correlations (Jaccard co-occurrence + lag)
+  1. Symptoms logged within two days of each other, and how often
   2. Calendar heatmap data (episode density per day, 12 months)
   3. Time-of-day × day-of-week heatmap (4×7 grid)
   4. Counter-evidence success rates + verdict
@@ -18,9 +18,11 @@ import logging
 import re
 from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta
+from itertools import combinations
 from typing import Optional
 
 from src.local_llm import call_local_text_model, parse_json_object_from_text
+from src.report.one_axis import _day, _full, _listing
 
 logger = logging.getLogger("CIH-SymptomAnalytics")
 
@@ -74,6 +76,45 @@ def standout(counts: dict):
     return first[0] if most > 1 and len(first) == 1 else None
 
 
+def _met(a: list, b: list) -> list:
+    """The days on which two symptoms were logged within two days of each other. No entry counts twice."""
+    met, i, j = [], 0, 0
+    while i < len(a) and j < len(b):
+        if abs((a[i] - b[j]).days) <= 2:
+            met.append(min(a[i], b[j]))
+            i, j = i + 1, j + 1
+        elif a[i] < b[j]:
+            i += 1
+        else:
+            j += 1
+    return met
+
+
+def symptoms_together(symptoms: list) -> dict:
+    """Which two symptoms were logged within two days of each other more than once, in words."""
+    logged = {}
+    for symptom in symptoms or []:
+        days = {_day(entry.get("episode_date")) for entry in symptom.get("episodes") or []} - {None}
+        logged.setdefault(symptom.get("symptom_name") or "Unknown", set()).update(days)
+
+    pairs, once = [], 0
+    for (one, its), (other, others) in combinations(logged.items(), 2):
+        met = _met(sorted(its), sorted(others))
+        once += len(met) == 1
+        if len(met) > 1:
+            when = (f"{'twice' if len(met) == 2 else f'{len(met)} times'}, around {_listing([_full(day) for day in met])}"
+                    if len(met) <= 3 else f"{len(met)} times, {_full(met[0])} to {_full(met[-1])}")
+            pairs.append({"symptoms": [one, other], "times": len(met), "of": min(len(its), len(others)),
+                          "text": f"{one} and {other}: {when}."})
+    pairs.sort(key=lambda pair: (-pair["times"], pair["of"]))
+
+    notes = ["Logged within two days of each other more than once. That they came up together doesn't show why, "
+             "and among many entries it also happens by chance."] if pairs else []
+    if once:
+        notes.append(f"{once} {'more ' if pairs else ''}{'pair' if once == 1 else 'pairs'} came that close once.")
+    return {"pairs": pairs, "notes": notes}
+
+
 class SymptomAnalytics:
     """Deep analytics on symptom data."""
 
@@ -96,7 +137,7 @@ class SymptomAnalytics:
             return self._empty_result()
 
         return {
-            "correlations": self._symptom_correlations(symptoms),
+            "together": symptoms_together(symptoms),
             "calendar_heatmap": self._calendar_heatmap(symptoms),
             "time_heatmap": self._time_of_day_heatmap(symptoms),
             "counter_scorecards": self._counter_scorecards(symptoms),
@@ -121,98 +162,6 @@ class SymptomAnalytics:
             "severity_distribution": self._severity_distribution([symptom]),
             "episode_timeline": self._episode_timeline(symptom),
         }
-
-    # ── 1. Symptom-to-Symptom Correlations ────────────────────
-
-    def _symptom_correlations(self, symptoms: list) -> dict:
-        """
-        Co-occurrence matrix: when symptom A flares, does B follow
-        within 24-48 hours? Returns Jaccard similarity + lag analysis.
-        """
-        if len(symptoms) < 2:
-            return {"pairs": [], "matrix": []}
-
-        # Build date sets per symptom (episode dates)
-        date_sets = {}
-        for s in symptoms:
-            name = s.get("symptom_name", "Unknown")
-            dates = set()
-            for ep in s.get("episodes", []):
-                ep_date = self._parse_date(ep.get("episode_date"))
-                if ep_date:
-                    dates.add(ep_date)
-                    # Also include ±1 day for co-occurrence window
-                    dates.add(ep_date + timedelta(days=1))
-                    dates.add(ep_date - timedelta(days=1))
-            date_sets[name] = dates
-
-        # Jaccard similarity between all pairs
-        names = list(date_sets.keys())
-        pairs = []
-        matrix = []
-
-        for i, name_a in enumerate(names):
-            row = []
-            for j, name_b in enumerate(names):
-                if i == j:
-                    row.append(1.0)
-                    continue
-
-                set_a = date_sets[name_a]
-                set_b = date_sets[name_b]
-                union = len(set_a | set_b)
-                if union > 0:
-                    jaccard = len(set_a & set_b) / union
-                else:
-                    jaccard = 0.0
-                row.append(round(jaccard, 3))
-
-                # Only add pair once (i < j)
-                if i < j:
-                    # Lag analysis: avg days between A and B episodes
-                    lag = self._compute_lag(
-                        symptoms[i], symptoms[j]
-                    )
-                    pairs.append({
-                        "symptom_a": name_a,
-                        "symptom_b": name_b,
-                        "jaccard": round(jaccard, 3),
-                        "avg_lag_days": lag,
-                    })
-
-            matrix.append(row)
-
-        return {
-            "names": names,
-            "matrix": matrix,
-            "pairs": sorted(pairs, key=lambda p: p["jaccard"], reverse=True),
-        }
-
-    def _compute_lag(self, symptom_a: dict, symptom_b: dict) -> Optional[float]:
-        """Average lag in days between symptom A and closest symptom B episode."""
-        dates_a = []
-        for ep in symptom_a.get("episodes", []):
-            d = self._parse_date(ep.get("episode_date"))
-            if d:
-                dates_a.append(d)
-
-        dates_b = []
-        for ep in symptom_b.get("episodes", []):
-            d = self._parse_date(ep.get("episode_date"))
-            if d:
-                dates_b.append(d)
-
-        if not dates_a or not dates_b:
-            return None
-
-        # For each A episode, find closest B episode
-        lags = []
-        for da in dates_a:
-            min_lag = min(abs((db - da).days) for db in dates_b)
-            if min_lag <= 7:  # Only count if within a week
-                lags.append(min_lag)
-
-        return round(sum(lags) / len(lags), 1) if lags else None
 
     # ── 2. Calendar Heatmap ───────────────────────────────────
 
@@ -640,7 +589,7 @@ class SymptomAnalytics:
                 tracked.update(re.findall(r'\b[a-zA-Z]{3,}\b', claim))
 
             skipped = tracked | {
-                "after", "before", "during", "when", "with", "the", "and",
+                "after", "before", "during", "when", "with", "the", "and", "all", "day", "days", "long", "period",
                 "unknown", "none", "nothing", "unsure", "not", "sure",
             }
             often = [(word, count) for word, count in sorted(noted_words.items(), key=lambda w: (-w[1], w[0]))
@@ -710,28 +659,17 @@ class SymptomAnalytics:
                         ),
                     })
 
-        # Cross-symptom connections (if correlated)
-        if len(symptoms) >= 2:
-            corr = self._symptom_correlations(symptoms)
-            for pair in corr.get("pairs", []):
-                if pair["jaccard"] > 0.3:
-                    lag_msg = ""
-                    if pair.get("avg_lag_days") is not None:
-                        days = round(pair["avg_lag_days"])
-                        lag_msg = (
-                            " (usually on the same day)" if days == 0
-                            else f" ({days} {'day' if days == 1 else 'days'} apart on average)"
-                        )
-                    connections.append({
-                        "type": "co_occurrence",
-                        "symptoms": [pair["symptom_a"], pair["symptom_b"]],
-                        "jaccard": pair["jaccard"],
-                        "message": (
-                            f"{pair['symptom_a']} and {pair['symptom_b']} "
-                            f"often come up together{lag_msg}. That's worth "
-                            f"telling your doctor. It doesn't show why."
-                        ),
-                    })
+        # Two symptoms that came up close together again and again
+        for pair in symptoms_together(symptoms)["pairs"]:
+            if pair["times"] >= 3 and pair["times"] * 2 >= pair["of"]:
+                connections.append({
+                    "type": "co_occurrence",
+                    "symptoms": pair["symptoms"],
+                    "message": (
+                        f"{pair['symptoms'][0]} and {pair['symptoms'][1]} were logged within two days of each other "
+                        f"{pair['times']} times. That's worth telling your doctor. It doesn't show why."
+                    ),
+                })
 
         return {
             "patterns": patterns,
@@ -1040,7 +978,7 @@ class SymptomAnalytics:
     @staticmethod
     def _empty_result() -> dict:
         return {
-            "correlations": {"pairs": [], "matrix": [], "names": []},
+            "together": {"pairs": [], "notes": []},
             "calendar_heatmap": [],
             "time_heatmap": [],
             "counter_scorecards": [],

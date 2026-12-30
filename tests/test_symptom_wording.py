@@ -21,7 +21,7 @@ def messages(*symptoms):
 
 def test_symptoms_that_come_up_together_are_worth_telling_the_doctor():
     said = messages(symptom("Headache", [1, 5, 9, 14]), symptom("Fatigue", [1, 5, 9, 14]))
-    assert len(said) == 1 and said[0].startswith("Headache and Fatigue often come up together (usually on the same day).")
+    assert len(said) == 1 and said[0].startswith("Headache and Fatigue were logged within two days of each other 4 times.")
     assert "doctor" in said[0] and "doesn't show why" in said[0] and not CLAIMS_A_CAUSE.search(said[0])
 
 

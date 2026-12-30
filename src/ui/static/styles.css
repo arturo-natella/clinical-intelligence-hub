@@ -2666,16 +2666,6 @@ div.map-item.is-lit { background: var(--accent-primary-12); }
 .symptom-subtab:hover { color: var(--text-primary); }
 
 /* ── Symptom Patterns ─────────────────────────────────── */
-.pattern-alert-bar {
-    background: rgba(200, 80, 60, 0.12);
-    border: 1px solid rgba(200, 80, 60, 0.25);
-    border-radius: 8px;
-    padding: 10px 16px;
-    font-size: 13px;
-    color: var(--accent-crimson);
-    margin-bottom: 12px;
-}
-
 .pattern-card {
     background: rgba(255,255,255,0.02);
     border: 1px solid var(--border-faint);
@@ -2684,32 +2674,20 @@ div.map-item.is-lit { background: var(--accent-primary-12); }
     margin-bottom: 10px;
 }
 
-.pattern-card-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    margin-bottom: 12px;
-}
-
-.pattern-card-title { font-weight: 600; font-size: 15px; }
-
-.pattern-badges { display: flex; gap: 6px; }
-
-.pattern-badge {
-    padding: 2px 10px;
-    border-radius: 12px;
-    font-size: 12px;
-    font-weight: 500;
-}
-
-.pattern-badge-worsening { background: rgba(180, 160, 100, 0.15); color: var(--accent-honey, #d4a84b); }
-.pattern-badge-improving { background: rgba(100, 180, 160, 0.15); color: var(--accent-forest, #5cb89c); }
-.pattern-badge-stable { background: rgba(128, 128, 128, 0.15); color: var(--text-muted); }
+.pattern-card-title { font-weight: 600; font-size: 16px; margin-bottom: 12px; }
 
 .pattern-stats-row { display: flex; gap: 24px; margin-bottom: 12px; }
 .pattern-stat { text-align: center; }
 .pattern-stat-value { font-size: 20px; font-weight: 600; color: var(--accent-amethyst); }
-.pattern-stat-label { font-size: 12px; color: var(--text-muted); text-transform: uppercase; }
+.pattern-stat-label { font-size: 13px; color: var(--text-muted); }
+
+.pattern-line, .pattern-note {
+    padding: 3px 0;
+    font-size: 14px;
+    line-height: 1.5;
+    color: var(--text-secondary);
+}
+.pattern-note { padding: 8px 0; color: var(--text-muted); }
 
 .pattern-sparkline {
     display: flex;
@@ -2736,39 +2714,6 @@ div.map-item.is-lit { background: var(--accent-primary-12); }
     width: 100%;
     text-align: right;
     margin-top: 2px;
-}
-
-.pattern-med-correlations { margin-top: 8px; }
-.pattern-med-badge { font-size: 13px; color: var(--accent-honey); padding: 4px 0; }
-
-.pattern-alerts { margin-top: 8px; border-top: 1px solid var(--border-faint); padding-top: 8px; }
-.pattern-alert { font-size: 13px; padding: 4px 0; }
-.pattern-alert-moderate { color: var(--accent-honey); }
-.pattern-alert-high { color: var(--accent-crimson); }
-
-.pattern-insight {
-    margin-top: 12px;
-    padding: 12px 14px;
-    background: rgba(140, 120, 180, 0.08);
-    border-left: 3px solid var(--accent-amethyst);
-    border-radius: 0 8px 8px 0;
-    font-size: 13px;
-    line-height: 1.5;
-    color: var(--text-secondary);
-}
-.pattern-insight p { margin: 0; }
-.pattern-insight-note {
-    margin-top: 6px !important;
-    font-size: 12px;
-    color: var(--text-muted);
-    font-style: italic;
-}
-
-.pattern-cluster-row {
-    font-size: 13px;
-    color: var(--text-secondary);
-    padding: 6px 0;
-    border-bottom: 1px solid rgba(255,255,255,0.04);
 }
 
 /* ── Quick Actions ─────────────────────────────────────── */

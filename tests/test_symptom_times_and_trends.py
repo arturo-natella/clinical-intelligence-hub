@@ -8,7 +8,6 @@ looked for "severity", which entries don't have, and called every trend stable.
 import pytest
 
 from src.analysis.symptom_analytics import SymptomAnalytics, part_of_day
-from src.analysis.symptom_monitor import SymptomPatternMonitor
 from src.analysis.visit_prep import VisitPrepGenerator
 
 
@@ -56,8 +55,3 @@ def test_the_visit_prep_sees_a_symptom_getting_stronger():
 def test_the_visit_prep_names_a_time_only_when_one_stands_out():
     assert _pattern(_symptom(("2025-12-01", "21:30", "mid"), ("2025-12-08", "22:00", "mid")))["peak_time_of_day"] == "night"
     assert _pattern(_symptom(("2025-12-01", "21:30", "mid"), ("2025-12-08", "08:00", "mid")))["peak_time_of_day"] is None
-
-
-def test_the_patterns_page_reads_clock_times():
-    counted = str(SymptomPatternMonitor()._time_of_day_patterns(_symptom(("2025-12-01", "21:30", "mid"))["episodes"]))
-    assert "'night': 1" in counted

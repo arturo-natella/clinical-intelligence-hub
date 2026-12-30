@@ -1709,194 +1709,51 @@ var Symptoms = {
         }
     },
 
+    // What the log says, symptom by symptom. The sentences come from symptom_monitor.py.
     _renderPatterns: function(container, data) {
-        var perSymptom = data.per_symptom || [];
-        var clusters = data.clusters || [];
-        var summary = data.summary || {};
+        var symptoms = data.per_symptom || [], together = data.together || {pairs: [], notes: []};
+        if (!symptoms.length) {
+            container.appendChild(mapPart("div", "pattern-note", "No symptoms tracked yet. Start logging to see patterns."));
+            return;
+        }
+        container.appendChild(mapPart("div", "pattern-note", "What your log says, symptom by symptom. "
+            + "What else happened around those days is under \u201cWith Labs and Medicines\u201d."));
+        symptoms.forEach(function(sym) { container.appendChild(Symptoms._renderPatternCard(sym)); });
 
-        // Per-symptom pattern cards
-        for (var i = 0; i < perSymptom.length; i++) {
-            container.appendChild(this._renderPatternCard(perSymptom[i]));
+        if (together.notes.length) {
+            var card = mapPart("div", "pattern-card");
+            card.appendChild(mapPart("div", "pattern-card-title", "Symptoms logged close together"));
+            together.pairs.forEach(function(pair) { card.appendChild(mapPart("div", "pattern-line", pair.text)); });
+            together.notes.forEach(function(note) { card.appendChild(mapPart("div", "pattern-note", note)); });
+            container.appendChild(card);
         }
 
-        // Cluster detection
-        if (clusters.length > 0) {
-            var clusterCard = document.createElement("div");
-            clusterCard.className = "pattern-card";
-            var clTitle = document.createElement("div");
-            clTitle.className = "pattern-card-title";
-            clTitle.textContent = "\ud83d\udd17 Symptom Clusters";
-            clusterCard.appendChild(clTitle);
-
-            for (var ci = 0; ci < clusters.length; ci++) {
-                var cl = clusters[ci];
-                var row = document.createElement("div");
-                row.className = "pattern-cluster-row";
-                row.textContent = cl.description;
-                clusterCard.appendChild(row);
-            }
-            container.appendChild(clusterCard);
-        }
-
-        // Empty state
-        if (perSymptom.length === 0) {
-            var empty = document.createElement("div");
-            empty.style.cssText = "text-align:center; padding:40px; color:var(--text-muted);";
-            empty.textContent = "No symptoms tracked yet. Start logging to see patterns.";
-            container.appendChild(empty);
-        }
+        var ask = mapPart("div", "ax-ask");
+        ask.appendChild(mapPart("strong", "", "Ask your doctor: "));
+        ask.appendChild(document.createTextNode("Which of these should we look into first?"));
+        container.appendChild(ask);
     },
 
     _renderPatternCard: function(sym) {
-        var card = document.createElement("div");
-        card.className = "pattern-card";
+        var card = mapPart("div", "pattern-card");
+        card.appendChild(mapPart("div", "pattern-card-title", sym.name));
 
-        // Header row: name + badges
-        var header = document.createElement("div");
-        header.className = "pattern-card-header";
-
-        var name = document.createElement("div");
-        name.className = "pattern-card-title";
-        name.textContent = sym.name;
-        header.appendChild(name);
-
-        var badges = document.createElement("div");
-        badges.className = "pattern-badges";
-
-        // Plain frequency badge (just the number, no trend judgment)
-        var freq = sym.frequency || {};
-        if (freq.per_week_4w > 0) {
-            var fBadge = document.createElement("span");
-            fBadge.className = "pattern-badge pattern-badge-stable";
-            fBadge.textContent = freq.per_week_4w + "/wk";
-            badges.appendChild(fBadge);
-        }
-
-        header.appendChild(badges);
-        card.appendChild(header);
-
-        // Stats row
-        var stats = document.createElement("div");
-        stats.className = "pattern-stats-row";
-
-        // Total episodes
-        var epStat = document.createElement("div");
-        epStat.className = "pattern-stat";
-        var epVal = document.createElement("div");
-        epVal.className = "pattern-stat-value";
-        epVal.textContent = sym.total_episodes;
-        epStat.appendChild(epVal);
-        var epLbl = document.createElement("div");
-        epLbl.className = "pattern-stat-label";
-        epLbl.textContent = "Episodes";
-        epStat.appendChild(epLbl);
-        stats.appendChild(epStat);
-
-        // Frequency
-        var freqStat = document.createElement("div");
-        freqStat.className = "pattern-stat";
-        var freqVal = document.createElement("div");
-        freqVal.className = "pattern-stat-value";
-        freqVal.textContent = freq.per_week_4w || "0";
-        freqStat.appendChild(freqVal);
-        var freqLbl = document.createElement("div");
-        freqLbl.className = "pattern-stat-label";
-        freqLbl.textContent = "Per week (4w)";
-        freqStat.appendChild(freqLbl);
-        stats.appendChild(freqStat);
-
-        // Peak time
-        var timePat = sym.time_patterns || {};
-        if (timePat.peak) {
-            var timeStat = document.createElement("div");
-            timeStat.className = "pattern-stat";
-            var timeVal = document.createElement("div");
-            timeVal.className = "pattern-stat-value";
-            timeVal.textContent = timePat.peak_pct + "%";
-            timeStat.appendChild(timeVal);
-            var timeLbl = document.createElement("div");
-            timeLbl.className = "pattern-stat-label";
-            timeLbl.textContent = timePat.peak.charAt(0).toUpperCase() + timePat.peak.slice(1);
-            timeStat.appendChild(timeLbl);
-            stats.appendChild(timeStat);
-        }
-
+        var stats = mapPart("div", "pattern-stats-row");
+        [[sym.entries, sym.entries === 1 ? "Entry" : "Entries"], [sym.lately, "In the last 4 weeks"],
+         sym.peak && [sym.peak.times + " of " + sym.peak.of, sym.peak.part === "night" ? "At night" : "In the " + sym.peak.part]
+        ].forEach(function(stat) {
+            if (!stat) return;
+            var box = mapPart("div", "pattern-stat");
+            box.appendChild(mapPart("div", "pattern-stat-value", String(stat[0])));
+            box.appendChild(mapPart("div", "pattern-stat-label", stat[1]));
+            stats.appendChild(box);
+        });
         card.appendChild(stats);
 
-        // Sparkline (12-week episodes)
-        var sparkline = sym.weekly_sparkline || [];
-        if (sparkline.length > 0 && sparkline.some(function(v) { return v > 0; })) {
-            card.appendChild(this._renderSparkline(sparkline));
-        }
-
-        // Medication correlations
-        var medCorrs = sym.medication_correlations || [];
-        if (medCorrs.length > 0) {
-            var medDiv = document.createElement("div");
-            medDiv.className = "pattern-med-correlations";
-            for (var mi = 0; mi < medCorrs.length; mi++) {
-                var mb = document.createElement("div");
-                mb.className = "pattern-med-badge";
-                mb.textContent = "\ud83d\udc8a " + medCorrs[mi].description;
-                medDiv.appendChild(mb);
-            }
-            card.appendChild(medDiv);
-        }
-
-        // Gentle insight nudge (only when there's something worth mentioning)
-        var insight = this._generateInsight(sym);
-        if (insight) {
-            var nudge = document.createElement("div");
-            nudge.className = "pattern-insight";
-            var nudgeText = document.createElement("p");
-            nudgeText.textContent = insight;
-            nudge.appendChild(nudgeText);
-            var nudgeNote = document.createElement("p");
-            nudgeNote.className = "pattern-insight-note";
-            nudgeNote.textContent = "Please keep logging these symptoms as time goes on \u2014 the more data, the clearer the picture.";
-            nudge.appendChild(nudgeNote);
-            card.appendChild(nudge);
-        }
-
+        // The last 12 weeks, one bar each
+        if (sym.weekly_sparkline.some(Boolean)) card.appendChild(this._renderSparkline(sym.weekly_sparkline));
+        sym.lines.forEach(function(line) { card.appendChild(mapPart("div", "pattern-line", line)); });
         return card;
-    },
-
-    _generateInsight: function(sym) {
-        var name = sym.name || "this symptom";
-        var sevDir = (sym.intensity_trend || {}).direction || "";
-        var freqDir = (sym.frequency || {}).direction || "";
-        var perWeek = (sym.frequency || {}).per_week_4w || 0;
-        var timePeak = (sym.time_patterns || {}).peak || "";
-        var timePct = (sym.time_patterns || {}).peak_pct || 0;
-        var medCorrs = sym.medication_correlations || [];
-
-        // Friendly, conversational nudges — like a friend who's been paying attention
-        // Priority: intensity rising + frequent > intensity rising > high frequency >
-        //           increasing frequency > med correlation > time pattern
-
-        var ln = name.toLowerCase();
-
-        if (sevDir === "worsening" && perWeek >= 2) {
-            return "Hey friend \u2014 your " + ln + " have been getting more intense lately, and they\u2019re happening pretty often. I\u2019m going to log this so you can bring it up with your doctor next time you visit them.";
-        }
-        if (sevDir === "worsening") {
-            return "Hey friend \u2014 your " + ln + " seem to be getting a bit more intense over time. I\u2019m going to log this so you can bring it up with your doctor next time you visit them.";
-        }
-        if (perWeek >= 5) {
-            return "Hey friend \u2014 you\u2019ve been dealing with " + ln + " a lot lately, about " + perWeek + " times a week. I\u2019m going to log this so you can bring it up with your doctor next time you visit them.";
-        }
-        if (freqDir === "increasing") {
-            return "Hey friend \u2014 your " + ln + " have been happening more often recently. I\u2019m going to log this so you can bring it up with your doctor next time you visit them.";
-        }
-        if (medCorrs.length > 0) {
-            return "Hey friend \u2014 we noticed a possible connection between your " + ln + " and a medication you started. I\u2019m going to log this so you can bring it up with your doctor next time you visit them.";
-        }
-        if (timePeak && timePct >= 70 && sym.total_episodes >= 3) {
-            return "Hey friend \u2014 your " + ln + " tend to happen in the " + timePeak + " (" + timePct + "% of the time). I\u2019m going to log this so you can bring it up with your doctor next time you visit them.";
-        }
-
-        // No insight needed — things look steady
-        return null;
     },
 
     _renderSparkline: function(data) {
