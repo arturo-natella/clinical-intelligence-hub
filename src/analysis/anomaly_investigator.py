@@ -46,6 +46,11 @@ INVESTIGATION_WINDOWS = {
 }
 
 
+# Closer to the line than this, a result is on it: two measurements of the same blood
+# can differ by as much. Without it, creatinine 1.0 beside 0.99 counted as a major spike.
+MIN_DEVIATION_PCT = 5
+
+
 class AnomalyInvestigator:
     """
     Detects anomalous lab data points and investigates causal events
@@ -181,6 +186,8 @@ class AnomalyInvestigator:
 
             deviation = y - expected
             deviation_pct = (abs(deviation) / abs(expected) * 100) if expected != 0 else 0
+            if expected and deviation_pct < MIN_DEVIATION_PCT:
+                continue
 
             # Determine direction relative to trend
             direction = "spike" if deviation > 0 else "drop"

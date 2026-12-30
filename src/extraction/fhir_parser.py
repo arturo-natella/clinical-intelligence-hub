@@ -144,8 +144,9 @@ class FHIRParser:
     def _parse_medication(self, resource: dict) -> Optional[Medication]:
         """Parse a MedicationRequest into a Medication."""
         try:
-            med_ref = resource.get("medicationCodeableConcept", {})
-            name = self._get_display(med_ref)
+            med_ref = resource.get("medicationCodeableConcept") or {}
+            # Many hospital exports name the medicine in a reference instead
+            name = self._get_display(med_ref) or (resource.get("medicationReference") or {}).get("display")
             if not name:
                 return None
 
@@ -162,14 +163,18 @@ class FHIRParser:
             if dosage_list:
                 dosage_text = dosage_list[0].get("text")
 
-            # Dates
-            authored = self._parse_date(resource.get("authoredOn"))
+            # Dates: the time the order is for, else the day it was written
+            timing = ((dosage_list or [{}])[0].get("timing") or {}).get("repeat") or {}
+            bounds = timing.get("boundsPeriod") or {}
+            start = self._parse_date(bounds.get("start")) or self._parse_date(resource.get("authoredOn"))
 
             return Medication(
                 name=name,
                 rxnorm_cui=rxnorm,
                 dosage=dosage_text,
-                start_date=authored,
+                start_date=start,
+                # An active order's end is when the prescription runs out, not when the medicine was stopped
+                end_date=None if status == MedicationStatus.ACTIVE else self._parse_date(bounds.get("end")),
                 status=status,
                 provenance=self._make_provenance(),
             )

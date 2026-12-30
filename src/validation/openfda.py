@@ -32,6 +32,7 @@ class OpenFDAClient:
                      Works without one at 240 requests/minute.
         """
         self._api_key = api_key
+        self.failed = 0  # requests without an answer that could be read
 
     def get_adverse_events(self, drug_name: str,
                            limit: int = 10) -> list[dict]:
@@ -49,19 +50,20 @@ class OpenFDAClient:
             }
 
             data = self._api_call("/drug/event.json", params)
-            if not data:
+            if data is None:
                 return []
 
-            results = data.get("results", [])
+            results = data["results"]
             return [
                 {
-                    "reaction": r.get("term", "Unknown"),
-                    "count": r.get("count", 0),
+                    "reaction": r["term"],
+                    "count": r["count"],
                 }
                 for r in results
             ]
 
         except Exception as e:
+            self.failed += 1
             logger.error("OpenFDA adverse-events query failed (error_type=%s)", type(e).__name__)
             return []
 
@@ -92,6 +94,7 @@ class OpenFDAClient:
             }
 
         except Exception as e:
+            self.failed += 1
             logger.error("OpenFDA label query failed (error_type=%s)", type(e).__name__)
             return None
 
@@ -106,7 +109,7 @@ class OpenFDAClient:
             }
 
             data = self._api_call("/drug/enforcement.json", params)
-            if not data:
+            if data is None:
                 return []
 
             return [
@@ -115,13 +118,14 @@ class OpenFDAClient:
                     "reason": r.get("reason_for_recall", ""),
                     "classification": r.get("classification", ""),
                     "status": r.get("status", ""),
-                    "report_date": r.get("report_date", ""),
+                    "report_date": r["report_date"],
                     "description": r.get("product_description", ""),
                 }
-                for r in data.get("results", [])
+                for r in data["results"]
             ]
 
         except Exception as e:
+            self.failed += 1
             logger.debug("OpenFDA recall query failed (error_type=%s)", type(e).__name__)
             return []
 
@@ -179,12 +183,15 @@ class OpenFDAClient:
                 return json.loads(response.read().decode())
 
         except urllib.error.HTTPError as e:
-            if e.code == 404:
+            # An address that is gone gives a 404 too, but not with this message
+            if e.code == 404 and b"No matches found" in e.read():
                 logger.debug(f"OpenFDA: No results for {endpoint}")
                 return None
+            self.failed += 1
             logger.warning("OpenFDA HTTP error (status=%s)", e.code)
             return None
         except Exception as e:
+            self.failed += 1
             logger.error("OpenFDA API call failed (error_type=%s)", type(e).__name__)
             return None
 

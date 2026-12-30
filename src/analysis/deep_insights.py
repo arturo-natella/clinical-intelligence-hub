@@ -40,7 +40,9 @@ INSIGHT_ENGINE_VERSIONS = {
     "biomarker_cascades": 2,
     "pgx_collisions": 1,
     "trajectories": 2,
-    "cross_specialty": 3,
+    # 4: one rule per condition instead of a count of matches (December 28, 2026).
+    # 5: what an independent review of those rules found (December 29, 2026).
+    "cross_specialty": 5,
 }
 
 
@@ -88,8 +90,12 @@ def _relevant_inputs(profile_data: dict, insight_type: str) -> dict:
             "symptoms": timeline.get("symptoms", []),
         }
     if insight_type == "cross_specialty":
-        # Mirrors CrossSpecialtyEngine._build_corpus inputs.
+        # What the pattern rules and CrossSpecialtyEngine._build_corpus read. One rule asks
+        # for the person's sex and age, so a birthday can change an answer too.
+        from src.analysis.diagnostic_engine.evidence_match import sex_and_age
+
         return {
+            "person": sex_and_age(profile_data),
             "diagnoses": timeline.get("diagnoses", []),
             "labs": timeline.get("labs", []),
             "medications": timeline.get("medications", []),

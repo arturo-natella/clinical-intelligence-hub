@@ -197,6 +197,7 @@ def test_stored_cross_disciplinary_metadata_uses_matching_record_source(monkeypa
         "/api/cross-disciplinary?stored=1",
     )[0]
 
-    assert item["confidence"] == 0.91
+    assert item["page_read_certainty"] == 0.91
+    assert "confidence" not in item, "how surely a page was read says nothing about the finding itself"
     assert item["provenance"][0]["source_file"] == "renal_panel.pdf"
     assert item["provenance"][0]["source_page"] == 7

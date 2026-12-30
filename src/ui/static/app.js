@@ -76,9 +76,19 @@ function formatConfidence(confidence) {
     return label.charAt(0).toUpperCase() + label.slice(1) + " confidence";
 }
 
+// How surely the pages behind a finding were read. It says nothing about the finding itself.
+function readCertaintyText(item) {
+    var certainty = item ? item.page_read_certainty : null;
+    if (typeof certainty !== "number") return "";
+    var percent = Math.round(certainty <= 1 ? certainty * 100 : certainty) + "%";
+    return Array.isArray(item.provenance) && item.provenance.length > 1
+        ? "Pages read with " + percent + " certainty on average"
+        : "Page read with " + percent + " certainty";
+}
+
 function findingMetadataHtml(item) {
     item = item || {};
-    var confidence = item.confidence_label || formatConfidence(item.confidence);
+    var confidence = item.confidence_label || readCertaintyText(item) || formatConfidence(item.confidence);
     var source = item.source_label
         ? escapeHtml(item.source_label)
         : formatProvenance(item.provenance);
@@ -1591,18 +1601,28 @@ var App = {
                 return;
             }
 
+            // What is taken now comes first. A dose that ended the day the next began was changed, not stopped.
+            var past = function(m) { return m.status && m.status !== "active" ? 1 : 0; };
+            var changed = function(m) {
+                return m.end_date && meds.some(function(o) {
+                    return o !== m && o.start_date === m.end_date && (o.name || "").toLowerCase() === (m.name || "").toLowerCase();
+                });
+            };
+            meds = meds.slice().sort(function(a, b) { return past(a) - past(b); });
+
             var html = "";
             for (var i = 0; i < meds.length; i++) {
                 var m = meds[i];
                 var statusBadge = !m.status ? ""
                     : ' <span class="badge ' + (m.status === "active" ? "badge-active" : "badge-info") + '">'
-                        + escapeHtml(m.status) + "</span>";
+                        + escapeHtml(past(m) && changed(m) ? "earlier dose" : m.status) + "</span>";
                 html += "<tr>"
                     + "<td><strong>" + escapeHtml(m.name) + "</strong>" + statusBadge + "</td>"
                     + "<td>" + escapeHtml(m.dosage || "\u2014") + "</td>"
                     + "<td>" + escapeHtml(m.frequency || "\u2014") + "</td>"
                     + "<td>" + escapeHtml(m.reason || "\u2014") + "</td>"
-                    + '<td class="date-cell">' + formatDate(m.start_date) + "</td>"
+                    + '<td class="date-cell">' + formatDate(m.start_date)
+                        + (m.end_date ? "<br>to " + formatDate(m.end_date) : "") + "</td>"
                     + '<td style="font-size:12px; color:var(--text-muted);">' + formatProvenance(m.provenance) + "</td>"
                     + "</tr>";
             }
@@ -2525,6 +2545,9 @@ var App = {
     // has, a press was meant for what stood there before: think of a slow double-click
     _alertsReadyAt: 0,
 
+    // The end of Sweep Now moves the list too, as the box above it is not as high then
+    _sweepEndedAt: 0,
+
     loadAlerts: async function() {
         App._alertsReadyAt = Infinity;
         var profile = App._demoMode ? "sample" : App._activeProfileId || "";
@@ -2608,7 +2631,7 @@ var App = {
                 App._alertsNeedReload();
                 return;
             }
-            App._alertsReadyAt = 0;
+            App._alertsReadyAt = App._sweepEndedAt + 1000;
             button.disabled = false;
             button.textContent = "Couldn't save \u2014 try again";
             return;
@@ -3140,9 +3163,16 @@ var App = {
 
             safeSetHtml(statusDiv,
                 '<div style="padding:12px 16px; background:var(--bg-secondary); '
-                + 'border-radius:8px; margin-bottom:16px; border-left:3px solid var(--accent-teal);">'
+                + 'border-radius:8px; margin-bottom:16px; border-left:3px solid var(--accent-'
+                + (summary.failed ? "amber" : "teal") + ');">'
                 + '<div style="font-size:13px; color:var(--text-secondary);">'
-                + escapeHtml(summaryText) + '</div></div>'
+                + escapeHtml(summaryText) + '</div>'
+                + (summary.failed
+                    ? '<div style="font-size:14px; color:var(--accent-amber); margin-top:8px;">'
+                      + summary.failed + " of " + summary.total_queries + " searches failed, so "
+                      + "there may be news that isn't shown here. Please try again later.</div>"
+                    : "")
+                + '</div>'
             );
 
             // Render results into alerts-list
@@ -3173,7 +3203,7 @@ var App = {
                         + "</div>";
                 }
                 safeSetHtml(container, html);
-            } else {
+            } else if (!summary.failed) {
                 safeSetHtml($("alerts-list"),
                     '<div style="color:var(--text-muted); text-align:center; padding:40px;">'
                     + (summary.total_queries
@@ -3195,6 +3225,8 @@ var App = {
         } finally {
             btn.disabled = false;
             btn.textContent = "Sweep Now";
+            App._sweepEndedAt = performance.now();
+            App._alertsReadyAt = Math.max(App._alertsReadyAt, App._sweepEndedAt + 1000);
         }
     },
 
@@ -3479,11 +3511,13 @@ var App = {
     _renderVisitPrep: function(container, data) {
         var self = this;
 
-        if (data.chart_count) {
+        var tests = function(count) { return count === 1 ? " lab test" : " lab tests"; }, drawn = [];
+        if (data.card_count) drawn.push(data.card_count + tests(data.card_count) + " with the medicines and symptoms of the same time");
+        if (data.chart_count) drawn.push(data.chart_count + (data.card_count ? " more" : "") + tests(data.chart_count) + " over time");
+        if (drawn.length) {
             var charts = document.createElement("p");
             charts.style.cssText = "margin:0 0 16px; color:var(--text-secondary); font-size:14px;";
-            charts.textContent = "The Word file also has a page of charts for your doctor: "
-                + data.chart_count + (data.chart_count === 1 ? " lab test" : " lab tests") + " over time.";
+            charts.textContent = "The Word file also has charts for your doctor: " + drawn.join(", and ") + ".";
             container.appendChild(charts);
         }
 

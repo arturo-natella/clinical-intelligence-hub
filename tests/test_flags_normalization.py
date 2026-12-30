@@ -90,7 +90,7 @@ def test_flags_api_demo_profile_is_render_safe(monkeypatch):
             )
 
 
-def test_flags_api_surfaces_matching_record_provenance_and_confidence(monkeypatch):
+def test_flags_api_surfaces_matching_record_provenance_and_how_surely_it_was_read(monkeypatch):
     profile = {
         "clinical_timeline": {
             "labs": [{
@@ -118,7 +118,8 @@ def test_flags_api_surfaces_matching_record_provenance_and_confidence(monkeypatc
     flags = _flags_for(monkeypatch, profile)
     match = next(flag for flag in flags if flag["title"] == "HbA1c above target")
 
-    assert match["confidence"] == 0.93
+    assert match["page_read_certainty"] == 0.93
+    assert "confidence" not in match, "how surely a page was read says nothing about the flag itself"
     assert match["provenance"][0]["source_file"] == "quest_labs.pdf"
     assert match["provenance"][0]["source_page"] == 3
     assert "raw_text" not in match["provenance"][0]

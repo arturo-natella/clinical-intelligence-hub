@@ -9,12 +9,15 @@ Uses NCBI E-utilities (free API).
 
 import json
 import logging
+import re
 import urllib.parse
 import urllib.request
 from datetime import date, timedelta
 
 from src.models import AlertSeverity, MonitoringAlert, PatientProfile
+from src.monitoring.api_monitors import as_recorded
 from src.monitoring.search_terms import SearchTerms
+from src.validation._http import urlopen_in_turn
 
 logger = logging.getLogger("CIH-Monitor-ClinVar")
 
@@ -55,6 +58,7 @@ class ClinVarMonitor:
             gene = self._search_terms.clean(variant.gene)
             if not gene:
                 continue
+            stored = as_recorded(variant.gene, variant.variant, details=[variant.phenotype])
 
             try:
                 query = f"{gene}[gene] AND {date_str}:3000[MDAT]"
@@ -64,8 +68,9 @@ class ClinVarMonitor:
                     title = result.get("title", "")
                     significance = result.get("clinical_significance", "")
 
-                    # Alert if significance changed or new entry
-                    if significance and "pathogenic" in significance.lower():
+                    # Alert if significance changed or new entry. The labs disagree on one
+                    # with "Conflicting classifications of pathogenicity"
+                    if re.search(r"\bpathogenic\b", significance, re.IGNORECASE):
                         alerts.append(MonitoringAlert(
                             source="ClinVar",
                             title=f"Variant update: {variant.gene}",
@@ -75,8 +80,7 @@ class ClinVarMonitor:
                                 f"Current significance: {significance}."
                             ),
                             relevance_explanation=(
-                                f"Patient has {variant.gene} {variant.variant} "
-                                f"({variant.phenotype}). "
+                                f"Patient has {stored}. "
                                 f"Updated classification may affect clinical guidance."
                             ),
                             severity=AlertSeverity.HIGH,
@@ -92,7 +96,7 @@ class ClinVarMonitor:
                                 f"Significance: {significance}."
                             ),
                             relevance_explanation=(
-                                f"Patient has {variant.gene} {variant.variant}."
+                                f"Patient has {as_recorded(variant.gene, variant.variant)}."
                             ),
                             severity=AlertSeverity.LOW,
                             finding_id=f"{variant.gene} {result['uid']}",
@@ -100,6 +104,7 @@ class ClinVarMonitor:
                         ))
 
             except Exception as e:
+                self._search_terms.failed["ClinVar"] += 1
                 logger.debug(
                     "ClinVar check failed (error_type=%s)",
                     type(e).__name__,
@@ -109,7 +114,7 @@ class ClinVarMonitor:
         return alerts
 
     def _search_clinvar(self, query: str, max_results: int = 5) -> list[dict]:
-        """Search ClinVar via E-utilities."""
+        """Search ClinVar via E-utilities. Raises when its answer can't be read."""
         # Step 1: esearch for IDs
         params = {
             "db": "clinvar",
@@ -123,51 +128,49 @@ class ClinVarMonitor:
 
         url = f"{EUTILS_BASE}/esearch.fcgi?{urllib.parse.urlencode(params)}"
 
-        try:
-            req = urllib.request.Request(
-                url, headers={"User-Agent": "ClinicalIntelligenceHub/1.0"}
-            )
-            with urllib.request.urlopen(req, timeout=15) as response:
-                data = json.loads(response.read().decode())
+        req = urllib.request.Request(
+            url, headers={"User-Agent": "ClinicalIntelligenceHub/1.0"}
+        )
+        with urlopen_in_turn(req) as response:
+            data = json.loads(response.read().decode())
 
-            ids = data.get("esearchresult", {}).get("idlist", [])
-            if not ids:
-                return []
-
-            # Step 2: esummary for details
-            params2 = {
-                "db": "clinvar",
-                "id": ",".join(ids),
-                "retmode": "json",
-                "email": self._email,
-            }
-            if self._api_key:
-                params2["api_key"] = self._api_key
-
-            url2 = f"{EUTILS_BASE}/esummary.fcgi?{urllib.parse.urlencode(params2)}"
-            req2 = urllib.request.Request(
-                url2, headers={"User-Agent": "ClinicalIntelligenceHub/1.0"}
-            )
-            with urllib.request.urlopen(req2, timeout=15) as response2:
-                summary = json.loads(response2.read().decode())
-
-            results = []
-            result_data = summary.get("result", {})
-            for uid in ids:
-                entry = result_data.get(uid, {})
-                if entry:
-                    results.append({
-                        "uid": uid,
-                        "title": entry.get("title", ""),
-                        "clinical_significance": entry.get(
-                            "clinical_significance", {}).get("description", ""),
-                    })
-
-            return results
-
-        except Exception as e:
-            logger.debug(
-                "ClinVar search failed (error_type=%s)",
-                type(e).__name__,
-            )
+        ids = data["esearchresult"]["idlist"]
+        if not ids:
             return []
+
+        # Step 2: esummary for details
+        params2 = {
+            "db": "clinvar",
+            "id": ",".join(ids),
+            "retmode": "json",
+            "email": self._email,
+        }
+        if self._api_key:
+            params2["api_key"] = self._api_key
+
+        url2 = f"{EUTILS_BASE}/esummary.fcgi?{urllib.parse.urlencode(params2)}"
+        req2 = urllib.request.Request(
+            url2, headers={"User-Agent": "ClinicalIntelligenceHub/1.0"}
+        )
+        with urlopen_in_turn(req2) as response2:
+            summary = json.loads(response2.read().decode())
+
+        results = []
+        for uid in ids:
+            entry = summary["result"].get(uid, {})
+            # It was called clinical_significance until 2024
+            classification = (
+                entry.get("germline_classification") or entry.get("clinical_significance")
+            )
+            if classification:
+                results.append({
+                    "uid": uid,
+                    "title": entry.get("title", ""),
+                    "clinical_significance": classification["description"],
+                })
+
+        # The others were withdrawn, or ClinVar has changed its answer again
+        if len(results) < len(ids):
+            self._search_terms.failed["ClinVar"] += 1
+
+        return results

@@ -12,6 +12,7 @@ Features:
   - Passphrase-based vault unlock
 """
 
+import copy
 import json
 import logging
 import os
@@ -1068,6 +1069,43 @@ _SAMPLE_FIELD_NAMES = {
         "drug_interactions": {"detail": "description"},
     },
 }
+# The doses before today's, each with the day the next one began. The sample's notes speak of an
+# insulin adjustment and of dizziness after metoprolol, so its charts can show both.
+_SAMPLE_EARLIER_DOSES = {
+    "Metformin": [("500mg", "2025-04-01")],
+    "Atorvastatin": [("20mg", "2024-06-10")],
+    "Insulin Glargine": [("10 units", "2025-03-05"), ("18 units", "2025-10-01")],
+    "Metoprolol Succinate": [("25mg", "2025-09-08")],
+}
+# What a chart of labs, medicines and symptoms is for: side effects that came with a dose, and an
+# illness before a result that went the wrong way. (symptom, the medicine it was linked to, entries)
+_SAMPLE_LINKED_SYMPTOMS = [
+    ("Nausea", "Metformin", [
+        ("2025-01-15", "low", "Slight stomach upset after meals"),
+        ("2025-04-08", "high", "Much worse since the dose went up"),
+        ("2025-05-05", "mid", "Getting a bit better"),
+        ("2025-07-15", "low", "Mostly gone")]),
+    ("Diarrhea", "Metformin", [
+        ("2025-04-14", "high", "Several times a day since the higher dose"),
+        ("2025-06-01", "mid", "Down to once a day")]),
+    ("Shaky before meals", "Insulin Glargine", [
+        ("2025-03-20", "mid", "Felt shaky before dinner, ate a snack and it passed"),
+        ("2025-10-09", "mid", "Shaky and sweaty before lunch")]),
+    ("Muscle aches", "Atorvastatin", [
+        ("2024-08-02", "low", "Legs feel heavy after walking"),
+        ("2024-12-10", "mid", "Achy thighs most days"),
+        ("2025-04-22", "mid", "Bad cramps in the calves"),
+        ("2025-08-30", "high", "Can't do stairs like I used to")]),
+    ("Bad cold", None, [
+        ("2025-11-06", "high", "Terrible cough, fever 101°F"),
+        ("2025-11-19", "mid", "Still weak, not eating well")]),
+]
+_SAMPLE_ILLNESS = {
+    "diagnoses": [{"name": "Acute Bronchitis", "date_diagnosed": "2025-11-08", "status": "resolved"}],
+    "medications": [{"name": "Prednisone", "dose": "40mg", "dosage": "40mg", "route": "Oral", "frequency": "once daily",
+                     "status": "discontinued", "start_date": "2025-11-08", "end_date": "2025-11-15",
+                     "prescriber": "Dr. Elena Vasquez", "reason": "Acute bronchitis"}],
+}
 # Two of the sample's gene texts say more than the gene test does.
 _SAMPLE_GENE_TEXTS = {
     "ACE": "One copy of each form (I/D). ACE activity is usually in the middle range. Whether that changes the right dose of an ACE inhibitor isn't settled.",
@@ -1104,6 +1142,21 @@ def _sample_to_open(today: date | None = None) -> dict:
             for item in sample[part][field]:
                 for old, new in names.items():
                     item[new] = item[old]
+    medicines = []
+    for med in sample["clinical_timeline"]["medications"]:
+        for dose, until in _SAMPLE_EARLIER_DOSES.get(med["name"], []):
+            medicines.append({**med, "dose": dose, "dosage": dose, "status": "discontinued", "end_date": until})
+            med["start_date"] = until
+        medicines.append(med)
+    sample["clinical_timeline"]["medications"] = medicines + copy.deepcopy(_SAMPLE_ILLNESS["medications"])
+    sample["clinical_timeline"]["diagnoses"] += copy.deepcopy(_SAMPLE_ILLNESS["diagnoses"])
+    for name, medicine, episodes in _SAMPLE_LINKED_SYMPTOMS:
+        key = re.sub(r"[^a-z]+", "-", name.lower())
+        sample["clinical_timeline"]["symptoms"].append({
+            "symptom_id": f"sample-{key}", "symptom_name": name, "counter_definitions": [], "episodes": [
+                {"episode_id": f"sample-{key}-{i}", "episode_date": day, "intensity": strength,
+                 "description": text, "linked_medication_id": medicine}
+                for i, (day, strength, text) in enumerate(episodes, 1)]})
     for gene in sample["clinical_timeline"]["genetics"]:
         gene["implications"] = _SAMPLE_GENE_TEXTS.get(gene["gene"], gene["implications"])
     # These quote trials and guidelines; the page and the report call them Reddit posts.
@@ -2147,6 +2200,17 @@ def get_labs():
     return jsonify(timeline.get("labs", []))
 
 
+@app.route("/api/one-axis")
+def get_one_axis():
+    """Lab results, medicines and symptoms on one time axis: the symptom tracker's chart and the printed page."""
+    from src.report.one_axis import left_out, readings_of, sheet
+
+    years = request.args.get("years", type=int)
+    timeline = normalize_lab_procedures((_profile_data or {}).get("clinical_timeline") or {})
+    data = sheet(timeline, years if years in (0, 1, 2, 5) else None, readings=readings_of(_profile_data))
+    return jsonify({**data, "left_out": left_out(data, None, names_each=40)})
+
+
 @app.route("/api/diagnoses")
 def get_diagnoses():
     """Get diagnoses."""
@@ -2330,19 +2394,14 @@ def _enrich_finding_metadata(item: dict, source_index: list[dict]) -> dict:
                     break
 
     enriched["provenance"] = provenance
-    if enriched.get("confidence") is None:
-        confidence_values = [
-            p.get("confidence") for p in provenance
-            if isinstance(p.get("confidence"), (int, float))
-        ]
-        if confidence_values:
-            enriched["confidence"] = round(
-                sum(confidence_values) / len(confidence_values), 3
-            )
-        elif enriched.get("total_hits") and enriched.get("total_possible"):
-            enriched["confidence"] = round(
-                enriched["total_hits"] / enriched["total_possible"], 3
-            )
+    # How surely the pages behind a finding were read. That says nothing about
+    # the finding itself, so it is never passed on as confidence in it.
+    read = [
+        p.get("confidence") for p in provenance
+        if isinstance(p.get("confidence"), (int, float))
+    ]
+    if read:
+        enriched["page_read_certainty"] = round(sum(read) / len(read), 3)
     return enriched
 
 
@@ -3243,6 +3302,7 @@ def sweep_now():
 
         # Execute the sweep
         alerts = monitor.check_from_dict(profile, days_back=30)
+        query_summary["failed"] = monitor.failed["PubMed"]
 
         # Convert to serializable dicts
         results = []
@@ -3434,19 +3494,32 @@ def get_timeline():
 
         return related
 
+    def over(med):
+        return str(med.get("status") or "").lower() in ("discontinued", "stopped", "completed")
+
+    def dose_of(med):
+        return _first_value(med.get("dosage"), med.get("dose"))
+
+    # One dose ended and the next began on the same day: one change, not a stop and a start
+    medicines = [med for med in timeline.get("medications", []) if med.get("name")]
+    starts = {(med["name"].lower(), _iso_date(med.get("start_date"))) for med in medicines}
+    ends = {(med["name"].lower(), _iso_date(med.get("end_date"))): med for med in medicines if over(med)}
+
     for med in timeline.get("medications", []):
-        ended = str(med.get("status") or "").lower() in ("discontinued", "stopped", "completed")
         for word, med_date in (("Started", _iso_date(med.get("start_date"))),
-                               ("Stopped", _iso_date(med.get("end_date")) if ended else None)):
-            if not med_date:
+                               ("Stopped", _iso_date(med.get("end_date")) if over(med) else None)):
+            place = (str(med.get("name") or "").lower(), med_date)
+            if not med_date or (word == "Stopped" and place in starts):
                 continue
-            dose_text = _first_value(med.get("dosage"), med.get("dose"))
+            before = ends.get(place) if word == "Started" else None
+            dose_text = dose_of(med)
             provider = _first_value(med.get("prescriber"), med.get("provider"))
             events.append({
                 "date": med_date,
                 "type": "medication",
-                "title": f"{word} {_first_value(med.get('name'), 'Medication')}",
-                "detail": " ".join(part for part in [dose_text or "", med.get("frequency", "")] if part).strip(),
+                "title": f"{'Changed' if before else word} {_first_value(med.get('name'), 'Medication')}",
+                "detail": " ".join(part for part in [dose_text or "", med.get("frequency", "")] if part).strip()
+                          + (f", before that {dose_of(before)}" if before and dose_of(before) else ""),
                 "name": med.get("name"),
                 "dosage": dose_text,
                 "frequency": med.get("frequency"),
@@ -4168,10 +4241,14 @@ def visit_prep():
         from src.analysis.visit_prep import VisitPrepGenerator
 
         from src.report.lab_charts import MAX_CHARTS, series
+        from src.report.one_axis import MAX_CARDS, has_page, sheet
 
         sections = _visit_prep_sections(VisitPrepGenerator())
-        labs = ((_profile_data or {}).get("clinical_timeline") or {}).get("labs")
-        return jsonify({**sections, "chart_count": min(len(series(labs)), MAX_CHARTS)})
+        timeline = (_profile_data or {}).get("clinical_timeline") or {}
+        data = sheet(timeline)
+        cards = {card["name"] for card in data["cards"][:MAX_CARDS] if card["points"]} if has_page(data) else set()
+        others = [item for item in series(timeline.get("labs")) if item["name"] not in cards]
+        return jsonify({**sections, "card_count": len(cards), "chart_count": min(len(others), MAX_CHARTS)})
 
     except Exception as e:
         logger.error("Visit prep failed (error_type=%s)", type(e).__name__)
@@ -4186,12 +4263,14 @@ def visit_prep_download():
 
     try:
         from src.analysis.visit_prep import VisitPrepGenerator
+        from src.report.one_axis import readings_of
 
         generator = VisitPrepGenerator()
         sections = _visit_prep_sections(generator)
 
         REPORTS_DIR.mkdir(parents=True, exist_ok=True)
-        sections["lab_history"] = ((_profile_data or {}).get("clinical_timeline") or {}).get("labs") or []
+        sections["timeline"] = (_profile_data or {}).get("clinical_timeline") or {}
+        sections["readings"] = readings_of(_profile_data)
         output_path = REPORTS_DIR / f"visit_prep_{int(time.time())}.docx"
         generator.generate_docx(sections, output_path)
 

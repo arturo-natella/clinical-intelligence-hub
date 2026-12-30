@@ -599,6 +599,11 @@ def _singular(words) -> set:
     return {w[:-1] if len(w) > 3 and w.endswith("s") and not w.endswith("ss") else w for w in words}
 
 
+# A name's words are compared in this shortened form, so the neutral words are too
+# ("venous" loses its s like any other word).
+_UNCHANGED = frozenset(_singular(_SAME_TEST_WORDS))
+
+
 def _name_variants(name) -> list:
     """The name's words, and the words outside and inside any parentheses:
     'Creatine Kinase (CK)' is also 'creatine kinase' and 'ck'."""
@@ -607,9 +612,13 @@ def _name_variants(name) -> list:
     return [_singular(re.findall(r"[a-z0-9]+", variant)) for variant in variants]
 
 
-def matches_test(lab, test_name) -> bool:
+def matches_test(lab, test_name, also=frozenset()) -> bool:
     """Whether an entry is a result of the test an engine names: the same LOINC
-    code, or every word of the test with only words that leave it unchanged."""
+    code, or every word of the test with only words that leave it unchanged.
+
+    ``also`` names more such words for this one test: "antibody" leaves anti-Hu
+    the same test, and would not leave TSH so.
+    """
     wanted = _singular(re.findall(r"[a-z0-9]+", _text(test_name).lower()))
     if not wanted:
         return False
@@ -617,8 +626,9 @@ def matches_test(lab, test_name) -> bool:
     code = _code_of_name(test_name)
     if code and code == (_text(_field(lab, "loinc_code")) or _code_of_name(name)):
         return True
+    unchanged = _UNCHANGED | _singular(word.lower() for word in also) if also else _UNCHANGED
     return any(
-        words and wanted <= words and words - wanted <= _SAME_TEST_WORDS
+        words and wanted <= words and words - wanted <= unchanged
         for words in _name_variants(name)
     )
 

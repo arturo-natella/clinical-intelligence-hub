@@ -258,6 +258,13 @@ class TestAnomalyDetection:
             "Clean linear trajectory should produce no anomalies"
         )
 
+    def test_a_result_that_differs_by_a_hair_is_no_spike(self, investigator):
+        """Creatinine 0.99 where the line says 1.0: two measurements of one blood sample differ by more."""
+        steady = _make_trajectory([{"date": day, "value": value} for day, value in (
+            ("2025-01-01", 0.90), ("2025-04-01", 0.93), ("2025-07-01", 0.96), ("2025-10-01", 0.98), ("2026-01-01", 1.02))],
+            r_squared=0.999)
+        assert investigator.detect_anomalies(steady) == []
+
     def test_returns_expected_fields(self, investigator, spike_trajectory):
         anomalies = investigator.detect_anomalies(spike_trajectory)
         assert len(anomalies) >= 1

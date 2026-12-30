@@ -1281,7 +1281,8 @@ def test_cross_specialty_evidence_reads_each_test_s_newest_result():
         lab("Vitamin D, 25-Hydroxy", test_date="2024-01-05", value=18, unit="ng/mL", flag="Low"),
         lab("Vitamin D, 25-Hydroxy", test_date="2026-08-01", value=35, unit="ng/mL"),
     ]}})
-    assert not evidence.match_lab_marker("low vitamin d")
+    assert evidence.find_lab(("vitamin d",), "low") == ""
+    assert evidence.find_lab(("vitamin d",), "any") == "Vitamin D, 25-Hydroxy 35 ng/mL, August 1, 2026"
 
 
 def test_snowball_reads_a_normal_word_flag_as_normal():
@@ -1348,3 +1349,18 @@ def test_an_insight_saved_by_an_older_engine_is_computed_again():
     # Computed once with this engine, it is reused.
     again, changed_again = deep_insights.compute_deep_insight(profile, "biomarker_cascades")
     assert again == result and not changed_again
+
+
+@pytest.mark.parametrize("risk_names, patient_has, same", [
+    ("ast", "fasting glucose", False),
+    ("alt", "cobalt", False),
+    ("ast", "ast (sgot)", True),
+    ("alt", "alt", True),
+    ("25-hydroxyvitamin d", "vitamin d", True),
+    ("hemoglobin", "hemoglobin a1c", True),
+])
+def test_a_place_counts_a_lab_test_only_by_its_own_name(risk_names, patient_has, same):
+    """The Environment page called fasting glucose relevant to a risk that lists the liver test AST."""
+    from src.analysis.environmental import _is_same_test
+
+    assert _is_same_test(risk_names, patient_has) is same
