@@ -232,32 +232,30 @@ function glossaryKeyInText(paddedText, key) {
         || paddedText.indexOf(" " + key + "es ") !== -1;
 }
 
-function getClinicalGlossaryEntry(text) {
-    var normalized = normalizeLabGlossaryKey(text);
-    if (!normalized) return null;
-    var padded = " " + normalized + " ";
-
-    var labKeys = Object.keys(LAB_GLOSSARY);
-    for (var i = 0; i < labKeys.length; i++) {
-        if (glossaryKeyInText(padded, labKeys[i])) {
-            return LAB_GLOSSARY[labKeys[i]].summary;
-        }
-    }
-
-    var clinicalKeys = Object.keys(CLINICAL_GLOSSARY);
-    for (var j = 0; j < clinicalKeys.length; j++) {
-        if (glossaryKeyInText(padded, clinicalKeys[j])) {
-            return CLINICAL_GLOSSARY[clinicalKeys[j]];
-        }
-    }
-    return null;
+// The first word of the lists above that a text names, and what it means
+function glossaryMatch(text) {
+    var padded = " " + normalizeLabGlossaryKey(text) + " ";
+    var named = function(key) { return glossaryKeyInText(padded, key); };
+    var key = Object.keys(LAB_GLOSSARY).find(named);
+    if (key) return { key: key, summary: LAB_GLOSSARY[key].summary };
+    key = Object.keys(CLINICAL_GLOSSARY).find(named);
+    return key ? { key: key, summary: CLINICAL_GLOSSARY[key] } : null;
 }
 
+function getClinicalGlossaryEntry(text) {
+    var match = glossaryMatch(text);
+    return match && match.summary;
+}
+
+// Names the word it explains, as the text writes it: "ALT" can stand in a finding about the liver
 function plainLanguageHtml(text) {
-    var explanation = getClinicalGlossaryEntry(text);
-    if (!explanation) return "";
-    return '<div class="plain-language-note"><strong>In plain English:</strong> '
-        + escapeHtml(explanation) + "</div>";
+    var match = glossaryMatch(text);
+    if (!match) return "";
+    var written = String(text).match(new RegExp(match.key.split(" ").join("[^a-z0-9]+"), "i"));
+    var term = written ? written[0] : match.key;
+    if (/^[a-z]+\b/.test(term)) term = term.charAt(0).toUpperCase() + term.slice(1);  // but "eGFR" stays
+    return '<div class="plain-language-note"><strong>' + escapeHtml(term) + ", in plain English:</strong> "
+        + escapeHtml(match.summary) + "</div>";
 }
 
 function labelizeKey(key) {
@@ -1416,7 +1414,7 @@ var App = {
             if (data.pgx_collisions > 0) {
                 var pgxBadge = $("kpi-pgx-badge");
                 if (pgxBadge) {
-                    pgxBadge.textContent = data.pgx_collisions + " drug-gene alert" + (data.pgx_collisions > 1 ? "s" : "");
+                    pgxBadge.textContent = data.pgx_collisions + (data.pgx_collisions > 1 ? " with gene results" : " with a gene result");
                     pgxBadge.style.display = "inline-block";
                 }
             }
@@ -1458,7 +1456,9 @@ var App = {
             if (data.pgx_collisions > 0) {
                 var pgxEl = $("dash-pgx-alert");
                 if (pgxEl) {
-                    pgxEl.textContent = data.pgx_collisions + " drug-gene interaction" + (data.pgx_collisions > 1 ? "s" : "") + " detected";
+                    pgxEl.textContent = data.pgx_collisions > 1
+                        ? data.pgx_collisions + " medicines have a gene result to ask about. See the PGx map under Medications."
+                        : "One medicine has a gene result to ask about. See the PGx map under Medications.";
                     pgxEl.style.display = "block";
                 }
             }
@@ -2722,7 +2722,7 @@ var App = {
             for (var i = 0; i < data.risks.length; i++) {
                 var risk = data.risks[i];
                 var card = document.createElement("div");
-                var personalized = Boolean(risk.personalized || (risk.relevance_score && risk.relevance_score > 0));
+                var personalized = Boolean(risk.personalized);
                 card.style.cssText = "background:var(--bg-raised); border-radius:12px; padding:16px; margin-bottom:12px; border-left:3px solid " + (personalized ? "var(--accent-primary)" : "var(--border-muted)") + ";";
 
                 var header = document.createElement("div");
@@ -2747,9 +2747,8 @@ var App = {
 
                 if (risk.relevance_reasons && risk.relevance_reasons.length) {
                     var reasons = document.createElement("div");
-                    reasons.style.cssText = "font-size:13px; color:var(--accent-amber); margin-bottom:8px;";
-                    reasons.textContent = "Why this may matter for you: "
-                        + risk.relevance_reasons.map(function(r) { return r.replace(/[.\s]+$/, "") + "."; }).join(" ");
+                    reasons.style.cssText = "font-size:14px; color:var(--text-primary); margin-bottom:8px;";
+                    reasons.textContent = risk.relevance_reasons.concat(risk.note).join(". ");
                     card.appendChild(reasons);
                 }
 
@@ -2765,6 +2764,14 @@ var App = {
                     action.style.cssText = "font-size:14px; color:var(--accent-teal);";
                     action.textContent = risk.action;
                     card.appendChild(action);
+                }
+
+                if (risk.question) {
+                    var ask = document.createElement("p"), who = document.createElement("strong");
+                    ask.className = "ax-ask";
+                    who.textContent = "Ask your doctor: ";
+                    ask.append(who, risk.question);
+                    card.appendChild(ask);
                 }
 
                 if (personalized) {

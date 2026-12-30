@@ -378,6 +378,10 @@ class MissingNegativeDetector:
 
         return matched
 
+    def names_same_test(self, test_name: str, others: list) -> bool:
+        """Whether one of these names means the test, however it is written."""
+        return self._find_test_in_history(test_name, {name.lower(): date.min for name in others if name}) is not None
+
     def _find_test_in_history(
         self, test_name: str, lab_history: dict
     ) -> Optional[date]:

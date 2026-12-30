@@ -2446,8 +2446,12 @@ def _all_flags():
 
         detector = MissingNegativeDetector()
         gaps = detector.analyze(_profile_data)
+        told = [str(flag.get("missing_test") or flag.get("title") or "") for flag in flags
+                if flag.get("category") in ("Monitoring Gap", "screening_gap")]
 
         for gap in gaps_by_test(gaps):
+            if detector.names_same_test(gap["missing_test"], told):
+                continue
             status_label = (
                 "Not found in your records" if gap["status"] == "never_tested"
                 else f"Overdue by ~{gap.get('months_overdue', '?')} months"
@@ -2477,17 +2481,15 @@ def _all_flags():
         env_result = engine.analyze(_profile_data)
 
         for risk in env_result.get("risks", []):
-            # Only surface personalized risks (score > 0) or high severity
-            if risk["relevance_score"] > 0 or risk["severity"] == "high":
-                evidence = list(risk.get("relevance_reasons", []))
-                if not evidence:
-                    evidence = [risk["description"]]
+            # A place alone is no finding: those topics are on the Environment page.
+            if risk["personalized"]:
                 flags.append({
                     "severity": risk["severity"],
                     "category": "Environmental Risk",
                     "title": risk["name"],
-                    "description": risk["action"],
-                    "evidence": evidence,
+                    "description": f"{risk['action']} {risk['note']}",
+                    "evidence": risk["relevance_reasons"],
+                    "question_for_doctor": risk["question"],
                 })
     except Exception as e:
         logger.debug(
@@ -2812,11 +2814,13 @@ def get_dashboard():
     # Missing negatives / monitoring gaps
     missing = [f for f in flags if f.get("category") == "Monitoring Gap"]
 
-    # PGx collision count + details
-    pgx_alerts = analysis.get("drug_gene_interactions", [])
-    pgx_list = [{"drug": p.get("drug", ""), "gene": p.get("gene", ""),
-                 "impact": p.get("impact") or p.get("severity", "")}
-                for p in pgx_alerts[:10]]
+    # Medicines with a gene result to ask about: the ones the map on the Medications page shows
+    try:
+        from src.analysis.diagnostic_engine.pharmacogenomics import PharmacogenomicEngine
+        pgx_shown = PharmacogenomicEngine().analyze(_profile_data)["collisions"]
+    except Exception as e:
+        logger.debug("Gene results could not be counted (error_type=%s)", type(e).__name__)
+        pgx_shown = []
 
     # Cross-specialty patterns
     cross_spec = analysis.get("cross_disciplinary", [])
@@ -2848,8 +2852,7 @@ def get_dashboard():
         "flags_outside_range": len(outside_range),
         "flags_list": flags_list,
         "missing_tests": missing,
-        "pgx_collisions": len(pgx_alerts),
-        "pgx_list": pgx_list,
+        "pgx_collisions": len(pgx_shown),
         "cross_specialty_count": len(cross_spec),
         "cross_specialty_list": cross_spec_list,
         "visit_prep_items": _count_visit_prep_items(),
