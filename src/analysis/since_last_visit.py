@@ -646,6 +646,25 @@ def symptom_changes(symptoms: list, since: str, today: Optional[date] = None) ->
     return {"symptoms": found, "log_begins": min(every_day, default=None), "undated": undated}
 
 
+# The chart of labs, medicines and symptoms on the same dates, by the names it has
+# where it is drawn: the tab on the Symptoms page and the heading in the printout.
+CHART_TAB = "With Labs and Medicines"
+CHART_PAGE = "Lab Values, Medicines and Symptoms Together"
+CHART = {
+    "screen": f'Lab values, medicines and symptoms are drawn on the same dates under Symptoms, "{CHART_TAB}".',
+    "print": f'Lab values, medicines and symptoms are drawn on the same dates further on, under "{CHART_PAGE}".',
+}
+
+
+def _charted(timeline: dict, profile_data: dict, today: date) -> bool:
+    """Whether the chart has a page, by the chart's own rule. A chart that fails is not pointed to."""
+    try:
+        from src.report import one_axis  # it imports what this module imports from
+        return one_axis.has_page(one_axis.sheet(timeline, today=today, readings=one_axis.readings_of(profile_data)))
+    except Exception:
+        return False
+
+
 def front_sheet(profile_data: dict, since: Optional[str] = None, today: Optional[date] = None) -> dict:
     """Everything the sheet says, from one stored profile, for one day."""
     today = today or date.today()
@@ -667,6 +686,7 @@ def front_sheet(profile_data: dict, since: Optional[str] = None, today: Optional
                       "on_file": any(med.get("name") for med in medications)},
         "symptoms": symptom_changes(timeline.get("symptoms", []), day, today),
         "not_found": not_found(timeline, today),
+        "charted": _charted(timeline, profile_data, today),
     }
 
 
@@ -910,5 +930,7 @@ def as_text(sheet: dict, questions: list[str]) -> dict:
         "subtitle": subtitle,
         "sections": [{"heading": heading, "lines": lines, "note": note, "urgent": note == CRITICAL}
                      for heading, lines, note in sections if lines],
+        # Each place is told where the chart is in that place; the printout checks it holds the page.
+        "chart": {"heading": "Over time", **CHART} if sheet["charted"] else None,
         "closing": CONVERSATION_STARTER,
     }

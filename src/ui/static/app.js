@@ -3730,6 +3730,10 @@ var App = {
             });
             if (section.note) add(card, "p", section.urgent ? "critical-note" : "visit-prep-section-desc", section.note);
         });
+        if (sheet.chart) {
+            add(card, "h4", "", sheet.chart.heading);
+            add(card, "div", "visit-prep-symptom-row", sheet.chart.screen);
+        }
         add(card, "p", "visit-prep-section-desc", sheet.closing);
         return card;
     },
