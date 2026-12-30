@@ -150,6 +150,22 @@ def test_another_test_or_a_normal_result_is_no_finding(lab):
     assert not [(c["label"], c["matched"]) for c in ranked(labs=[lab]).values() if c["matched"]]
 
 
+WARFARIN = {"name": "Warfarin", "dosage": "5 mg", "status": "active"}
+
+
+@pytest.mark.parametrize("medicines, counts", [
+    ([], True),
+    ([WARFARIN], False),
+    ([{**WARFARIN, "name": "Coumadin", "start_date": "2026-01-10"}], False),
+    ([{**WARFARIN, "start_date": "2026-11-01"}], True),
+    ([{**WARFARIN, "status": "discontinued", "start_date": "2025-01-01", "end_date": "2026-03-01"}], True),
+], ids=["without it", "taken", "by its brand name", "started after the test", "stopped before the test"])
+def test_an_inr_that_warfarin_raises_is_no_sign_of_a_liver_disease(medicines, counts):
+    inr = result("INR", 2.6, "High", reference_low=0.8, reference_high=1.1)
+    signs = [sign for condition in ranked(labs=[inr], medications=medicines).values() for sign in condition["matched"]]
+    assert ("INR elevated" in signs) is counts
+
+
 def test_what_the_app_concluded_itself_is_no_evidence():
     data, _ = deep_insights.compute_deep_insight(
         {"clinical_timeline": {}, "analysis": {"flags": [{"title": "Snoring and daytime sleepiness"}]}},

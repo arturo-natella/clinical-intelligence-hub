@@ -20,6 +20,7 @@ from datetime import date, timedelta
 from src.analysis.ai_matcher import AIMatcher, meaning
 from src.analysis.diagnostic_engine.evidence_match import Evidence, LabNames, _day_text
 from src.analysis.imaging_findings import normalize_findings
+from src.analysis.med_lab_mapping import raised_by_dose
 from src.analysis.text_match import SOMETHING_ELSE, mentions, stated, stated_of_a_relative, tells_of_family
 from src.local_llm import call_local_text_model, parse_json_array_from_text
 from src.models import is_negated_status
@@ -1664,13 +1665,18 @@ class SnowballEngine:
                 stated(f"{status} illness", "illness")
                 and not _PAST.search(status) and not is_negated_status(status, name)))
 
+        from src.report.one_axis import medicines_of  # it imports from this package
+
+        taken = medicines_of(patient_data.get("clinical_timeline"))
         for lab in patient_data.get("labs", []):
             text, name, reader = lab.get("text", lab.get("name", "")), lab.get("name"), Evidence(labs=[lab])
+            days = _days(lab.get("test_date") or lab.get("date") or lab.get("collected_date"))
             line = text
             if name and lab_has_result(lab):  # "Ferritin 900 ng/mL (high), October 1, 2026"
                 line = reader.find_lab(LabNames(name), "any") or f"{name} {lab_result_text(lab)}"
-            add(text, "lab", lab.get("severity", "info"), title=line, lab=reader,
-                days=_days(lab.get("test_date") or lab.get("date") or lab.get("collected_date")))
+            # Warfarin raises an INR on purpose: that is no sign of an illness.
+            add(text, "lab", lab.get("severity", "info"), title=line, lab=reader, days=days,
+                present=not raised_by_dose(lab, next(iter(days), None), taken))
 
         for finding in patient_data.get("findings", []):
             add(finding.get("text", finding.get("name", "")), finding.get("type", "finding"),
