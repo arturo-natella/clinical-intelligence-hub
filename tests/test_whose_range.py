@@ -248,3 +248,48 @@ def test_a_marked_result_gets_no_green_dot_on_the_dashboard():
     answer = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=30)
     assert answer.returncode == 0, answer.stderr[-800:]
     assert json.loads(answer.stdout) == [["0.9 mg/dL", True], ["1.1 mg/dL (HIGH)", False], ["1.4 mg/dL", False], ["1.3 mg/dL (Normal)", False]]
+
+
+def test_the_kidney_question_says_what_is_off():
+    """Creatinine of 1.1, marked High, was "outside its range" in the question about a medicine's dose."""
+    def asked(*labs):
+        return everything_said(list(labs))["before and now"]["medicines"][0]["question"]
+    assert asked(*course("Creatinine", "mg/dL", (1.05, 1.08, 1.1), "High")) == (
+        "My Creatinine was 1.1 mg/dL (Dec 1, 2026), marked High in the records. Is Metformin 1000mg still the right dose for me?")
+    assert asked(*course("Creatinine", "mg/dL", (1.28, 1.29, 1.3), "")) == (
+        "My Creatinine was 1.3 mg/dL (Dec 1, 2026), above the typical range. Is Metformin 1000mg still the right dose for me?")
+
+
+def test_an_older_creatinine_doesnt_hide_a_newer_egfr_below_measure():
+    """An eGFR of "<15" is kidney failure. The creatinine of the year before was fine, and nothing was asked."""
+    old = [read_from_a_page("Creatinine", 1.0, day, "mg/dL") for day in ("2025-01-10", "2025-09-10")]
+    egfr = {**read_from_a_page("eGFR", None, "2026-12-01", "mL/min", "Low"), "value_text": "<15"}
+    (row,) = everything_said([*old, egfr])["before and now"]["medicines"]
+    assert row["kidneys"] == "Its dose depends on the kidneys. eGFR: <15 mL/min (Dec 1, 2026)."
+    assert row["question"] == ("My eGFR was <15 mL/min (Dec 1, 2026), marked Low in the records. "
+                               "Is Metformin 1000mg still the right dose for me?")
+    # Of one day both are named, and the one that moved is asked about
+    today = read_from_a_page("Creatinine", 6.5, "2026-12-01", "mg/dL", "High")
+    (row,) = everything_said([*old, today, egfr])["before and now"]["medicines"]
+    assert "eGFR: <15 mL/min" in row["kidneys"] and "6.5 mg/dL (Dec 1, 2026) now" in row["kidneys"]
+    assert row["question"].startswith("My Creatinine went from 1 to 6.5 mg/dL.")
+    # One that hasn't moved doesn't hide it either
+    (row,) = everything_said([*old, {**today, "value": 1.0, "flag": ""}, egfr])["before and now"]["medicines"]
+    assert row["question"].startswith("My eGFR was <15 mL/min")
+
+
+def test_before_and_now_names_a_mark_of_normal_too():
+    (row,) = everything_said(course("Potassium", "mmol/L", (4.1, 4.4, 5.2), "Normal"), LISINOPRIL)["before and now"]["medicines"]
+    assert row["tests"][0]["text"].endswith("Now outside the typical range (3.5 to 5 mmol/L). The records mark it Normal.")
+
+
+def test_a_value_that_stayed_the_same_went_nowhere():
+    """ "My Creatinine went from 1.1 to 1.1 mg/dL ... Could any of this have to do with it?" """
+    said = everything_said(course("Creatinine", "mg/dL", (1.1, 1.1, 1.1), "High"), {**LISINOPRIL, "start_date": "2026-05-20"})
+    assert said["trends"]["trajectories"][0]["question"].startswith("My Creatinine stayed at 1.1 mg/dL, and the records mark it High. ")
+    text = json.dumps(said["chart"])
+    assert "1.1 both times (Jan 2026 and Jun 2026), with this in between: Lisinopril started." in text
+    assert ("My Creatinine stayed at 1.1 mg/dL between Jan 2026 and Jun 2026. In that time: Lisinopril started, 20mg "
+            "(May 2026). Is that what you'd expect?") in text and "from 1.1 to 1.1" not in text
+    wobbly = everything_said(course("Creatinine", "mg/dL", (1.1, 1.12, 1.1), ""))["trends"]["trajectories"][0]
+    assert wobbly["question"].startswith("My Creatinine stayed between 1.1 and 1.12 mg/dL. ")

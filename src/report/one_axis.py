@@ -620,9 +620,11 @@ def _around(item, i, medicines, symptoms, events, readings) -> dict:
         own = f"I logged {_listing(list(dict.fromkeys(felt_names))[:3]).lower()}" if felt_names else ""
         that = ". ".join(part for part in (f"In that time: {'; '.join(came)}" if came else "", own) if part)
         if that:
-            before = item["points"][i - 1]
-            question = (f"My {item['name']} went from {number_text(before[1])} to {number_text(value)}{unit} between "
-                        f"{' and '.join(_both(before[0], day))}. {that}. Could any of this have to do with it?")
+            (since, before, _), now = item["points"][i - 1], number_text(value)
+            same = number_text(before) == now
+            question = (f"My {item['name']} {f'stayed at {now}' if same else f'went from {number_text(before)} to {now}'}{unit} "
+                        f"between {' and '.join(_both(since, day))}. {that}. "
+                        + ("Is that what you'd expect?" if same else "Could any of this have to do with it?"))
     return {"title": f"Before the result of {_full(day)}: {number_text(value)}{unit}", "days": window, "question": question,
             "steady": f"Taken all this time: {', '.join(_few(steady))}" if steady else "",
             "groups": [{"title": title, "lines": lines[:8], "more": len(lines[8:])} for title, lines in (
@@ -663,8 +665,9 @@ def _lab_words(item, mine) -> list:
         between = [short for day, _, short in turns if since < day <= until]
         if between and len(lab) < 5 + len(item["notes"]):
             since, until = _both(since, until)
-            lab.append(f"From {number_text(before)} ({since}) to {number_text(after)} ({until}), "
-                       f"with this in between: {', '.join(between)}.")
+            before, after = number_text(before), number_text(after)
+            lab.append((f"From {before} ({since}) to {after} ({until})" if before != after else
+                        f"{after} both times ({since} and {until})") + f", with this in between: {', '.join(between)}.")
     return lab
 
 

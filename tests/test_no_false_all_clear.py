@@ -321,7 +321,7 @@ def test_an_old_egfr_does_not_hide_a_new_creatinine():
     row = before_and_now([METFORMIN], [lab("eGFR", 72, "2019-03-01", "mL/min", 60, None),
                                        lab("Creatinine", 2.6, "2026-12-01", "mg/dL", 0.6, 1.3, "High")])
     assert "Creatinine: 2.6 mg/dL (Dec 1, 2026)" in row["kidneys"] and "2019" not in row["kidneys"]
-    assert row["question"] == "My Creatinine was 2.6 mg/dL (Dec 1, 2026), outside its range. Is Metformin 1000mg still the right dose for me?"
+    assert row["question"] == "My Creatinine was 2.6 mg/dL (Dec 1, 2026), above its range. Is Metformin 1000mg still the right dose for me?"
 
 
 def test_of_one_day_the_egfr_counts():

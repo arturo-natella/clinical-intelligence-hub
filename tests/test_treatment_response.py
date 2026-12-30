@@ -176,7 +176,7 @@ def test_a_kidney_value_printed_as_more_than_sixty_is_not_overlooked():
     creatinine = _lab("Creatinine", 1.4, "2025-11-20", unit="mg/dL", low=0.6, high=1.3, flag="High")
     row = _about([_med("Gabapentin", "2024-01-15", dose="300mg")], [printed, creatinine])["Gabapentin"]
     assert row["kidneys"] == ("Its dose depends on the kidneys. eGFR: >60 mL/min (Nov 20, 2025). Creatinine: 1.4 mg/dL (Nov 20, 2025).")
-    assert row["question"] == ("My Creatinine was 1.4 mg/dL (Nov 20, 2025), outside its range. "
+    assert row["question"] == ("My Creatinine was 1.4 mg/dL (Nov 20, 2025), above its range. "
                                "Is Gabapentin 300mg still the right dose for me?")
 
 

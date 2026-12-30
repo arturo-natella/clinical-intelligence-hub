@@ -282,7 +282,9 @@ class TrajectoryForecaster:
         ask = "Should we keep an eye on it, and how often should it be checked?"
         if item["unfit"]:
             ask = "Is that where it should be for me?"
-        moved = f"is {said(ys[-1])}" if item["unfit"] else f"went from {number_text(ys[0])} to {said(ys[-1])}"
+        moved = (f"is {said(ys[-1])}" if item["unfit"] else
+                 f"went from {number_text(ys[0])} to {said(ys[-1])}" if number_text(ys[0]) != number_text(ys[-1]) else
+                 f"stayed at {high}" if min(ys) == max(ys) else f"stayed between {low} and {high}")
         if direction == "stable":
             about = f"Hardly changed: {f'{low} to {high}' if min(ys) != max(ys) else high} {when}"
         elif direction == "varying":

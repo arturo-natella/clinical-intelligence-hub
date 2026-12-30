@@ -61,13 +61,22 @@ def _direction(item, before, now) -> str:
     first, last = _off(item, before[1]), _off(item, now[1])
     if not last:
         return f" Now inside {where}." if first else f" Inside {where} both times."
+    told = f" The records mark it {item['mark']}." if item["mark"] else ""
     if not first:
-        return f" Now outside {where}."
+        return f" Now outside {where}.{told}"
     if (was := _side(item, before[1])) != (now_at := _side(item, now[1])):
-        return f" Was {was} {where}, is now {now_at} it."
+        return f" Was {was} {where}, is now {now_at} it.{told}"
     if last <= 0.95 * first:
-        return f" Closer to {where} than before."
-    return f" Farther from {where} than before." if first <= 0.95 * last else f" About as far from {where} as before."
+        return f" Closer to {where} than before.{told}"
+    return (f" Farther from {where} than before." if first <= 0.95 * last else f" About as far from {where} as before.") + told
+
+
+def _how_off(item) -> str:
+    """How the newest result is off: by its mark, or by its side of the range."""
+    side = _side(item, item["points"][-1][1])
+    return (item["newer"]["mark"] if item["newer"] else
+            f", {side} {'the typical' if item['typical'] else 'its'} range" if side else
+            f", marked {item['mark']} in the records" if item["mark"] else "")
 
 
 def _course(item, med) -> str:
@@ -128,14 +137,15 @@ def _kidneys(med, label, courses, labs) -> tuple:
     # One that isn't a plain number, like ">60"
     printed = max(((measured_on(lab), is_egfr(lab_name(lab)), lab) for lab in newest_in_words(labs).values()
                    if is_kidney_value(lab_name(lab))), key=lambda value: value[:2], default=None)
-    lead = "Its dose depends on the kidneys."
+    lead, ask = "Its dose depends on the kidneys.", ""
     if printed and printed[:2] > (day, egfr_first):
         (_, egfr, lab), said = printed, in_words(printed[2])
         lead += f" {lab_name(lab)}: {said['result']} ({_full(said['day'])})."
-        if egfr_first or not egfr or not item:
-            ask = said["outside"] or said["result"].startswith("<" if egfr else ">")
-            return lead, ask and (f"My {lab_name(lab)} {said['was']} ({_full(said['day'])}){said['mark']}. "
-                                  f"Is {label} still the right dose for me?") or "", ""
+        if said["outside"] or said["result"].startswith("<" if egfr else ">"):
+            ask = (f"My {lab_name(lab)} {said['was']} ({_full(said['day'])}){said['mark']}. "
+                   f"Is {label} still the right dose for me?")
+        if egfr_first or not egfr or not item or item["newer"] or ask and printed[0] > day:
+            return lead, ask, ""
     if not item:
         return (f"{lead} The records hold no eGFR or creatinine.", "",
                 f"I don't see a kidney value in my records. Should my kidneys be checked for {label}?")
@@ -154,8 +164,8 @@ def _kidneys(med, label, courses, labs) -> tuple:
         return text, (f"My {item['name']} went from {number_text(first)} to {number_text(last)}{_unit(item)}. "
                       f"Is {label} still the right dose for me?"), ""
     if now[2]:
-        return text, f"My {item['name']} was {_said(item, now)}, outside its range. Is {label} still the right dose for me?", ""
-    return text, "", ""
+        return text, f"My {item['name']} was {_said(item, now)}{_how_off(item)}. Is {label} still the right dose for me?", ""
+    return text, ask, ""
 
 
 def _names(note, med) -> bool:
@@ -259,15 +269,8 @@ def _question(name, label, felt, kidneys, mine, missing, today) -> str:
         was = f"{newer['was']} ({_full(newer['day'])})" if newer else f"was {_newest(item)}"
         return f"My {item['name']} {was}{then} with {label}?"
 
-    def off(item):
-        """How the newest result is off: by its mark, or by its side of the range."""
-        side = _side(item, item["points"][-1][1])
-        whose = "the typical" if item["typical"] else "its"
-        return (item["newer"]["mark"] if item["newer"] else f", {side} {whose} range" if side else
-                f", marked {item['mark']} in the records" if item["mark"] else "")
-
     inr = [about(item, ". Is that where it should be for me") for item in mine if item["unfit"]]
-    out = [about(item, f"{off(item)}. Is that where we want it") for item in mine if outside_now(item)]
+    out = [about(item, f"{_how_off(item)}. Is that where we want it") for item in mine if outside_now(item)]
     lately = [row for row in felt if row[0] >= today - _LATELY and row[1] != "low"]
     return next(filter(None, (*inr[:1], logged(lately), kidneys, *out[:1], logged(felt), missing)), "")
 
