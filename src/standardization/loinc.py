@@ -640,6 +640,15 @@ def _own_range(name: str, code: str, unit: str) -> tuple:
     return (known["reference_low"], known["reference_high"]) if known and units_confirm(unit, known["unit"]) else (None, None)
 
 
+@lru_cache(maxsize=4096)
+def longer_names(name: str) -> tuple:
+    """The names of other tests that hold this one, the longest first: "hemoglobin a1c" for "Hemoglobin"."""
+    table = _own_table()
+    key, own = table._normalize(name), (table.lookup(name) or {}).get("code")
+    return tuple(sorted((other for other, code in table._name_index.items()
+                         if key and other != key and code != own and f" {key} " in f" {other} "), key=len, reverse=True))
+
+
 def is_typical_range(lab: dict) -> bool:
     """Whether the range saved with a result may be this table's, not the record's.
 

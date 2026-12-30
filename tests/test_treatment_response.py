@@ -83,7 +83,7 @@ def test_a_missing_before_or_after_is_named_once_for_all_tests():
     after = _about([METFORMIN], [_lab("HbA1c", 8.2, "2025-12-01"), _lab("Glucose", 156, "2025-12-01", "mg/dL", 70, 100)])["Metformin"]
     assert after["tests"] == []
     assert after["alone"] == ("Glucose 156 mg/dL (Dec 1, 2025) and HbA1c 8.2 % (Dec 1, 2025). "
-                              "The records hold no result from before to compare with.")
+                              "The records hold no result from before Apr 1, 2025 to compare with.")
     before = _about([METFORMIN], [_lab("HbA1c", 9.1, "2025-03-01")])["Metformin"]
     assert before["tests"][0]["text"] == "9.1 % (Mar 1, 2025) before. The records hold no result since then."
 

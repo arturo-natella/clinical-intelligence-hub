@@ -118,6 +118,11 @@ var LabResults = {
     _DASHES: ["-", "--", "---", "–", "—", ".", "..", "...", "?", "??"],
     _HIGH_FLAGS: ["high", "h", "hh", "critical high", "high critical", "elevated", "↑", "▲"],
     _LOW_FLAGS: ["low", "l", "ll", "critical low", "low critical", "↓", "▼"],
+    _CRITICAL_FLAGS: {
+        "hh": "CRITICAL HIGH", "critical high": "CRITICAL HIGH", "high critical": "CRITICAL HIGH",
+        "ll": "CRITICAL LOW", "critical low": "CRITICAL LOW", "low critical": "CRITICAL LOW",
+        "c": "CRITICAL", "crit": "CRITICAL", "critical": "CRITICAL", "aa": "CRITICALLY ABNORMAL"
+    },
     _BLANK_TEXTS: ["null", "na", "n a", "not applicable", "unknown", "tbd"],
 
     _numberText: function(value) {
@@ -296,16 +301,30 @@ var LabResults = {
         return LabResults._text(lab.name || lab.test_name).toLowerCase().replace(/[^a-z0-9]/g, "");
     },
 
+    // The day that puts results in order: "" without one, and for one still to
+    // come, which was misread. No such entry passes for the newest.
+    resultDay: function(lab) {
+        var now = new Date(), two = function(n) { return (n < 10 ? "0" : "") + n; };
+        var today = now.getFullYear() + "-" + two(now.getMonth() + 1) + "-" + two(now.getDate());
+        var day = (lab && lab.test_date) || "";
+        return day.slice(0, 10) > today ? "" : day;
+    },
+
     // Entries sorted newest first; the newest with a result, else the newest.
     // On one day an entry's own result comes before one listed with
-    // procedures, and a flagged one before an unflagged one.
+    // procedures, one marked critical before any other, a flagged one before an
+    // unflagged one, and one outside its range before one inside it.
     newestWithResult: function(entries) {
         var best = null, bestRank = -1;
         for (var i = 0; i < entries.length; i++) {
             var lab = entries[i];
             if (!LabResults.hasResult(lab)) continue;
-            if (best && (lab.test_date || "") !== (best.test_date || "")) break;
-            var rank = (LabResults.hasResult(lab, false) ? 2 : 0) + (LabResults.isFlagged(LabResults.labFlag(lab)) ? 1 : 0);
+            if (best && LabResults.resultDay(lab) !== LabResults.resultDay(best)) break;
+            var number = LabResults.trendNumber(lab), flag = LabResults.labFlag(lab);
+            var outside = lab.outside || number != null && (lab.reference_low != null && number < lab.reference_low
+                || lab.reference_high != null && number > lab.reference_high);
+            var rank = (LabResults.hasResult(lab, false) ? 8 : 0) + (LabResults.isCritical(flag) ? 4 : 0)
+                + (LabResults.isFlagged(flag) ? 2 : 0) + (outside ? 1 : 0);
             if (rank > bestRank) { best = lab; bestRank = rank; }
         }
         return best || (entries.length ? entries[0] : null);
@@ -338,10 +357,18 @@ var LabResults = {
     flagText: function(flag, hasResult) {
         var shown = LabResults.labFlag({flag: flag}), key = LabResults.flagKey(flag);
         if (!shown) return hasResult ? "Not flagged" : "";
+        if (Object.prototype.hasOwnProperty.call(LabResults._CRITICAL_FLAGS, key)) return LabResults._CRITICAL_FLAGS[key];
         if (LabResults._HIGH_FLAGS.indexOf(key) !== -1) return "HIGH";
         if (LabResults._LOW_FLAGS.indexOf(key) !== -1) return "LOW";
         if (LabResults._NORMAL_LABELS.indexOf(key) !== -1) return "Normal";
         return shown;
+    },
+
+    // Whether the record marks a result as critical, however the lab writes it:
+    // "HH", "C", "Panic low".
+    isCritical: function(flag) {
+        return LabResults.isFlagged(flag) && /\b(critical|critically|panic)\b/i.test(LabResults.flagText(flag, false))
+            && !/\b(not|non)\b/i.test(flag);
     },
 
     // "Not flagged" only for an entry's own result: an outcome copied from a

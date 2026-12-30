@@ -20,11 +20,10 @@ from datetime import datetime, date, timedelta
 from pathlib import Path
 from typing import Optional
 
-from src.analysis.flag_questions import gaps_by_test, question_for_flag, question_for_gap, unmarked_outside
+from src.analysis.flag_questions import gaps_by_test, lab_flags, question_for_flag, question_for_gap, unmarked_outside
 from src.analysis.interaction_timeline import medicine_pairs, question_for_pair
 from src.analysis.symptom_analytics import STRENGTHS, claim_ratings, part_of_day, standout, strength_over_time
 from src.local_llm import call_local_text_model
-from src.standardization.loinc import is_typical_range
 from src.standardization.record_categories import (
     is_flagged,
     lab_flag,
@@ -134,7 +133,7 @@ class VisitPrepGenerator:
         """Results marked in the records, or outside their range without a mark, and whether they rose or fell."""
         labs = timeline.get("labs", [])
         flagged = []
-        unmarked = {lab_test_key(results[0]): side for results, side in unmarked_outside(timeline)}
+        unmarked = {lab_test_key(entry["results"][0]): entry for entry in unmarked_outside(timeline)}
 
         # One group per test, however its name is written.
         lab_groups = {}
@@ -149,8 +148,8 @@ class VisitPrepGenerator:
                 continue
 
             latest = entries[0]
-            side = unmarked.get(lab_test_key(latest))
-            if side or is_flagged(lab_flag(latest)):
+            outside = unmarked.get(lab_test_key(latest))
+            if outside or is_flagged(lab_flag(latest)):
                 # Unknown unless two plain numbers in one unit, from two days, compare.
                 trend = "—"
                 previous = entries[1] if len(entries) >= 2 else {}
@@ -164,8 +163,7 @@ class VisitPrepGenerator:
                     "value": latest.get("value"),
                     "unit": latest.get("unit") or "",
                     "result": lab_result_text(latest),
-                    "flag": (f"{side} {'a typical' if is_typical_range(latest) else 'its'} range, not marked" if side
-                             else lab_flag(latest).lower()),
+                    "flag": f"{outside['side']} {outside['of']}, not marked" if outside else lab_flag(latest).lower(),
                     "reference_range": latest.get("reference_range", ""),
                     "test_date": latest.get("test_date"),
                     "trend": trend,
@@ -181,10 +179,13 @@ class VisitPrepGenerator:
     ) -> list:
         """Auto-generated questions from flags, interactions, symptoms,
         and missing negative monitoring gaps."""
-        questions = []
+        # What the records mark as critical stands first
+        known, saved = analysis.get("flags", []), analysis.get("questions_for_doctor", [])
+        own = lab_flags(timeline, known)
+        questions = [{"source": "flag", "question": flag["question_for_doctor"]} for flag in own if flag["severity"] == "critical"]
 
         # From existing questions_for_doctor
-        for q in analysis.get("questions_for_doctor", []):
+        for q in saved:
             questions.append({"source": "analysis", "question": q})
 
         # From pairs of medicines taken now, and from a gene result that matters for one
@@ -204,7 +205,7 @@ class VisitPrepGenerator:
         # From clinical flags — prefer the tailored per-flag question when the
         # analysis wrote one; high and critical flags without one get a question
         # made from the record. The others are added from the Flags page.
-        for flag in analysis.get("flags", []):
+        for flag in known:
             tailored = str(flag.get("question_for_doctor") or "").strip()
             if tailored:
                 questions.append({"source": "flag", "question": tailored})
@@ -212,6 +213,18 @@ class VisitPrepGenerator:
             sev = flag.get("severity", "").lower()
             if sev in ("high", "critical"):
                 questions.append({"source": "flag", "question": question_for_flag(flag, timeline)})
+
+        # One question for the results nothing above asks about. Each has its own on the Flags page
+        above = {q.get("question") if isinstance(q, dict) else q for q in saved}
+        names = [name for flag in own if flag["severity"] != "critical" and flag["question_for_doctor"] not in above
+                 for name in flag["tests"]]
+        if names:
+            listed = names[:5] + [f"{len(names) - 5} more"] * (len(names) > 5)
+            questions.append({"source": "flag", "question": (
+                f"One of my lab results is marked or outside its range: {names[0]}. "
+                "Does it need a closer look, and what could be behind it?" if len(names) == 1 else
+                f"Some of my lab results are marked or outside their range: {', '.join(listed[:-1])} and {listed[-1]}. "
+                "Which of them need a closer look, and what could be behind them?")})
 
         # From what the doctor said about a symptom, and what was rated when it was logged
         for sym in timeline.get("symptoms", []):

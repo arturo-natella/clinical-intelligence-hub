@@ -39,7 +39,7 @@ if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
 
 from src.analysis.flag_questions import (
-    MARKED, OUTSIDE, OWN_GOAL, gaps_by_test, lab_flags, outside_words, question_for_flag, question_for_gap,
+    MARKED, OUTSIDE, OWN_GOAL, gaps_by_test, lab_flags, outside_words, own_goal, question_for_flag, question_for_gap,
 )
 from src.models import is_negated_status
 from src.standardization.loinc import is_typical_range
@@ -50,8 +50,10 @@ from src.standardization.record_categories import (
     lab_result_text,
     latest_results,
     mark_text,
+    newest_results,
     normalize_lab_procedures,
     plain_number,
+    result_day,
     unit_key,
 )
 
@@ -2187,13 +2189,11 @@ def get_medications():
 @app.route("/api/labs")
 def get_labs():
     """Get lab results."""
-    from src.report.one_axis import medicines_of
-
     if not _profile_data:
         return jsonify([])
     timeline = normalize_lab_procedures(_profile_data.get("clinical_timeline", {}))
-    medicines = medicines_of(timeline)
-    return jsonify([{**lab, "typical_range": is_typical_range(lab), "outside": outside_words(lab, timeline, medicines)}
+    outside = outside_words(timeline)
+    return jsonify([{**lab, "typical_range": is_typical_range(lab), "outside": outside.get(id(lab), "")}
                     for lab in timeline.get("labs", [])])
 
 
@@ -2562,13 +2562,19 @@ def _prepare_loaded_profile(profile):
 
 # ── Dashboard Helpers ─────────────────────────────────────
 
-def _get_latest_labs(labs):
+def _get_latest_labs(labs, medications=()):
     """Return the most recent result for each test, however its name is written.
 
     Dates are read as test_date, then the legacy date / collected_date, so an
-    older payload is not ordered as if it were undated.
+    older payload is not ordered as if it were undated. "outside" says what an unmarked
+    result is outside of; the range says nothing about one with a goal of its own.
     """
-    return [dict(lab) for lab in latest_results(labs)]
+    from src.report.one_axis import medicines_of
+
+    timeline = {"labs": labs, "medications": medications}
+    outside, medicines = outside_words(timeline), medicines_of(timeline)
+    return [{**lab, "outside": outside.get(id(lab), ""), "own_goal": bool(own_goal(lab, timeline, medicines))}
+            for lab in latest_results(labs)]
 
 
 def _normalize_lab_name(raw: str) -> str:
@@ -2599,20 +2605,17 @@ def _get_lab_trends(labs):
     by_name, worded = defaultdict(list), {}
     # Map normalized keys -> display name (use first occurrence as canonical)
     display_names = {}
-    for lab in labs:
+    # The oldest first, and of one day the one that counts as the newest last
+    for lab in reversed(newest_results(labs)):
         raw_name = lab.get("test_name") or lab.get("name") or "Unknown"
         norm = _normalize_lab_name(raw_name)
         if norm not in display_names:
             display_names[norm] = _lab_display_name(raw_name)
-        date = (
-            lab.get("test_date")
-            or lab.get("date")
-            or lab.get("collected_date")
-            or ""
-        )
+        date = result_day(lab)
         # Time-scale rendering (d3.scaleTime) needs real dates; empty-string
         # dates parse to Invalid Date and collapse every point onto the same
         # x coordinate, which looks like "several Low readings on one day".
+        # A day still to come was misread and is none either.
         if not date:
             continue
         # A value printed with "<" or beside other text is not a point on a line.
@@ -2628,18 +2631,17 @@ def _get_lab_trends(labs):
                 "typical": is_typical_range(lab),
                 "marked": mark_text(lab) if is_flagged(lab_flag(lab)) else "",
             })
-        elif lab_has_result(lab) and date > worded.get(norm, {"date": ""})["date"]:
+        elif date >= worded.get(norm, {"date": ""})["date"]:
             worded[norm] = {"text": lab_result_text(lab), "date": date}
     # Only return tests with 3+ data points in the newest point's unit, by date:
     # one axis cannot hold 7.5 % and 58 mmol/mol.
     trends = {}
     for norm, points in by_name.items():
-        points = sorted(points, key=lambda p: p["date"])
         unit = points[-1]["_unit_key"]
         points = [p for p in points if p.pop("_unit_key") == unit]
         if len(points) >= 3:
             # The last point is not the newest result then, and the page says so
-            if norm in worded and points[-1]["date"] < worded[norm]["date"] <= f"{datetime.now():%Y-%m-%d}":
+            if norm in worded and points[-1]["date"] < worded[norm]["date"]:
                 points[-1]["newer"] = worded[norm]
             trends[display_names[norm]] = points
     return trends
@@ -2741,7 +2743,7 @@ def get_dashboard():
 
     # Latest labs with flags
     labs = clinical.get("labs", [])
-    latest_labs = _get_latest_labs(labs)
+    latest_labs = _get_latest_labs(labs, clinical.get("medications", []))
 
     # Labs with 3+ data points for sparklines
     lab_trends = _get_lab_trends(labs)

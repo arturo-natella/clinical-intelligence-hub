@@ -185,7 +185,7 @@ def test_js_flag_text_never_calls_an_unflagged_result_normal():
         "[LabResults.flagText(null, true), LabResults.flagText('', false), LabResults.flagText('Normal', true),"
         " LabResults.flagText('h', true), LabResults.flagText('Critical low', true), LabResults.flagText('Abnormal', true)]"
     )
-    assert labels == ["Not flagged", "", "Normal", "HIGH", "LOW", "Abnormal"]
+    assert labels == ["Not flagged", "", "Normal", "HIGH", "CRITICAL LOW", "Abnormal"]
 
 
 # ── Server views ─────────────────────────────────────────────

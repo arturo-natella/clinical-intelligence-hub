@@ -24,7 +24,8 @@ from src.analysis.side_effect_scorer import COMMON_SIDE_EFFECTS, GENE_DRUG_RISK
 from src.analysis.text_match import stated, tells_of_family_or_past
 from src.models import is_negated_status
 from src.report.lab_charts import (
-    TYPICAL, MIN_DAYS, _ticks as value_ticks, dated_ahead, in_no_one_unit, limits, measured_on, outside_now, series,
+    TYPICAL, MIN_DAYS, _ticks as value_ticks, beside_the_mark, dated_ahead, in_no_one_unit, limits, measured_on, outside_now,
+    series,
 )
 from src.standardization.record_categories import is_flagged, matches_test, number_text
 from src.standardization.rxnorm_db import generic_name
@@ -655,9 +656,7 @@ def _lab_words(item, mine) -> list:
         lab.insert(0, newer["says"])
     elif item["range"] or item["mark"]:
         where = f"the {'typical ' if item['typical'] else ''}range ({item['range']})"
-        lab.append(f"The records mark the newest result {item['mark']}"
-                   + (f", though it's {_side(item, last) or 'inside'} {where}." if item["range"] else ".")
-                   if is_flagged(item["mark"]) else
+        lab.append(f"The records mark the newest result {item['mark']}{beside_the_mark(item, where)}." if is_flagged(item["mark"]) else
                    f"The newest result is {_side(item, last) or 'inside'} {where}"
                    + (f", though the records mark it {item['mark']}." if item["mark"] else "."))
     lab += item["notes"]

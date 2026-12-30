@@ -409,6 +409,8 @@ class ReportBuilder:
         # A test is flagged by an entry with a result: one listed without a
         # result never stands in for it.
         entries = timeline.model_dump(mode="json")
+        words = outside_words(entries)
+        beside = {id(lab): words.get(id(entry), "") for entry, lab in zip(entries["labs"], timeline.labs)}
         flagged_labs = []
         for group in lab_groups.values():
             resulted = newest_results(group)
@@ -432,7 +434,7 @@ class ReportBuilder:
 
                 latest = resulted[0]
                 if latest is not flagged:
-                    label = self._flag_label(latest, entries)
+                    label = self._flag_label(latest, beside)
                     self._doc.add_paragraph(
                         f"    {self._other_result_label(latest, flagged)}: {lab_result_text(latest)}"
                         f"{f' [{label}]' if label else ''} on {self._lab_date(latest)}"
@@ -450,14 +452,16 @@ class ReportBuilder:
         if unmarked := unmarked_outside(entries):
             self._doc.add_heading("Not Marked in the Records, but Outside a Range", level=2)
             as_read = {id(entry): lab for entry, lab in zip(entries["labs"], timeline.labs)}
-            for results, side in unmarked:
-                lab = as_read[id(results[0])]
-                whose = "the typical" if is_typical_range(results[0]) else "its reference"
+            for entry in unmarked:
+                lab = as_read[id(entry["results"][0])]
+                held = entry["of"] if entry["goal"] else f"{'the typical' if entry['typical'] else 'its reference'} range, {entry['range']}"
                 p = self._doc.add_paragraph()
                 p.add_run(f"{lab.name}: ").bold = True
-                p.add_run(f"{lab_result_text(lab)} on {self._lab_date(lab)} ({side} {whose} range, {range_text(results[0])})"
+                p.add_run(f"{lab_result_text(lab)} on {self._lab_date(lab)} ({entry['side']} {held})"
                           f"  [{self._format_provenance(lab.provenance)}]")
-            if any(is_typical_range(results[0]) for results, _ in unmarked):
+                if entry["goal"]:
+                    self._doc.add_paragraph(f"    {entry['goal']['says']}")
+            if any(entry["typical"] for entry in unmarked):
                 self._doc.add_paragraph(TYPICAL)
             self._ask("Nothing in my records marks this result. Does it need a closer look?" if len(unmarked) == 1 else
                       "Nothing in my records marks these results. Does one of them need a closer look?")
@@ -486,7 +490,7 @@ class ReportBuilder:
             row.cells[0].text = lab.name
             row.cells[1].text = lab_result_text(lab, include_unit=False)
             row.cells[2].text = lab.unit or "—"
-            row.cells[3].text = self._flag_label(lab, entries) or "—"
+            row.cells[3].text = self._flag_label(lab, beside) or "—"
             row.cells[4].text = str(lab.test_date or "Unknown")
             row.cells[5].text = self._format_provenance(lab.provenance)
         if len(resulted) > 100:
@@ -535,13 +539,14 @@ class ReportBuilder:
         return is_flagged(lab_flag(lab))
 
     @staticmethod
-    def _flag_label(lab, entries) -> str:
-        """The flag as recorded, or "Above typical range"; 'Not flagged' only for the entry's own result.
+    def _flag_label(lab, beside) -> str:
+        """The flag as recorded, or what stands beside the result, like "Above typical range"; 'Not flagged' only
+        for the entry's own result.
 
         An outcome copied from a procedure list never carried a flag, so no
         claim is made about one.
         """
-        return (lab_flag(lab) or outside_words(lab.model_dump(mode="json"), entries)
+        return (lab_flag(lab) or beside.get(id(lab))
                 or ("Not flagged" if lab_has_result(lab, include_outcome=False) else ""))
 
     @staticmethod

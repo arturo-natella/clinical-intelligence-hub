@@ -1800,8 +1800,8 @@ var App = {
         for (var oi = 0; oi < order.length; oi++) {
             var g = buckets[order[oi]];
             g.entries.sort(function(a, b) {
-                var ad = a.test_date || "";
-                var bd = b.test_date || "";
+                var ad = LabResults.resultDay(a);
+                var bd = LabResults.resultDay(b);
                 if (ad === bd) return 0;
                 if (!ad) return 1;
                 if (!bd) return -1;
@@ -2209,7 +2209,9 @@ var App = {
         if (text === "Not flagged" && outside) text = outside;
         if (!text) return wrapper;  // no result and no flag: nothing to badge
 
-        if (text === "HIGH") {
+        if (LabResults.isCritical(flag)) {
+            wrapper.className = "badge badge-critical";
+        } else if (text === "HIGH") {
             wrapper.className = "badge badge-high";
         } else if (text === "LOW" || text === outside) {
             wrapper.className = "badge badge-moderate";
@@ -2229,9 +2231,9 @@ var App = {
     _normalizedFlagLabel: function(flag) {
         var text = LabResults.flagText(flag, false);
         if (!text || text === "Normal") return "";
-        if (text === "HIGH") return "High";
-        if (text === "LOW") return "Low";
-        return text;
+        // "HIGH" and "CRITICAL LOW" as words: "High", "Critical Low"
+        return /^(CRITICAL|CRITICALLY|ABNORMAL|HIGH|LOW| )+$/.test(text)
+            ? text.toLowerCase().replace(/\b[a-z]/g, function(first) { return first.toUpperCase(); }) : text;
     },
 
     _isFlaggedLab: function(flag) {

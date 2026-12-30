@@ -14,7 +14,7 @@ from datetime import date, timedelta
 
 from src.analysis.side_effect_scorer import COMMON_SIDE_EFFECTS
 from src.analysis.flag_questions import lab_name
-from src.report.lab_charts import how_off, in_words, measured_on, newest_in_words, outside_now, series
+from src.report.lab_charts import beside_the_mark, how_off, in_words, measured_on, newest_in_words, outside_now, series
 from src.report.one_axis import (
     _STRENGTH, _acts_on, _count, _day, _full, _key, _known, _linked, _listing, _off, _plain, _same_symptom, _side, _span,
     _unit, _when, _words, dosed_by_kidneys, is_egfr, is_kidney_value, medicines_of,
@@ -58,8 +58,7 @@ def _direction(item, before, now) -> str:
     """Where the newest result stands against the range, compared with the one before. Without a range only its mark."""
     where = f"{'the typical' if item['typical'] else 'its'} range ({item['range']})"
     if is_flagged(item["mark"]):
-        return f" The records mark it {item['mark']}" + (
-            f", though it's {_side(item, now[1]) or 'inside'} {where}." if item["range"] else ".")
+        return f" The records mark it {item['mark']}{beside_the_mark(item, where)}."
     if item["low"] is None and item["high"] is None:
         return ""
     first, last = _off(item, before[1]), _off(item, now[1])
@@ -324,7 +323,7 @@ def compare(timeline, today=None) -> dict:
             "name": med["name"], "dose": dose, "since": _since(med),
             "tests": [{"name": item["name"], "text": _course(item, med), "also": _also(item, med, medicines),
                        "source": _source(item, med)} for item in mine if item not in alone],
-            "alone": named and f"{named}. The records hold no result from before to compare with.",
+            "alone": named and f"{named}. The records hold no result from before {_full(_begun(med))} to compare with.",
             "kidneys": kidneys, "felt": [{"name": row[2], "text": row[4]} for row in felt],
             "question": _question(med["name"], label, felt if med["taken"] else [], moved,
                                   mine, missing, today),

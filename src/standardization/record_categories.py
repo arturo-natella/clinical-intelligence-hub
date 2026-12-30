@@ -14,6 +14,7 @@ the browser in src/ui/static/js/lab_results.js.
 """
 
 from copy import deepcopy
+from datetime import date
 from decimal import Decimal
 from functools import lru_cache
 import re
@@ -355,6 +356,12 @@ def mark_text(lab) -> str:
     return _SHORT_FLAGS.get(flag_key(_field(lab, "flag")), lab_flag(lab))
 
 
+def marked_critical(lab) -> bool:
+    """Whether the records mark a result as critical, in any of the ways labs write it: "HH", "C", "Panic low"."""
+    words = flag_key(mark_text(lab)).split()
+    return is_flagged(lab_flag(lab)) and bool({"critical", "critically", "panic"} & set(words)) and not {"not", "non"} & set(words)
+
+
 def flag_key(flag) -> str:
     """A flag for comparing: its words ('non reactive'), or its symbol ('\u2191')."""
     flag = lab_flag({"flag": flag})
@@ -533,7 +540,7 @@ def against(lab, low, high) -> str:
             return ""
         sign, value = signed[1][0], float(signed[2].replace(",", ""))
     if sign == "<":
-        return ("within" if value <= high else "") if not low else "below" if value <= low else ""
+        return ("within" if high is None or value <= high else "") if not low else "below" if value <= low else ""
     if sign == ">":
         return ("within" if value >= low else "") if high is None else "above" if value >= high else ""
     return "below" if low is not None and value < low else "above" if high is not None and value > high else "within"
@@ -582,18 +589,33 @@ def _date_key(lab) -> str:
     return value.isoformat() if hasattr(value, "isoformat") else _text(value)
 
 
+def result_day(lab, today=None) -> str:
+    """The day that puts results in order: '' without one, and for one still to come, which was misread."""
+    day = _date_key(lab)
+    return "" if day[:10] > (today or date.today().isoformat()) else day
+
+
+def _lies_outside(lab) -> bool:
+    try:
+        return against(lab, _field(lab, "reference_low"), _field(lab, "reference_high")) in ("below", "above")
+    except TypeError:  # a range saved as text
+        return False
+
+
 def newest_results(labs) -> list:
     """Entries with a result, newest first.
 
     On one day an entry with a result of its own comes before one listed with
-    procedures, and a flagged one before an unflagged one, since nothing says
-    which came later; otherwise stored order is kept. Undated entries come last.
+    procedures, one marked critical before any other, a flagged one before an
+    unflagged one, and one outside its range before one inside it, since nothing
+    says which came later; otherwise stored order is kept. Undated entries come
+    last, and those dated ahead with them.
     """
-    resulted = [lab for lab in labs if lab_has_result(lab)]
+    resulted, today = [lab for lab in labs if lab_has_result(lab)], date.today().isoformat()
     return sorted(
         resulted,
-        key=lambda lab: (_date_key(lab), lab_has_result(lab, include_outcome=False),
-                         is_flagged(lab_flag(lab))),
+        key=lambda lab: (result_day(lab, today), lab_has_result(lab, include_outcome=False),
+                         marked_critical(lab), is_flagged(lab_flag(lab)), _lies_outside(lab)),
         reverse=True,
     )
 

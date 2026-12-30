@@ -270,17 +270,18 @@ var DashboardCharts = {
             var withFlag = LabResults.labFlag(lab) && shown.toLowerCase().indexOf(flagShown.toLowerCase()) === -1
                 ? shown + " (" + flagShown + ")" : shown;
 
-            if (lo !== null && hi !== null && val !== null && !isNaN(lo) && !isNaN(hi) && hi > lo) {
+            // The range says nothing about an INR on warfarin
+            if (lo !== null && hi !== null && val !== null && !isNaN(lo) && !isNaN(hi) && hi > lo && !lab.own_goal) {
                 // The range is the middle of the track; far outside stays on its end
                 var at = Math.min(Math.max(((val - lo) / (hi - lo) + 0.4) / 1.8, 0), 1) * 100;
                 var color = inside && !marked ? self.colors.inRange : self.colors.outRange;
                 var track = row.append("div").attr("class", "dash-row-track dash-row-range");
                 track.append("div").attr("class", "dash-range-band");
                 track.append("div").attr("class", "dash-range-dot").attr("style", "left:" + at + "%; background:" + color);
-                // Where the mark in the records and the range disagree, both are shown
-                row.append("div").attr("class", "dash-row-value").text(inside === marked ? withFlag : shown);
+                row.append("div").attr("class", "dash-row-value").text(marked || !inside ? withFlag : shown);
             } else {
-                row.append("div").attr("class", "dash-row-value dash-row-words").text(withFlag);
+                row.append("div").attr("class", "dash-row-value dash-row-words")
+                    .text(withFlag + (lab.outside ? " (" + lab.outside.toLowerCase() + ")" : ""));
             }
         });
     },

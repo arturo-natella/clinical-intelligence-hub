@@ -80,7 +80,7 @@ def test_a_result_outside_its_range_becomes_a_finding_with_its_history():
 
 
 def test_hs_crp_is_the_crp_hs_of_the_record():
-    known = [{"title": "Elevated hs-CRP", "category": "Lab Finding"}]
+    known = [{"title": "Elevated hs-CRP", "description": "hs-CRP 3.8 mg/L.", "category": "Lab Finding"}]
     assert lab_flags({"labs": [_lab("CRP (hs)", 3.8, "mg/L", "H")]}, known) == []
 
 

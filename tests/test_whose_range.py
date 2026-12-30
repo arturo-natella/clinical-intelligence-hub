@@ -92,10 +92,11 @@ def test_a_result_with_a_sign_names_the_typical_range_too():
     assert ", above the typical range (" in item["newer"]["says"]
 
 
-def printout(labs, folder) -> str:
+def printout(labs, folder, medicines=()) -> str:
     from docx import Document
 
-    profile = PatientProfile(clinical_timeline=ClinicalTimeline.model_validate({"labs": labs}))
+    medicines = [{**medicine, "provenance": {"source_file": "list.pdf"}} for medicine in medicines]
+    profile = PatientProfile(clinical_timeline=ClinicalTimeline.model_validate({"labs": labs, "medications": medicines}))
     document = Document(str(ReportBuilder().generate(profile, folder / "report.docx")))
     return "\n".join([p.text for p in document.paragraphs]
                      + [cell.text for table in document.tables for row in table.rows for cell in row.cells])
@@ -252,7 +253,7 @@ def test_a_marked_result_gets_no_green_dot_on_the_dashboard():
         console.log(JSON.stringify(root.kids[0].kids.map(row => [row.kids[2].words, row.kids[1].kids[1].attrs.style.includes("#48A878")])));"""
     answer = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=30)
     assert answer.returncode == 0, answer.stderr[-800:]
-    assert json.loads(answer.stdout) == [["0.9 mg/dL", True], ["1.1 mg/dL (HIGH)", False], ["1.4 mg/dL", False], ["1.3 mg/dL (Normal)", False]]
+    assert json.loads(answer.stdout) == [["0.9 mg/dL", True], ["1.1 mg/dL (HIGH)", False], ["1.4 mg/dL (HIGH)", False], ["1.3 mg/dL (Normal)", False]]
 
 
 def test_the_kidney_question_says_what_is_off():

@@ -10,12 +10,12 @@ import math
 import re
 from datetime import date
 
-from src.analysis.med_lab_mapping import BEYOND_BOTH, clotting, dosed_by_inr, inr_goals, inr_words
+from src.analysis.med_lab_mapping import BEYOND_BOTH, INR_GOALS, clotting, dosed_by_inr, inr_goals, inr_words
 from src.analysis.text_match import mentions
-from src.standardization.loinc import is_typical_range
+from src.standardization.loinc import is_typical_range, longer_names
 from src.standardization.record_categories import (
-    FLAG_ONLY_TEXT, against, flag_direction, is_flagged, lab_flag, lab_result_text, lab_test_key, mark_differs,
-    mark_text, newest_results, number_text, plain_number,
+    FLAG_ONLY_TEXT, against, flag_direction, is_flagged, lab_flag, lab_result_text, lab_test_key, mark_differs, mark_text,
+    marked_critical, matches_test, newest_results, number_text, plain_number, result_day, says_abnormal,
 )
 
 # On these nobody has put a rating
@@ -67,15 +67,35 @@ def _newest_by_test(timeline) -> list:
 
 
 def _is_about(flag, lab) -> bool:
-    """Whether a lab finding speaks of this test: by its name, or its first word and value."""
+    """Whether a lab finding speaks of this test: by its name, or its first word and value.
+    "Hemoglobin A1c" speaks of another test than hemoglobin."""
     if flag.get("category") not in _LAB_CATEGORIES:
         return False
-    text = " ".join(str(flag.get(key) or "") for key in ("title", "description", "detail")).replace("-", " ")
+    said = " ".join(str(flag.get(key) or "") for key in ("title", "description", "detail")).replace("-", " ")
     name = lab_name(lab)
+
+    def named(way) -> bool:
+        text = f" {' '.join(re.findall(r'[a-z0-9]+|[<>]', said.lower()))} "
+        for longer in longer_names(way):
+            text = text.replace(f" {longer} ", " ")
+        return mentions(text, way)
+
     written = [re.sub(r"\([^)]*\)", " ", name).strip(), *re.findall(r"\(([^)]*)\)", name)]
-    if any(len(way) > 2 and mentions(text, way) for way in written):
+    if any(len(way) > 2 and named(way) for way in written):
         return True
-    return bool(name) and mentions(text, name.split()[0]) and mentions(text, str(lab.get("value")))
+    return bool(name) and named(name.split()[0]) and mentions(said, str(lab.get("value")))
+
+
+def _covers(flag, lab) -> bool:
+    """Whether a finding speaks of this very result, by its value, and takes a critical one as seriously."""
+    if not _is_about(flag, lab) or marked_critical(lab) and str(flag.get("severity")).lower() not in ("critical", "high"):
+        return False
+    evidence = flag.get("evidence") if isinstance(flag.get("evidence"), list) else []
+    said = " ".join(str(part or "") for part in (*map(flag.get, ("title", "description", "detail")), *evidence)).lower()
+    value = plain_number(lab)
+    if value is None:
+        return lab_result_text(lab).lower() in said
+    return value in {float(number.replace(",", "")) for number in re.findall(r"\d[\d,]*(?:\.\d+)?", said)}
 
 
 def own_goal(lab, timeline, medicines=None) -> dict | None:
@@ -106,39 +126,68 @@ def _beside_its_mark(lab) -> str:
     return "inside" if side == "within" else side
 
 
-def _unmarked_side(lab, timeline, medicines=None) -> str:
-    """'below' or 'above' for a result outside the range beside it that nothing in the records marks, else ''.
-    On warfarin an INR has its own goals."""
-    side = "" if lab_flag(lab) else against(lab, lab.get("reference_low"), lab.get("reference_high"))
-    return side if side in _WHERE.values() and not own_goal(lab, timeline, medicines) else ""
+def _outside(lab, borrowed, timeline, medicines=None) -> dict | None:
+    """Where a result lies that is outside its range while nothing in the records marks it, else None.
 
-
-def outside_words(lab, timeline, medicines=None) -> str:
-    """What stands where the mark would be for such a result: "Not flagged" alone reads like "fine".
-
-    medicines: medicines_of(timeline), for many results at once.
+    borrowed: whose range the chart reads the test's results against when they came without one.
+    On warfarin an INR is held against its usual goals. medicines: medicines_of(timeline), for many results at once.
     """
-    side = _unmarked_side(lab, timeline, medicines)
-    return f"{side.capitalize()} {'typical' if is_typical_range(lab) else 'its'} range" if side else ""
+    if lab_flag(lab):
+        return None
+    if goal := own_goal(lab, timeline, medicines):
+        side = inr_goals(lab)[0]
+        return {"side": side, "of": f"the usual goals with {goal['medicine']}", "short": "usual goals", "range": "",
+                "typical": False, "goal": goal, "edge": INR_GOALS[0][0] if side == "below" else INR_GOALS[1][1],
+                } if inr_goals(lab) in BEYOND_BOTH else None
+    ranged = borrowed.get(id(lab), lab)
+    side, typical = against(lab, ranged.get("reference_low"), ranged.get("reference_high")), is_typical_range(ranged)
+    return {"side": side, "of": "a typical range" if typical else "its range", "short": "typical range" if typical else "its range",
+            "range": range_text(ranged), "typical": typical, "goal": None,
+            "edge": ranged["reference_low" if side == "below" else "reference_high"]} if side in _WHERE.values() else None
+
+
+def outside_words(timeline) -> dict:
+    """id(result) -> "Above typical range" and the like, for each outside its range that nothing in the records marks.
+    It stands where the mark would be: "Not flagged" alone reads like "fine"."""
+    from src.report.lab_charts import borrowed_ranges
+    from src.report.one_axis import medicines_of
+
+    medicines, words = medicines_of(timeline), {}
+    for results in _newest_by_test(timeline):
+        borrowed = borrowed_ranges(results)
+        for lab in results:
+            if found := _outside(lab, borrowed, timeline, medicines):
+                words[id(lab)] = f"{found['side'].capitalize()} {found['short']}"
+    return words
+
+
+def _one_test(lab, other) -> bool:
+    return matches_test(lab, lab_name(other)) or matches_test(other, lab_name(lab))
 
 
 def unmarked_outside(timeline, known=()) -> list:
-    """([a test's results, newest first], 'below' or 'above') for every test whose newest result lies outside the
-    range beside it while nothing in the records marks it, the farthest first."""
-    found = []
-    for results in _newest_by_test(timeline):
+    """Every test whose newest result is outside its range while nothing in the records marks it, the farthest first:
+    what _outside says about it, with the test's "results", newest first.
+
+    One that a newer result of the test follows under another code, unit or name isn't the newest.
+    """
+    from src.report.lab_charts import borrowed_ranges
+
+    tests, found = _newest_by_test(timeline), []
+    for results in tests:
         newest = results[0]
-        side = _unmarked_side(newest, timeline)
-        if not side or any(_is_about(flag, newest) for flag in known):
+        outside = _outside(newest, borrowed_ranges(results), timeline)
+        if (not outside or any(_covers(flag, newest) for flag in known)
+                or any(result_day(newest) < result_day(other[0]) and _one_test(newest, other[0]) for other in tests)):
             continue
-        value, edge = plain_number(newest), newest["reference_low" if side == "below" else "reference_high"]
-        found.append((abs(value - edge) / (abs(edge) or 1) if value is not None else math.inf, results, side))
-    return [(results, side) for _, results, side in sorted(found, key=lambda row: -row[0])]
+        value, edge = plain_number(newest), outside["edge"]
+        found.append((abs(value - edge) / (abs(edge) or 1) if value is not None else math.inf, {**outside, "results": results}))
+    return [entry for _, entry in sorted(found, key=lambda row: -row[0])]
 
 
 def _outside_a_typical_range(outside) -> dict:
     """One entry for all of them: the range is the app's own, and the lab may have found nothing to mark."""
-    labs, side = [results[0] for results, _ in outside], outside[0][1]
+    labs, side = [entry["results"][0] for entry in outside], outside[0]["side"]
     names, one = [lab_name(lab) for lab in labs], len(labs) == 1
     said = [f"{lab_name(lab)} {lab_result_text(lab)}" + (f" ({_day(lab)})" if _day(lab) else "") for lab in labs]
     on_day = f" on {_day(labs[0])}" if _day(labs[0]) else ""
@@ -148,12 +197,19 @@ def _outside_a_typical_range(outside) -> dict:
                  + " a typical range, not marked in your records",
         "description": f"Nothing in your records marks {'it' if one else 'them'}. {TYPICAL}",
         "evidence": [f"{lab_name(lab)}: {lab_result_text(lab)}" + (f" on {_day(lab)}" if _day(lab) else "")
-                     + f", {where} the typical range ({range_text(lab)})" for lab, (_, where) in zip(labs, outside)],
+                     + f", {entry['side']} the typical range ({entry['range']})" for lab, entry in zip(labs, outside)],
+        "tests": names,
         "question_for_doctor": f"My {names[0]} was {lab_result_text(labs[0])}{on_day}. That is {side} a typical range, and "
                                "nothing in my records marks it. Does it need a closer look?" if one else
                                "These results are outside a typical range, and nothing in my records marks them: "
                                f"{_listed(said[:5] + [f'{len(said) - 5} more'] * (len(said) > 5))}. Does one of them need a closer look?",
     }
+
+
+def _only_marked(lab) -> bool:
+    """Whether the mark is all there is to say: the range says something else, or only the app's own range could
+    tell which way a "*" or "Abnormal" points."""
+    return bool(_beside_its_mark(lab)) or says_abnormal(lab_flag(lab)) and is_typical_range(lab)
 
 
 def _lab_question(lab, timeline) -> str:
@@ -165,7 +221,7 @@ def _lab_question(lab, timeline) -> str:
                 f"Is that where it should be for me with {goal['medicine']}?")
     result, mark = lab_result_text(lab), mark_text(lab)
     was = (f"was marked {mark}{on_day}" if result == FLAG_ONLY_TEXT else
-           f"was {result}{on_day}, marked {mark} in the records" if _beside_its_mark(lab) else
+           f"was {result}{on_day}, marked {mark} in the records" if _only_marked(lab) or marked_critical(lab) else
            f"was {result}{on_day}, {where} the reference range")
     return (f"My {lab_name(lab)} result {was}. "
             f"What could be behind it, and should we check it again or do something about it?")
@@ -217,40 +273,42 @@ def lab_flags(timeline, known) -> list:
     for results in _newest_by_test(timeline):
         newest = results[0]
         mark, goal = lab_flag(newest), own_goal(newest, timeline)
-        if not (is_flagged(mark) or goal and not goal["met"]) or any(_is_about(flag, newest) for flag in known):
+        if not (is_flagged(mark) or goal and not goal["met"]) or any(_covers(flag, newest) for flag in known):
             continue
         reference = range_text(newest)
         whose = "Typical range" if is_typical_range(newest) else "Reference range"
         on_day = f" on {_day(newest)}" if _day(newest) else ""
-        words, lies = mark_text(newest), _beside_its_mark(newest)
-        critical = re.search(r"\b(critical|panic|hh|ll)\b", mark.lower())
+        words, lies, only_marked = mark_text(newest), _beside_its_mark(newest), _only_marked(newest)
+        critical = marked_critical(newest)
         found.append({
             "category": "Lab Finding",
             "severity": "critical" if critical else "moderate",
-            "severity_label": "Marked critical" if critical else goal["label"] if goal else MARKED if lies else OUTSIDE,
+            "severity_label": "Marked critical" if critical else goal["label"] if goal else MARKED if only_marked else OUTSIDE,
             "title": f"{lab_name(newest)} {lab_result_text(newest)} {goal['beside']} {goal['medicine']}" if goal
-                     else f"{lab_name(newest)} marked {words}" if lies
+                     else f"{lab_name(newest)} marked {words}" if only_marked
                      else f"{lab_name(newest)} {_WHERE.get(flag_direction(newest), 'outside')} the reference range",
             "description": f"{lab_result_text(newest)}{on_day}. "
                            + (goal["says"] if goal else f"{whose}: {reference}." if reference
                               else f"The record marks it \"{mark}\".")
-                           + (f" The records mark it {words}, though it's {lies} that range." if lies and not goal else ""),
+                           + (f" The records mark it {words}" + (f", though it's {lies} that range." if lies else ".")
+                              if only_marked and reference and not goal else ""),
             "evidence": [f"{_day(lab) or 'No date'}: {lab_result_text(lab)}" for lab in results[:3]],
-            "question_for_doctor": _lab_question(newest, timeline),
+            "question_for_doctor": _lab_question(newest, timeline), "tests": [lab_name(newest)],
         })
     typical = []
-    for results, side in unmarked_outside(timeline, known):
-        newest = results[0]
-        if is_typical_range(newest):
-            typical.append((results, side))
+    for entry in unmarked_outside(timeline, known):
+        results, newest = entry["results"], entry["results"][0]
+        if entry["typical"]:
+            typical.append(entry)
+        if entry["typical"] or entry["goal"]:  # an INR that misses its goals is among those above
             continue
         on_day = f" on {_day(newest)}" if _day(newest) else ""
         found.append({
             "category": "Lab Finding", "severity": "moderate", "severity_label": OUTSIDE,
-            "title": f"{lab_name(newest)} {side} the reference range",
-            "description": f"{lab_result_text(newest)}{on_day}. Reference range: {range_text(newest)}. Nothing in your records marks it.",
+            "title": f"{lab_name(newest)} {entry['side']} the reference range",
+            "description": f"{lab_result_text(newest)}{on_day}. Reference range: {entry['range']}. Nothing in your records marks it.",
             "evidence": [f"{_day(lab) or 'No date'}: {lab_result_text(lab)}" for lab in results[:3]],
-            "question_for_doctor": _lab_question(newest, timeline),
+            "question_for_doctor": _lab_question(newest, timeline), "tests": [lab_name(newest)],
         })
     return found + ([_outside_a_typical_range(typical)] if typical else [])
 
