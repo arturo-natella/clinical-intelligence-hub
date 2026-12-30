@@ -792,8 +792,7 @@ def test_a_sheet_that_fails_leaves_the_rest_of_visit_prep_and_is_logged(monkeypa
 _AWAY = "Results that moved away from their range"
 _TOWARD = "Results that moved toward their range"
 _LISTED = "Listed without comparison"
-_ANOTHER = ("Another result by this name is on file in another unit, under another code or with no day, "
-            "so the two are not compared.")
+_ANOTHER = "Another result that may be the same test is on file. The two are not compared."
 
 
 @pytest.mark.parametrize("earlier", [
@@ -811,7 +810,7 @@ def test_an_earlier_result_that_is_not_compared_stops_first_on_file(earlier, ord
 def test_the_other_values_of_the_day_follow_a_result_that_is_not_compared():
     labs = [_lab("Glucose", 90, None, 70, 99),
             _lab("Glucose", 180, "2025-10-01", 70, 99), _lab("Glucose", 120, "2025-10-01", 70, 99)]
-    assert _lines(_built(labs=labs), _AWAY)[0].endswith("so the two are not compared. Also that day: 120.")
+    assert _lines(_built(labs=labs), _AWAY)[0].endswith(_ANOTHER + " Also that day: 120.")
 
 
 def test_a_later_or_resultless_entry_leaves_a_result_the_first_on_file():
@@ -1375,6 +1374,13 @@ def test_an_undated_ended_course_is_not_a_copy_of_one_still_running():
     running = _med("Iron", start_date="2019-01-05", status="active")
     lines = _lines(_built(medications=[running, _med("Iron", status="discontinued")]), "Medicines")
     assert lines[1:3] == ["1 medicine has no start or stop day on file.", "1 stopped medicine has no stop day on file."]
+
+
+@pytest.mark.parametrize("earlier, newer", [("Zinc, Serum", "Zinc"), ("Zinc", "Zinc, Serum")])
+def test_a_test_named_two_ways_is_not_called_first_in_either_order(earlier, newer):
+    labs = [_lab(earlier, 130, "2025-01-01", 50, 100), _lab(newer, 140, "2025-10-01", 50, 100)]
+    for stored in (labs, labs[::-1]):
+        assert _lines(_built(labs=stored), _AWAY) == [f"{newer}: 140, range 50 to 100 mg/dL. " + _ANOTHER]
 
 
 # The Word file and the routes

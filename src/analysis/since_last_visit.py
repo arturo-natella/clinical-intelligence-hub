@@ -260,10 +260,11 @@ def _why_not_sorted(lab) -> Optional[str]:
 
 
 def _is_first(now, group: list, labs: list) -> bool:
-    """Whether no earlier result of the test is on file, in any unit or under any code, and none without a day."""
+    """Whether no earlier result that may be of the test is on file, in any unit or under any code or
+    longer or shorter name, and none without a day."""
     name, newest = lab_name(now), _lab_day(now)
     same_name = [lab for lab in labs if lab_test_key({"name": lab_name(lab)}) == lab_test_key({"name": name})
-                 or matches_test(lab, name)]
+                 or matches_test(lab, name) or matches_test(now, lab_name(lab))]
     return all((day := _lab_day(lab)) and day >= newest for lab in newest_results(group + same_name))
 
 
@@ -644,8 +645,8 @@ def _result_line(lab: dict, mark: str) -> dict:
     elif lab["first_on_file"]:
         text = f"{name}: {now}, range {limits}, first result on file."
     elif before is None:
-        text = (f"{name}: {now}, range {limits}. Another result by this name is on file in another unit, "
-                "under another code or with no day, so the two are not compared.")
+        text = (f"{name}: {now}, range {limits}. Another result that may be the same test is on file. "
+                "The two are not compared.")
     else:
         text = f"{name}: {before['value']} → {now}, range {limits}."
     if lab["crossed"]:
