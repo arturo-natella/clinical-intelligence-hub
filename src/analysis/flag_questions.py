@@ -78,7 +78,7 @@ def _is_about(flag, lab) -> bool:
     return bool(name) and mentions(text, name.split()[0]) and mentions(text, str(lab.get("value")))
 
 
-def own_goal(lab, timeline) -> dict | None:
+def own_goal(lab, timeline, medicines=None) -> dict | None:
     """The medicine, the words, the label and whether both goals are met, for the INR of somebody who takes warfarin.
 
     The range a lab prints is for people who don't: an INR of 2.6 is "high" there, one of 1.0 "normal".
@@ -91,7 +91,7 @@ def own_goal(lab, timeline) -> dict | None:
         day = date.fromisoformat(str(lab.get("test_date") or "")[:10])
     except ValueError:
         day = None
-    medicine, goals = dosed_by_inr(lab, day, medicines_of(timeline)), inr_goals(lab)
+    medicine, goals = dosed_by_inr(lab, day, medicines_of(timeline) if medicines is None else medicines), inr_goals(lab)
     return {"medicine": medicine["name"], "beside": "with" if medicine["periods"] else "and",
             "says": inr_words(medicine, lab, range_text(lab)),
             "met": goals == ("within", "within") or clotting(lab) == "seconds",  # there the INR tells
@@ -106,17 +106,32 @@ def _beside_its_mark(lab) -> str:
     return "inside" if side == "within" else side
 
 
+def _unmarked_side(lab, timeline, medicines=None) -> str:
+    """'below' or 'above' for a result outside the range beside it that nothing in the records marks, else ''.
+    On warfarin an INR has its own goals."""
+    side = "" if lab_flag(lab) else against(lab, lab.get("reference_low"), lab.get("reference_high"))
+    return side if side in _WHERE.values() and not own_goal(lab, timeline, medicines) else ""
+
+
+def outside_words(lab, timeline, medicines=None) -> str:
+    """What stands where the mark would be for such a result: "Not flagged" alone reads like "fine".
+
+    medicines: medicines_of(timeline), for many results at once.
+    """
+    side = _unmarked_side(lab, timeline, medicines)
+    return f"{side.capitalize()} {'typical' if is_typical_range(lab) else 'its'} range" if side else ""
+
+
 def unmarked_outside(timeline, known=()) -> list:
     """([a test's results, newest first], 'below' or 'above') for every test whose newest result lies outside the
-    range beside it while nothing in the records marks it, the farthest first. On warfarin an INR has its own goals."""
+    range beside it while nothing in the records marks it, the farthest first."""
     found = []
     for results in _newest_by_test(timeline):
         newest = results[0]
-        low, high = newest.get("reference_low"), newest.get("reference_high")
-        side = "" if lab_flag(newest) else against(newest, low, high)
-        if side not in _WHERE.values() or own_goal(newest, timeline) or any(_is_about(flag, newest) for flag in known):
+        side = _unmarked_side(newest, timeline)
+        if not side or any(_is_about(flag, newest) for flag in known):
             continue
-        value, edge = plain_number(newest), low if side == "below" else high
+        value, edge = plain_number(newest), newest["reference_low" if side == "below" else "reference_high"]
         found.append((abs(value - edge) / (abs(edge) or 1) if value is not None else math.inf, results, side))
     return [(results, side) for _, results, side in sorted(found, key=lambda row: -row[0])]
 

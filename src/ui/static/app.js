@@ -1695,10 +1695,10 @@ var App = {
             // into a single row with a trend, instead of N separate alerts.
             var groups = App._groupLabsByName(normalizedLabs);
 
-            // Sort: groups whose latest reading is flagged first, then by latest date.
+            // Sort: groups whose latest reading is flagged or outside its range first, then by latest date.
             groups.sort(function(a, b) {
-                var aFlag = App._isFlaggedLab(a.latest.flag) ? 0 : 1;
-                var bFlag = App._isFlaggedLab(b.latest.flag) ? 0 : 1;
+                var aFlag = App._isFlaggedLab(a.latest.flag) || a.latest.outside ? 0 : 1;
+                var bFlag = App._isFlaggedLab(b.latest.flag) || b.latest.outside ? 0 : 1;
                 if (aFlag !== bFlag) return aFlag - bFlag;
                 return (b.latest.test_date || "").localeCompare(a.latest.test_date || "");
             });
@@ -1725,6 +1725,7 @@ var App = {
             reference_low: true,
             reference_high: true,
             typical_range: true,
+            outside: true,
             ordering_provider: true,
             provider: true,
             lab_facility: true,
@@ -1757,6 +1758,7 @@ var App = {
             reference_low: lab.reference_low,
             reference_high: lab.reference_high,
             typical_range: lab.typical_range,
+            outside: lab.outside || "",
             provider: lab.ordering_provider || lab.provider || "",
             facility: lab.lab_facility || lab.facility || "",
             loinc_code: lab.loinc_code || "",
@@ -1902,7 +1904,7 @@ var App = {
 
         var flagCell = document.createElement("td");
         // "Not flagged" only for the entry's own result, never a listed outcome.
-        flagCell.appendChild(App._buildLabFlagBadge(lab.flag, LabResults.hasResult(lab, false)));
+        flagCell.appendChild(App._buildLabFlagBadge(lab.flag, LabResults.hasResult(lab, false), lab.outside));
         mainRow.appendChild(flagCell);
 
         var dateCell = document.createElement("td");
@@ -2201,14 +2203,15 @@ var App = {
         container.appendChild(block);
     },
 
-    _buildLabFlagBadge: function(flag, hasResult) {
+    _buildLabFlagBadge: function(flag, hasResult, outside) {
         var wrapper = document.createElement("span");
         var text = LabResults.flagText(flag, hasResult);
+        if (text === "Not flagged" && outside) text = outside;
         if (!text) return wrapper;  // no result and no flag: nothing to badge
 
         if (text === "HIGH") {
             wrapper.className = "badge badge-high";
-        } else if (text === "LOW") {
+        } else if (text === "LOW" || text === outside) {
             wrapper.className = "badge badge-moderate";
         } else if (text === "Normal") {
             wrapper.className = "badge badge-active";

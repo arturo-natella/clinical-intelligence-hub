@@ -425,3 +425,29 @@ def test_a_trend_says_when_its_newest_result_is_off(name, unit, values, mark, pr
         console.log(page.Trajectories._inShort({json.dumps(trend)}));"""
     answer = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=30)
     assert answer.stdout.strip() == listed, answer.stderr[-400:]
+
+
+def test_the_labs_page_doesnt_just_say_not_flagged(monkeypatch, tmp_path):
+    """ "7.5, Not flagged" stood on the Labs page and in the printout's table, for a potassium that the Flags page lists."""
+    warfarin = {"name": "Warfarin", "dosage": "5mg", "start_date": "2025-06-01", "status": "active"}
+    labs = [read_from_a_page("Potassium", 7.5, "2026-12-01", "mmol/L"), read_from_a_page("Sodium", 147, "2026-12-01", "mmol/L", printed=(135, 146)),
+            read_from_a_page("Calcium", 9.5, "2026-12-01", "mg/dL"), read_from_a_page("Creatinine", 1.4, "2026-12-01", "mg/dL", "H"),
+            read_from_a_page("INR", 2.5, "2026-12-01", "")]
+    monkeypatch.setattr(ui, "_profile_data", {"clinical_timeline": {"labs": labs, "medications": [warfarin]}})
+    monkeypatch.setenv("MEDPREP_SKIP_PASSPHRASE", "1")
+    ui._activate_dev_passphrase_bypass()
+    assert [lab["outside"] for lab in ui.app.test_client().get("/api/labs").get_json()] == ["Above typical range", "Above its range", "", "", ""]
+
+    table = printout(labs, tmp_path).split("All Lab Results")[1].split("\n")
+    assert [table[table.index(name) + 3] for name in ("Potassium", "Sodium", "Calcium", "Creatinine")] == [
+        "Above typical range", "Above its range", "Not flagged", "H"]
+    if not shutil.which("node"):
+        pytest.skip("node is not installed")
+    script = f"""const vm = require("vm"), fs = require("fs"), page = {{document: {{addEventListener() {{}}, createElement: () => ({{}})}}, window: {{}}}};
+        vm.createContext(page);
+        for (const name of ["js/lab_results.js", "app.js"]) vm.runInContext(fs.readFileSync({json.dumps(str(STATIC))} + "/" + name, "utf8"), page);
+        console.log(vm.runInContext('JSON.stringify([["", "Above typical range"], ["", ""], ["H", ""]]'
+            + '.map(([flag, outside]) => App._buildLabFlagBadge(flag, true, outside)).map(one => [one.textContent, one.className]))', page));"""
+    answer = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=30)
+    assert answer.returncode == 0, answer.stderr[-800:]
+    assert json.loads(answer.stdout) == [["Above typical range", "badge badge-moderate"], ["Not flagged", "badge badge-info"], ["HIGH", "badge badge-high"]]

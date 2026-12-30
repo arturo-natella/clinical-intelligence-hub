@@ -23,7 +23,7 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Optional
 
-from src.analysis.flag_questions import TYPICAL, own_goal, question_for_flag, unmarked_outside
+from src.analysis.flag_questions import TYPICAL, outside_words, own_goal, question_for_flag, unmarked_outside
 from src.models import (
     AlertSeverity,
     AnalysisResults,
@@ -430,7 +430,7 @@ class ReportBuilder:
 
                 latest = resulted[0]
                 if latest is not flagged:
-                    label = self._flag_label(latest)
+                    label = self._flag_label(latest, entries)
                     self._doc.add_paragraph(
                         f"    {self._other_result_label(latest, flagged)}: {lab_result_text(latest)}"
                         f"{f' [{label}]' if label else ''} on {self._lab_date(latest)}"
@@ -480,7 +480,7 @@ class ReportBuilder:
             row.cells[0].text = lab.name
             row.cells[1].text = lab_result_text(lab, include_unit=False)
             row.cells[2].text = lab.unit or "—"
-            row.cells[3].text = self._flag_label(lab) or "—"
+            row.cells[3].text = self._flag_label(lab, entries) or "—"
             row.cells[4].text = str(lab.test_date or "Unknown")
             row.cells[5].text = self._format_provenance(lab.provenance)
         if len(resulted) > 100:
@@ -529,13 +529,14 @@ class ReportBuilder:
         return is_flagged(lab_flag(lab))
 
     @staticmethod
-    def _flag_label(lab) -> str:
-        """The flag as recorded; 'Not flagged' only for the entry's own result.
+    def _flag_label(lab, entries) -> str:
+        """The flag as recorded, or "Above typical range"; 'Not flagged' only for the entry's own result.
 
         An outcome copied from a procedure list never carried a flag, so no
         claim is made about one.
         """
-        return lab_flag(lab) or ("Not flagged" if lab_has_result(lab, include_outcome=False) else "")
+        return (lab_flag(lab) or outside_words(lab.model_dump(mode="json"), entries)
+                or ("Not flagged" if lab_has_result(lab, include_outcome=False) else ""))
 
     @staticmethod
     def _other_result_label(latest, flagged) -> str:
