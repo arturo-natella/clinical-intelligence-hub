@@ -113,11 +113,11 @@ class TestGetRelevantMedications:
         assert "Metformin" not in names
 
     def test_creatinine_returns_renal_meds(self, sample_medications):
-        """Creatinine should match medications that affect kidneys."""
+        """Creatinine should match medications that affect kidneys. Metformin doesn't: its dose depends on them."""
         result = get_relevant_medications("Creatinine", sample_medications)
         names = [m["name"] for m in result]
         assert "Lisinopril" in names
-        assert "Metformin" in names
+        assert "Metformin" not in names
 
     def test_vitamin_d_returns_supplement(self, sample_medications):
         """Vitamin D lab should match Vitamin D3 supplement."""
