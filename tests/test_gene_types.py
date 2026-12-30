@@ -137,3 +137,29 @@ def test_both_pages_give_the_same_advice_and_a_question():
     flag, = engine._check_pgx("Atorvastatin", "Aspirin", engine._build_pgx_map([ONE_COPY[0]]))
     assert (flag["action"], flag["impact"], flag["severity"]) == (found["action"], found["impact"], found["severity"])
     assert found["question"] == "Does my SLCO1B1 result matter for Atorvastatin and its dose?"
+
+
+POOR = {"gene": "CYP2D6", "phenotype": "Poor Metabolizer"}
+
+
+def _about(genetics, *medicines) -> str:
+    return PharmacogenomicEngine().analyze({"clinical_timeline": {"genetics": genetics, "medications": list(medicines)}})["about"]
+
+
+def test_without_a_gene_result_or_a_medicine_nothing_is_called_fine():
+    codeine = {"name": "Codeine", "status": "active"}
+    assert _about([POOR], codeine) == ""
+    assert _about([], codeine) == "Your records hold no genetic test results to compare your medicines with."
+    assert _about([POOR]) == "Your records hold no medicines taken now to compare your genetic test results with."
+    assert _about([POOR], {**codeine, "status": "discontinued"}) == _about([POOR])
+    nothing = _about([POOR], {"name": "Lisinopril", "status": "active"})
+    assert nothing == ("This app's list holds nothing for your gene results together with your medicines. "
+                       "It covers only some genes and medicines, so ask your doctor or pharmacist too.")
+
+
+@pytest.mark.parametrize("status", ["prn", "unknown", "", None])
+def test_a_medicine_taken_now_and_then_counts(status):
+    """Codeine is mostly taken only when needed, and most records name no status."""
+    found = PharmacogenomicEngine().analyze({"clinical_timeline": {
+        "genetics": [POOR], "medications": [{"name": "Codeine", "status": status}]}})
+    assert [c["drug"] for c in found["collisions"]] == ["Codeine"]

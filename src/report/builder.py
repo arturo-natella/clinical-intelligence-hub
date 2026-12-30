@@ -1167,12 +1167,8 @@ class ReportBuilder:
             self._doc.add_paragraph("This analysis was not available.")
             return
 
-        left_out = snapshot.data.get("left_out")
         if not cascades:
-            self._doc.add_paragraph(
-                "No chain starts from your lab results." if left_out else
-                "None of the results these chains start from is outside its range in your records."
-            )
+            self._doc.add_paragraph(snapshot.data.get("about") or "No chain starts from your lab results.")
         else:
             self._doc.add_paragraph(
                 "Each chain starts from a result outside its range in your records and names what "
@@ -1201,9 +1197,12 @@ class ReportBuilder:
                             "That alone doesn't mean that you have it."
                         )
                 self._ask(cascade["question"], indent="    ")
-        if left_out:
-            self._doc.add_paragraph(
-                "Also outside the range in your records, but no chain starts from it: " + "; ".join(left_out) + ".")
+        for what, results in (
+            ("Also outside the range in your records, but no chain starts from it", snapshot.data.get("left_out")),
+            ("The app can't tell from the records how these compare with their range", snapshot.data.get("unsure")),
+        ):
+            if results:
+                self._doc.add_paragraph(f"{what}: {'; '.join(results)}.")
         self._add_deep_insight_sources(snapshot)
 
     def _add_pgx_insight(self, snapshot):
@@ -1214,10 +1213,7 @@ class ReportBuilder:
 
         collisions = snapshot.data.get("collisions", [])
         if not collisions:
-            self._doc.add_paragraph(
-                "No gene-medication interactions were found in the available genetic "
-                "results and active medication list."
-            )
+            self._doc.add_paragraph(snapshot.data.get("about") or "This analysis was not available.")
         else:
             for collision in collisions[:15]:
                 severity = str(collision.get("severity", "info")).upper()

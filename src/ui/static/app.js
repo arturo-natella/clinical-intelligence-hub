@@ -290,6 +290,15 @@ function safeSetHtml(element, html) {
     if (element) element.innerHTML = html;
 }
 
+/** A page whose request failed says so. Left as it was, it would read as "nothing found". */
+function sayNotLoaded(place, what) {
+    if (typeof place === "string") place = $(place);
+    if (!place) return;
+    var line = '<div style="color:var(--text-muted); text-align:center; padding:40px;">'
+        + escapeHtml(what) + " could not be loaded. Open this page again to try once more.</div>";
+    safeSetHtml(place, place.tagName === "TBODY" ? '<tr><td colspan="6">' + line + "</td></tr>" : line);
+}
+
 function updateSettingStatus(elementId, configured, configuredLabel) {
     var el = $(elementId);
     if (!el) return;
@@ -1580,13 +1589,16 @@ var App = {
             $("upload-card").style.display = App._pipelineRunning ? "none" : "block";
             $("files-card").style.display = App.uploadedFiles.length ? "block" : "none";
         } catch (e) {
-            // No data yet, keep defaults
+            App._resetDashboardCards();
+            sayNotLoaded("dash-ai-narrative", "Your dashboard");
+            ["dash-blood-panel", "dash-lab-trends"].forEach(function(id) { sayNotLoaded(id, "Your lab results"); });
         }
     },
 
     // ── Medications ───────────────────────────────────
 
     loadMedications: async function() {
+        $("interactions-card").style.display = "none";  // nothing stays from somebody else's list
         try {
             var results = await Promise.all([
                 api("/api/medications"),
@@ -1650,7 +1662,9 @@ var App = {
                 }
                 safeSetHtml("interactions-list", iHtml);
             }
-        } catch (e) { /* no data */ }
+        } catch (e) {
+            sayNotLoaded("meds-active-body", "Your medicines");
+        }
     },
 
     // ── Labs ──────────────────────────────────────────
@@ -1693,7 +1707,9 @@ var App = {
                 App._appendGroupedLabRow(tbody, groups[i], normalizedLabs);
             }
             tidyTable(tbody.closest("table"));
-        } catch (e) { /* no data */ }
+        } catch (e) {
+            sayNotLoaded("labs-body", "Your lab results");
+        }
     },
 
     _normalizeLabRecord: function(lab, index) {
@@ -2306,7 +2322,9 @@ var App = {
                     + "</div>";
             }
             safeSetHtml(container, html);
-        } catch (e) { /* no data */ }
+        } catch (e) {
+            sayNotLoaded("imaging-list", "Your imaging studies");
+        }
     },
 
     // ── Genetics ──────────────────────────────────────
@@ -2338,7 +2356,9 @@ var App = {
             }
             safeSetHtml(tbody, html);
             tidyTable(tbody.closest("table"));
-        } catch (e) { /* no data */ }
+        } catch (e) {
+            sayNotLoaded("genetics-body", "Your genetic results");
+        }
     },
 
     // ── Flags & Patterns ──────────────────────────────
@@ -2422,7 +2442,9 @@ var App = {
                     + "</div>";
             }
             safeSetHtml(container, html);
-        } catch (e) { /* no data */ }
+        } catch (e) {
+            sayNotLoaded("flags-list", "Your flags");
+        }
     },
 
     // ── Cross-Disciplinary ────────────────────────────
@@ -2437,7 +2459,9 @@ var App = {
                 }
             }
             CrossDiscGraph.render("crossdisc-list", connections);
-        } catch (e) { /* no data */ }
+        } catch (e) {
+            sayNotLoaded("crossdisc-list", "The connections");
+        }
     },
 
     // ── Community Insights ────────────────────────────
@@ -2486,8 +2510,7 @@ var App = {
 
     loadCommunity: async function() {
         try {
-            var insights = await api("/api/community");
-            App.loadCommunitySearches();
+            var insights = await api("/api/community").finally(function() { App.loadCommunitySearches(); });
             var container = $("community-list");
             $("community-reports").hidden = !insights.length;
             if (!insights.length) return;
@@ -2531,7 +2554,11 @@ var App = {
                     + "</div>";
             }
             safeSetHtml(container, html);
-        } catch (e) { /* no data */ }
+        } catch (e) {
+            var reports = $("community-reports");
+            if (reports) reports.hidden = false;
+            sayNotLoaded("community-list", "Saved reports");
+        }
     },
 
     // ── Alerts ────────────────────────────────────────
@@ -2708,6 +2735,9 @@ var App = {
 
             if (!data || !data.risks || !data.risks.length) {
                 emptyState.style.display = "block";
+                emptyState.textContent = data && data.location
+                    ? "The app's list holds nothing for " + data.location + "."
+                    : "Set your location in Settings to see environmental health risks for your area.";
                 personalizedSection.style.display = "none";
                 regionalSection.style.display = "none";
                 return;
@@ -2785,6 +2815,7 @@ var App = {
             if (!hasPersonalized) personalizedSection.style.display = "none";
             if (!hasRegional) regionalSection.style.display = "none";
         } catch (e) {
+            sayNotLoaded("env-empty", "The environmental risks");
             $("env-empty").style.display = "block";
             $("env-personalized").style.display = "none";
             $("env-regional").style.display = "none";
@@ -3240,6 +3271,7 @@ var App = {
     // ── Questions for Doctor ──────────────────────────
 
     loadQuestions: async function() {
+        $("questions-card").style.display = "none";
         try {
             var questions = await api("/api/questions");
             var container = $("questions-list");
@@ -3264,7 +3296,10 @@ var App = {
                 }
                 safeSetHtml(container, html);
             }
-        } catch (e) { /* no data */ }
+        } catch (e) {
+            $("questions-card").style.display = "block";
+            sayNotLoaded("questions-list", "Your questions");
+        }
     },
 
     // ── Chat ──────────────────────────────────────────
@@ -3541,17 +3576,18 @@ var App = {
             container.appendChild(narCard);
         }
 
-        // Section: Counter-Evidence Summary (THE STAR)
+        // Section: What the doctor said
         var evidence = data.counter_evidence || [];
         if (evidence.length > 0) {
             var evCard = document.createElement("div");
             evCard.className = "visit-prep-section visit-prep-evidence";
             var evTitle = document.createElement("h3");
-            evTitle.textContent = "Counter-Evidence Summary";
+            evTitle.textContent = "What Your Doctor Said, and What You Rated";
             evCard.appendChild(evTitle);
             var evDesc = document.createElement("p");
             evDesc.className = "visit-prep-section-desc";
-            evDesc.textContent = "Data that challenges your doctor\u2019s claims about symptom causes.";
+            evDesc.textContent = "What your doctor said about a symptom, and what you rated each time you logged it. "
+                + "What the two mean together is a question for your doctor.";
             evCard.appendChild(evDesc);
 
             for (var ei = 0; ei < evidence.length; ei++) {
@@ -3623,14 +3659,8 @@ var App = {
         row.appendChild(claim);
         var d = document.createElement("div");
         d.className = "visit-prep-data";
-        d.textContent = "Your data: " + (ev.summary || "No data yet");
+        d.textContent = ev.summary;
         row.appendChild(d);
-        if (ev.verdict) {
-            var badge = document.createElement("span");
-            badge.className = "verdict-badge verdict-" + ev.verdict.toLowerCase().replace(/\s+/g, "-");
-            badge.textContent = ev.verdict;
-            row.appendChild(badge);
-        }
         return row;
     },
 
@@ -3655,7 +3685,7 @@ var App = {
             for (var j = 0; j < cs.length; j++) {
                 var c = document.createElement("div");
                 c.className = "visit-prep-counter-inline";
-                c.textContent = "Doctor says: " + cs[j].doctor_claim + " \u2192 " + (cs[j].summary || "");
+                c.textContent = "Your doctor said: \u201c" + cs[j].doctor_claim + "\u201d. " + cs[j].summary;
                 card.appendChild(c);
             }
         }

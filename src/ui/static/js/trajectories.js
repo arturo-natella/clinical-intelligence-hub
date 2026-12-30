@@ -33,15 +33,12 @@ var Trajectories = {
     open: function() {
         if (this._isOpen) return;
 
-        fetch("/api/trajectories")
-            .then(function(r) { return r.json(); })
+        api("/api/trajectories")
+            .catch(function() { return { failed: "The trends could not be loaded. Close this and open it again." }; })
             .then(function(data) {
                 Trajectories._data = data;
                 Trajectories._activeIdx = 0;
                 Trajectories._buildOverlay(data);
-            })
-            .catch(function(err) {
-                console.error("Trajectories fetch failed:", err);
             });
     },
 
@@ -139,7 +136,7 @@ var Trajectories = {
         if (trajectories.length === 0) {
             var empty = document.createElement("div");
             empty.className = "traj-empty";
-            empty.textContent = "No lab test has results in numbers and in one unit from three or more days yet.";
+            empty.textContent = data.failed || "No lab test has results in numbers and in one unit from three or more days yet.";
             content.appendChild(empty);
             leftOut.forEach(function(text) {
                 var line = document.createElement("div");

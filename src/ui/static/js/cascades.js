@@ -17,19 +17,12 @@ var BiomarkerCascades = {
     open: function() {
         if (this._isOpen) return;
 
-        // Fetch cascade data
-        fetch("/api/biomarker-cascades", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-        })
-        .then(function(r) { return r.json(); })
-        .then(function(data) {
-            BiomarkerCascades._data = data;
-            BiomarkerCascades._buildOverlay(data);
-        })
-        .catch(function(err) {
-            console.error("Cascade fetch failed:", err);
-        });
+        api("/api/biomarker-cascades", { method: "POST" })
+            .catch(function() { return { about: "The chains could not be loaded. Close this and open it again." }; })
+            .then(function(data) {
+                BiomarkerCascades._data = data;
+                BiomarkerCascades._buildOverlay(data);
+            });
     },
 
     close: function() {
@@ -81,9 +74,7 @@ var BiomarkerCascades = {
         if (!data.active_cascades || data.active_cascades.length === 0) {
             var empty = document.createElement("div");
             empty.className = "cascade-empty";
-            empty.textContent = (data.left_out || []).length
-                ? "No chain starts from your lab results."
-                : "None of the results these chains start from is outside its range in your records.";
+            empty.textContent = data.about;
             this._addLeftOut(empty, data);
             content.appendChild(empty);
             overlay.appendChild(content);
@@ -166,12 +157,16 @@ var BiomarkerCascades = {
 
     /** Results outside their range that no chain starts from, each with the reason. */
     _addLeftOut: function(parent, data) {
-        if (!(data.left_out || []).length) return;
-        var box = mapPart("div", "cascade-left-out", "Also outside the range in your records, but no chain starts from it:");
-        var list = mapPart("ul", "");
-        data.left_out.forEach(function(text) { list.appendChild(mapPart("li", "", text)); });
-        box.appendChild(list);
-        parent.appendChild(box);
+        [["Also outside the range in your records, but no chain starts from it:", data.left_out],
+         ["The app can\u2019t tell from the records how these compare with their range:", data.unsure],
+        ].forEach(function(group) {
+            if (!(group[1] || []).length) return;
+            var box = mapPart("div", "cascade-left-out", group[0]);
+            var list = mapPart("ul", "");
+            group[1].forEach(function(text) { list.appendChild(mapPart("li", "", text)); });
+            box.appendChild(list);
+            parent.appendChild(box);
+        });
     },
 
     _part: function(name) {

@@ -23,29 +23,76 @@ from typing import Optional
 
 from src.local_llm import call_local_text_model, parse_json_object_from_text
 from src.report.one_axis import _day, _full, _listing
+from src.standardization.record_categories import number_text
 
 logger = logging.getLogger("CIH-SymptomAnalytics")
 
 
-# ── Verdict Thresholds ────────────────────────────────────────
+# "None identified" is no trigger; "no sleep" and "no breakfast" are
+_NO_TRIGGER = re.compile(
+    r"(?:none|nothing|no|not|unknown|unclear|unsure|n/?a)(?: (?:sure|known|identified|noted|noticed|found|obvious|clear|"
+    r"specific|particular|really|idea|cause|reason|triggers?|that i (?:know|noticed|can think) ?(?:of)?))*[ .!?]*")
+ENOUGH_RATINGS = 4  # under that many, what somebody rated beside a symptom is listed and not summed up
 
-# Scale counters: avg < 2.0/5 = "Strongly contradicts"
-#                 avg 2.0-3.0 = "Inconclusive"
-#                 avg > 3.0   = "Supports claim"
-SCALE_THRESHOLDS = {
-    "strongly_contradicts": (0.0, 2.0),
-    "inconclusive": (2.0, 3.0),
-    "supports_claim": (3.0, 5.1),
-}
 
-# Yes/No counters: <30% yes = "Strongly contradicts"
-#                  30-60% = "Inconclusive"
-#                  >60% = "Supports claim"
-YESNO_THRESHOLDS = {
-    "strongly_contradicts": (0.0, 0.30),
-    "inconclusive": (0.30, 0.60),
-    "supports_claim": (0.60, 1.01),
-}
+def claim_ratings(symptom: dict, counter: dict) -> dict:
+    """What somebody rated each time they logged a symptom, beside what their doctor said about it.
+
+    It gives no verdict. Which way a claim points, the app can't know: little pain speaks
+    for "gabapentin should control the pain", little stress against "it's the stress".
+    """
+    kind, name = counter.get("measure_type") or "scale", str(symptom.get("symptom_name") or "Unknown")
+    claim = str(counter.get("doctor_claim") or "").strip()
+    label = str(counter.get("measure_label") or claim).strip()
+    label = label[:1].upper() + label[1:]
+    values = [(entry.get("counter_values") or {}).get(counter.get("counter_id")) for entry in symptom.get("episodes") or []]
+    if kind == "scale":
+        values = [float(value) for value in values if _is_numeric(value)]
+    elif kind == "yes_no":
+        values = [value in (True, "true", 1) for value in values if value is not None]
+    else:
+        values = [str(value).strip() for value in values if str(value or "").strip()]
+    row = {
+        "symptom_name": name, "symptom_id": symptom.get("symptom_id", ""), "counter_id": counter.get("counter_id", ""),
+        "doctor_claim": claim, "measure_type": kind, "measure_label": label, "archived": bool(counter.get("archived")),
+        "episode_count": len(values), "total_episodes": len(symptom.get("episodes") or []), "summary": "", "question": "",
+    }
+    if not values:
+        return row
+
+    count, mostly, rated = len(values), "", ""
+    if kind == "scale":
+        row["mean"] = round(sum(values) / count, 1)
+        row["distribution"] = [{"level": level, "count": sum(min(5, max(1, round(value))) == level for value in values)}
+                               for level in range(1, 6)]
+        mostly = ("mostly low, " if 3 * sum(value <= 2 for value in values) >= 2 * count
+                  else "mostly high, " if 3 * sum(value >= 4 for value in values) >= 2 * count else "")
+        rated = f"{mostly}{number_text(row['mean'])} of 5 on average ({count} ratings)"
+        so_far = f"{_listing([number_text(value) for value in values])} of 5"
+    elif kind == "yes_no":
+        row["yes_count"], row["no_count"] = sum(values), count - sum(values)
+        most, times = ("yes", sum(values)) if 2 * sum(values) >= count else ("no", count - sum(values))
+        mostly = f"{most} each time" if times == count else f"mostly {most}" if 3 * times >= 2 * count else ""
+        rated = (f"{mostly} ({count} answers)" if times == count
+                 else f"{f'{mostly}, ' if mostly else f'{most} '}{times} of {count} times")
+        so_far = _listing(["yes" if value else "no" for value in values])
+    else:
+        notes = list(dict.fromkeys(values))
+        more = f" and {len(notes) - 6} more" if len(notes) > 6 else ""
+        row["summary"] = f"{label}: {', '.join(f'“{note}”' for note in notes[:6])}{more}."
+        return row
+
+    if count < ENOUGH_RATINGS:
+        word = "rating" if kind == "scale" else "answer"
+        row["summary"] = (f"{label}: {count} {word}{'' if count == 1 else 's'} so far ({so_far}). "
+                          f"The app sums them up from {ENOUGH_RATINGS} {word}s on.")
+        return row
+    row["summary"] = f"{label}: {rated}."
+    if mostly and not row["archived"]:
+        mine = name if name[:2].isupper() else name[:1].lower() + name[1:]
+        row["question"] = (f"You said about my {mine}: “{claim}”. When I logged it, I {'rated' if kind == 'scale' else 'answered'} "
+                           f"“{label}” {rated}. What do you make of that?")
+    return row
 
 
 STRENGTHS = {"high": 3, "mid": 2, "low": 1}
@@ -272,126 +319,9 @@ class SymptomAnalytics:
     # ── 4. Counter-Evidence Scorecards ────────────────────────
 
     def _counter_scorecards(self, symptoms: list) -> list:
-        """
-        Per counter definition: aggregate statistics + verdict.
-        The killer stats for doctor visits.
-        """
-        result = []
-
-        for s in symptoms:
-            name = s.get("symptom_name", "Unknown")
-            episodes = s.get("episodes", [])
-
-            for counter in s.get("counter_definitions", []):
-                counter_id = counter.get("counter_id", "")
-                doctor_claim = counter.get("doctor_claim", "Unknown")
-                measure_type = counter.get("measure_type", "scale")
-                archived = counter.get("archived", False)
-
-                # Collect values from episodes
-                values = []
-                for ep in episodes:
-                    cv = ep.get("counter_values", {})
-                    val = cv.get(counter_id)
-                    if val is not None:
-                        values.append(val)
-
-                if not values:
-                    result.append({
-                        "symptom_name": name,
-                        "symptom_id": s.get("symptom_id", ""),
-                        "counter_id": counter_id,
-                        "doctor_claim": doctor_claim,
-                        "measure_type": measure_type,
-                        "archived": archived,
-                        "episode_count": 0,
-                        "verdict": "insufficient_data",
-                        "verdict_label": "Not enough data yet",
-                    })
-                    continue
-
-                scorecard = {
-                    "symptom_name": name,
-                    "symptom_id": s.get("symptom_id", ""),
-                    "counter_id": counter_id,
-                    "doctor_claim": doctor_claim,
-                    "measure_type": measure_type,
-                    "archived": archived,
-                    "episode_count": len(values),
-                }
-
-                if measure_type == "scale":
-                    numeric = [float(v) for v in values if _is_numeric(v)]
-                    if numeric:
-                        avg = sum(numeric) / len(numeric)
-                        scorecard.update({
-                            "mean": round(avg, 2),
-                            "median": round(sorted(numeric)[len(numeric) // 2], 2),
-                            "std": round(_std(numeric), 2),
-                            "min": min(numeric),
-                            "max": max(numeric),
-                            "distribution": self._scale_distribution(numeric),
-                        })
-                        # Verdict
-                        for verdict_key, (lo, hi) in SCALE_THRESHOLDS.items():
-                            if lo <= avg < hi:
-                                scorecard["verdict"] = verdict_key
-                                break
-                    else:
-                        scorecard["verdict"] = "insufficient_data"
-
-                elif measure_type == "yes_no":
-                    yes_count = sum(1 for v in values if v is True or v == "true" or v == 1)
-                    no_count = len(values) - yes_count
-                    pct_yes = yes_count / len(values)
-
-                    scorecard.update({
-                        "yes_count": yes_count,
-                        "no_count": no_count,
-                        "pct_yes": round(pct_yes * 100, 1),
-                        "pct_no": round((1 - pct_yes) * 100, 1),
-                    })
-                    # Verdict
-                    for verdict_key, (lo, hi) in YESNO_THRESHOLDS.items():
-                        if lo <= pct_yes < hi:
-                            scorecard["verdict"] = verdict_key
-                            break
-
-                elif measure_type == "free_text":
-                    # Word frequency for word cloud
-                    all_text = " ".join(str(v) for v in values)
-                    words = re.findall(r'\b[a-zA-Z]{3,}\b', all_text.lower())
-                    word_freq = Counter(words).most_common(20)
-                    scorecard.update({
-                        "word_frequencies": [
-                            {"word": w, "count": c} for w, c in word_freq
-                        ],
-                    })
-                    scorecard["verdict"] = "review_text"
-
-                # Generate verdict label
-                verdict_labels = {
-                    "strongly_contradicts": "Strongly contradicts",
-                    "inconclusive": "Inconclusive",
-                    "supports_claim": "Supports claim",
-                    "insufficient_data": "Not enough data yet",
-                    "review_text": "Review text entries",
-                }
-                scorecard["verdict_label"] = verdict_labels.get(
-                    scorecard.get("verdict", ""), "Unknown"
-                )
-
-                result.append(scorecard)
-
-        return result
-
-    def _scale_distribution(self, values: list) -> list:
-        """Count episodes at each scale level 1-5."""
-        dist = [0] * 5
-        for v in values:
-            idx = max(0, min(4, int(round(v)) - 1))
-            dist[idx] += 1
-        return [{"level": i + 1, "count": dist[i]} for i in range(5)]
+        """What a doctor said about each symptom, and what was rated when it was logged."""
+        return [claim_ratings(symptom, counter)
+                for symptom in symptoms for counter in symptom.get("counter_definitions") or []]
 
     # ── 5. Trigger Analysis ───────────────────────────────────
 
@@ -407,7 +337,7 @@ class SymptomAnalytics:
                     parts = re.split(r'[,;]|\band\b', triggers)
                     for part in parts:
                         clean = part.strip().lower()
-                        if len(clean) > 2 and not re.match(r"(none|no|unknown|unclear|n/a|not sure)\b", clean):
+                        if len(clean) > 2 and not _NO_TRIGGER.fullmatch(clean):
                             trigger_counts[clean] += 1
 
         return [
@@ -597,58 +527,15 @@ class SymptomAnalytics:
                         ),
                     })
 
-        # Counter-evidence narratives
-        scorecards = self._counter_scorecards(symptoms)
-        for sc in scorecards:
-            if sc.get("episode_count", 0) < 3:
-                continue
-
-            verdict = sc.get("verdict", "")
-            claim = sc.get("doctor_claim", "?")
-            symptom_name = sc.get("symptom_name", "?")
-
-            if sc["measure_type"] == "scale" and "mean" in sc:
-                avg = sc["mean"]
-                n = sc["episode_count"]
-                if verdict == "strongly_contradicts":
-                    counter_narratives.append({
-                        "symptom": symptom_name,
-                        "claim": claim,
-                        "verdict": verdict,
-                        "message": (
-                            f"During {symptom_name.lower()} episodes you rated "
-                            f"{claim} {avg:.1f} out of 5 on average ({n} ratings). "
-                            f"Your doctor said {claim} is behind it, so it's "
-                            f"worth showing them these numbers."
-                        ),
-                    })
-                elif verdict == "supports_claim":
-                    counter_narratives.append({
-                        "symptom": symptom_name,
-                        "claim": claim,
-                        "verdict": verdict,
-                        "message": (
-                            f"During {symptom_name.lower()} episodes you rated "
-                            f"{claim} {avg:.1f} out of 5 on average ({n} ratings). "
-                            f"That fits what your doctor said, but it doesn't prove it."
-                        ),
-                    })
-
-            elif sc["measure_type"] == "yes_no":
-                pct_no = sc.get("pct_no", 0)
-                n = sc["episode_count"]
-                if verdict == "strongly_contradicts":
-                    counter_narratives.append({
-                        "symptom": symptom_name,
-                        "claim": claim,
-                        "verdict": verdict,
-                        "message": (
-                            f"In {pct_no:.0f}% of your {symptom_name.lower()} episodes "
-                            f"you noted no {claim} ({n} tracked). Your doctor said "
-                            f"{claim} is behind it, so it's worth showing them "
-                            f"these numbers."
-                        ),
-                    })
+        # What a doctor said, and what was rated when the symptom was logged
+        for row in self._counter_scorecards(symptoms):
+            if row["question"]:
+                counter_narratives.append({
+                    "symptom": row["symptom_name"],
+                    "claim": row["doctor_claim"],
+                    "message": (f"Your doctor said about {row['symptom_name'].lower()}: “{row['doctor_claim']}”. "
+                                f"{row['summary']} That's worth showing them."),
+                })
 
         # Two symptoms that came up close together again and again
         for pair in symptoms_together(symptoms)["pairs"]:
@@ -691,16 +578,8 @@ class SymptomAnalytics:
         if not episodes_text:
             return None
 
-        # Counter stats
-        scorecards = self._counter_scorecards(symptoms)
-        counter_summary = []
-        for sc in scorecards:
-            if sc.get("episode_count", 0) >= 2:
-                counter_summary.append(
-                    f"- {sc['symptom_name']}: Doctor says '{sc['doctor_claim']}' → "
-                    f"verdict: {sc.get('verdict_label', '?')} "
-                    f"(n={sc['episode_count']})"
-                )
+        counter_summary = [f"- {row['symptom_name']}: the doctor said '{row['doctor_claim']}'. {row['summary']}"
+                           for row in self._counter_scorecards(symptoms) if row["episode_count"] >= ENOUGH_RATINGS]
 
         raw_prompt = (
             "You are a medical data analyst. Analyze the following symptom "
@@ -993,12 +872,3 @@ def _is_numeric(val) -> bool:
         return True
     except (ValueError, TypeError):
         return False
-
-
-def _std(values: list) -> float:
-    """Standard deviation."""
-    if len(values) < 2:
-        return 0.0
-    mean = sum(values) / len(values)
-    variance = sum((v - mean) ** 2 for v in values) / len(values)
-    return variance ** 0.5

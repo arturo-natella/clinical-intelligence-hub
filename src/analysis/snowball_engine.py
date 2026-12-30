@@ -1587,38 +1587,6 @@ class SnowballEngine:
                     add(desc, "symptom_detail", sev_map.get(ep.get("intensity"), "info"),
                         entry=entry, title=name)
 
-            # What a doctor said is behind the symptom, and whether the ratings speak against it
-            for counter in symptom.get("counter_definitions", []):
-                claim = (counter.get("doctor_claim") or "").strip()
-                if counter.get("archived") or not claim:
-                    continue
-                add(claim, "doctor_claim", "info")
-
-                measure_type = counter.get("measure_type", "scale")
-                values = []
-                for ep in episodes:
-                    val = ep.get("counter_values", {}).get(counter.get("counter_id", ""))
-                    if val is None:
-                        continue
-                    if measure_type == "scale":
-                        try:
-                            values.append(float(val))
-                        except (ValueError, TypeError):
-                            pass
-                    elif measure_type == "yes_no":
-                        values.append(1 if val else 0)
-
-                # Scale: an average below 2.5 of 5 supports the claim weakly.
-                # Yes/No: so does a "No" in more than 60% of the episodes.
-                limit = {"scale": 2.5, "yes_no": 0.4}.get(measure_type)
-                if values and limit and sum(values) / len(values) < limit:
-                    corpus.append({
-                        "text": f"counter_evidence_against_{claim.lower()}",
-                        "type": "counter_evidence",
-                        "severity": "info",
-                        "original": f"Patient data contradicts: {claim.lower()} (avg {sum(values) / len(values):.1f})",
-                    })
-
         # Imaging findings are normally list[ImagingFinding], but legacy/demo records stored
         # a single string, and iterating that walks it character by character.
         for study in timeline.get("imaging", []):
@@ -1644,7 +1612,7 @@ class SnowballEngine:
         """
         found = {}
         for item in corpus:
-            if not item.get("present", True) or item["type"] in ("doctor_claim", "counter_evidence", "age"):
+            if not item.get("present", True) or item["type"] == "age":
                 continue
             note, scan = item["type"] == "symptom_detail", item["type"] == "imaging"
             for pattern in patterns:
@@ -1749,7 +1717,7 @@ class SnowballEngine:
             "label": cond["label"],
             "category": cond["category"],
             "color": CATEGORY_COLORS.get(cond["category"], "#95a5a6"),
-            "confidence": self._weight(cond_id, cond, corpus, evidence, matched, against),
+            "confidence": self._weight(cond_id, cond, evidence, matched, against),
             "matched": matched,
             "matched_count": len(matched),
             "expected_count": len(expected),
@@ -1768,7 +1736,7 @@ class SnowballEngine:
                 f"My records show {_listed(shown)}. Is {cond['label']} worth checking?")
         return result
 
-    def _weight(self, cond_id, cond, corpus, evidence, matched, against) -> float:
+    def _weight(self, cond_id, cond, evidence, matched, against) -> float:
         """Orders conditions with equally many findings and the terms sent to the local model.
 
         Never shown: nobody has checked this formula, and a reader takes "39%" for a chance.
@@ -1777,13 +1745,6 @@ class SnowballEngine:
             return 0.0
         weight = len(matched) / len(cond["expected"])
         weight *= sum(SEVERITY_WEIGHTS.get(entry["severity"], 1.0) for entry in evidence) / len(evidence)
-        # The person's own ratings speak against what a doctor said is behind a symptom.
-        terms = [cond["label"].lower()] + [pattern.lower() for pattern in cond["expected"][:5]]
-        for item in corpus:
-            if item["type"] == "counter_evidence":
-                claim = item["text"].replace("counter_evidence_against_", "")
-                if any(mentions(term, claim) or mentions(claim, term) for term in terms):
-                    weight *= 0.6
         if against:
             weight *= 0.2
         return round(weight * self._matcher.assess_demographic_weight(
@@ -1867,10 +1828,7 @@ class SnowballEngine:
             return self._discover_via_ollama(corpus, already_scored)
 
         # Build a summary of patient findings for the prompt
-        finding_texts = []
-        for item in corpus:
-            if item["type"] not in ("counter_evidence",):
-                finding_texts.append(item["original"])
+        finding_texts = [item["original"] for item in corpus]
 
         if not finding_texts:
             return {}
@@ -1939,10 +1897,7 @@ class SnowballEngine:
 
     def _discover_via_ollama(self, corpus: list, already_scored: dict) -> dict:
         """Fallback: discover conditions via the local assistant model."""
-        finding_texts = [
-            item["original"] for item in corpus
-            if item["type"] not in ("counter_evidence",)
-        ]
+        finding_texts = [item["original"] for item in corpus]
         if not finding_texts:
             return {}
 

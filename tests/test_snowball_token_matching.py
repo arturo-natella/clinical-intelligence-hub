@@ -249,24 +249,6 @@ def test_llm_echo_of_a_record_finding_still_verifies():
     assert discovered["secondary_htn"]["matched"] == ["History of essential hypertension"]
 
 
-def test_counter_evidence_wording_does_not_penalize_an_unrelated_condition():
-    """A disproven claim 'symptoms of stress' penalized multiple sclerosis,
-    because the condition's term 'ms' sits inside 'symptoms'."""
-    record = [_item("Multiple sclerosis")]
-    counter = {
-        "text": "counter_evidence_against_symptoms of stress",
-        "type": "counter_evidence",
-        "severity": "info",
-        "original": "Patient data contradicts: symptoms of stress (avg 1.5)",
-    }
-    engine = SnowballEngine()
-    condition = CONDITION_DB["multiple_sclerosis"]
-
-    with_counter = engine._score_condition("multiple_sclerosis", condition, record + [counter])
-    without = engine._score_condition("multiple_sclerosis", condition, record)
-    assert with_counter["confidence"] == without["confidence"]
-
-
 # ── Frontend glossary (app.js) ──────────────────────────────
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")

@@ -4424,43 +4424,10 @@ def _fuzzy_symptom_match(name: str, symptoms: list) -> dict | None:
 
 
 def _compute_counter_stats(symptom: dict) -> list[dict]:
-    """Compute aggregate statistics for each counter definition."""
-    stats = []
-    for counter in symptom.get("counter_definitions", []):
-        cid = counter["counter_id"]
-        claim = counter["doctor_claim"]
-        mtype = counter["measure_type"]
+    """What the doctor said about a symptom, with what was rated when it was logged."""
+    from src.analysis.symptom_analytics import claim_ratings
 
-        values = []
-        for ep in symptom.get("episodes", []):
-            cv = ep.get("counter_values", {})
-            if cid in cv and cv[cid] is not None:
-                values.append(cv[cid])
-
-        stat = {
-            "counter_id": cid,
-            "doctor_claim": claim,
-            "measure_type": mtype,
-            "measure_label": counter.get("measure_label"),
-            "archived": counter.get("archived", False),
-            "total_episodes": len(symptom.get("episodes", [])),
-            "episodes_tracked": len(values),
-        }
-
-        if mtype == "scale" and values:
-            numeric = [v for v in values if isinstance(v, (int, float))]
-            if numeric:
-                stat["average"] = round(sum(numeric) / len(numeric), 1)
-                stat["min"] = min(numeric)
-                stat["max"] = max(numeric)
-        elif mtype == "yes_no" and values:
-            yes_count = sum(1 for v in values if v is True)
-            stat["yes_count"] = yes_count
-            stat["no_count"] = len(values) - yes_count
-            stat["yes_percent"] = round(yes_count / len(values) * 100)
-
-        stats.append(stat)
-    return stats
+    return [claim_ratings(symptom, counter) for counter in symptom.get("counter_definitions") or []]
 
 
 @app.route("/api/symptoms")

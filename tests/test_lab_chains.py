@@ -225,9 +225,46 @@ def test_every_chain_asks_the_doctor_about_the_persons_own_result():
     assert both["question"].startswith("My ALT of 80 U/L and AST of 75 U/L are outside their ranges. ")
 
 
+def ranged(name, value, unit="", low=None, high=None, **more):
+    return {**lab(name, value, unit), "reference_low": low, "reference_high": high, **more}
+
+
 def test_results_inside_their_range_start_nothing():
-    result = chains(lab("Fasting Glucose", 90, "mg/dL"), lab("eGFR", 98, "mL/min"))
-    assert result == {"nodes": [], "edges": [], "active_cascades": [], "left_out": []}
+    result = chains(ranged("Fasting Glucose", 90, "mg/dL", 70, 99), ranged("eGFR", 98, "mL/min", 60))
+    assert result == {
+        "nodes": [], "edges": [], "active_cascades": [], "left_out": [], "unsure": [],
+        "about": "None of the results these chains start from is outside its range in your records."}
+    assert chains(lab("Fasting Glucose", 90, "mg/dL", "Normal"))["about"] == result["about"]
+
+
+@pytest.mark.parametrize("labs", [[], [ranged("Potassium", 4, "mmol/L", 3.5, 5)]])
+def test_without_the_tests_no_result_is_called_fine(labs):
+    assert chains(*labs)["about"] == "Your records hold none of the lab tests these chains start from."
+
+
+def test_a_result_without_a_range_is_named_and_never_called_fine():
+    """Most older records hold no ranges. An HbA1c of 9.4 % read "None of the results ... is outside its range"."""
+    result = chains(lab("TSH", 2.8, "mIU/L"), lab("CRP", 48, "mg/L"), ranged("eGFR", 98, "mL/min", 60))
+    assert result["about"] == "No chain starts from your lab results."
+    assert sorted(result["unsure"]) == ["CRP 48 mg/L on Dec 1, 2026", "TSH 2.8 mIU/L on Dec 1, 2026"]
+    # Past the line a guideline draws, a result starts its chain without a range as well.
+    sugar = chains(lab("Hemoglobin A1c", 9.4, "%"))
+    assert titles(sugar) == ["Elevated Glucose"] and sugar["unsure"] == [] and sugar["about"] == ""
+    assert sugar["active_cascades"][0]["question"].startswith("My Hemoglobin A1c of 9.4 % is above the usual range. ")
+    assert titles(chains(lab("eGFR", 41, "mL/min"))) == titles(chains(lab("eGFR", 41, "mL/min", "Low")))
+    # A bare "Critical" doesn't say which way.
+    critical = chains(lab("TSH", 12, "mIU/L", "Critical"), lab("Hemoglobin A1c", 9.4, "%", "*"))
+    assert titles(critical) == ["Elevated Glucose"]
+    assert critical["unsure"] == ["TSH 12 mIU/L on Dec 1, 2026 (flagged Critical)"]
+    below = chains(lab("Hemoglobin A1c", 6.1, "%"))
+    assert below["active_cascades"] == [] and below["unsure"] == ["Hemoglobin A1c 6.1 % on Dec 1, 2026"]
+
+
+def test_a_value_beyond_its_printed_range_counts_without_a_flag():
+    assert titles(chains(ranged("TSH", 12, "mIU/L", 0.4, 4.5))) == titles(chains(lab("TSH", 12, "mIU/L", "High")))
+    twice = [ranged("ALT", 80, "U/L", 7, 56, test_date=day) for day in ("2026-12-01", "2026-11-01")]
+    assert titles(chains(*twice)) == ["Elevated ALT"]
+    assert chains(ranged("TSH", 12, "mIU/L", 0.4, 4.5, flag="Normal"))["active_cascades"] == []  # the lab's word counts
 
 
 def test_the_page_claims_no_cause():
@@ -272,9 +309,10 @@ def test_the_printout_names_what_starts_no_chain(tmp_path):
     text = _printed(chains(*SAMPLE), tmp_path)
     assert "Also outside the range in your records, but no chain starts from it: " in text
     assert "Vitamin D 28 ng/mL on Dec 1, 2026 (a chain starts below 20 ng/mL)" in text
-    only = _printed(chains(lab("Vitamin D", 28, "ng/mL", "Low")), tmp_path)
+    only = _printed(chains(lab("Vitamin D", 28, "ng/mL", "Low"), lab("CRP", 48, "mg/L")), tmp_path)
     assert "No chain starts from your lab results." in only and "None of the results" not in only
-    assert "None of the results these chains start from is outside its range" in _printed(chains(), tmp_path)
+    assert "The app can't tell from the records how these compare with their range: CRP 48 mg/L on Dec 1, 2026." in only
+    assert "Your records hold none of the lab tests these chains start from." in _printed(chains(), tmp_path)
 
 
 def test_the_chains_are_computed_again_when_the_medicines_change():

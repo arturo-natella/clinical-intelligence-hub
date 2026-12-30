@@ -18,18 +18,12 @@ var PgxMap = {
     open: function() {
         if (this._isOpen) return;
 
-        fetch("/api/pgx-collisions", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-        })
-        .then(function(r) { return r.json(); })
-        .then(function(data) {
-            PgxMap._data = data;
-            PgxMap._buildOverlay(data);
-        })
-        .catch(function(err) {
-            console.error("PGx fetch failed:", err);
-        });
+        api("/api/pgx-collisions", { method: "POST" })
+            .catch(function() { return { about: "The map could not be loaded. Close this and open it again." }; })
+            .then(function(data) {
+                PgxMap._data = data;
+                PgxMap._buildOverlay(data);
+            });
     },
 
     close: function() {
@@ -104,10 +98,10 @@ var PgxMap = {
                     summaryBar.appendChild(highStat);
                 }
             } else {
-                var safeStat = document.createElement("span");
-                safeStat.className = "pgx-summary-stat";
-                safeStat.textContent = "Nothing on this app's list";
-                summaryBar.appendChild(safeStat);
+                var aboutStat = document.createElement("span");
+                aboutStat.className = "pgx-summary-stat";
+                aboutStat.textContent = data.about;
+                summaryBar.appendChild(aboutStat);
             }
 
             overlay.appendChild(summaryBar);
@@ -117,13 +111,10 @@ var PgxMap = {
         var content = document.createElement("div");
         content.className = "pgx-content";
 
-        var hasGenes = data.gene_nodes && data.gene_nodes.length > 0;
-        var hasDrugs = data.drug_nodes && data.drug_nodes.length > 0;
-
-        if (!hasGenes && !hasDrugs) {
+        if (!(data.gene_nodes || []).length || !(data.drug_nodes || []).length) {
             var empty = document.createElement("div");
             empty.className = "pgx-empty";
-            empty.textContent = "No genetic data or medications found in your records. This map will show gene-drug interactions when both are present.";
+            empty.textContent = data.about;
             content.appendChild(empty);
             overlay.appendChild(content);
             document.body.appendChild(overlay);

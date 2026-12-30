@@ -606,7 +606,9 @@ class PharmacogenomicEngine:
                 "high_count": 1,
                 "moderate_count": 1,
             },
+            "about": "",
         }
+        about: what to say when nothing on the list fits.
         """
         timeline = profile_data.get("clinical_timeline", {})
         genetics = timeline.get("genetics", [])
@@ -680,7 +682,7 @@ class PharmacogenomicEngine:
                         "id": drug_id,
                         "label": drug_display,
                         "type": "drug",
-                        "is_active": True,
+                        "is_active": matched_med["is_active"],
                     }
 
                 matched_med_names.add(matched_med["name_lower"])
@@ -716,7 +718,7 @@ class PharmacogenomicEngine:
                     "id": drug_id,
                     "label": med["display_name"],
                     "type": "drug",
-                    "is_active": True,
+                    "is_active": med["is_active"],
                     "no_collisions": True,
                 }
 
@@ -740,6 +742,12 @@ class PharmacogenomicEngine:
                 "high_count": high,
                 "moderate_count": moderate,
             },
+            "about": "" if collisions
+                     else "Your records hold no genetic test results to compare your medicines with." if not genetics
+                     else "Your records hold no medicines taken now to compare your genetic test results with."
+                     if not active_meds
+                     else "This app's list holds nothing for your gene results together with your medicines. "
+                          "It covers only some genes and medicines, so ask your doctor or pharmacist too.",
         }
 
     # ── Internal Helpers ─────────────────────────────────
@@ -768,11 +776,11 @@ class PharmacogenomicEngine:
         return profiles
 
     def _parse_medications(self, medications: list) -> list:
-        """Parse active medications into a lookup-friendly list."""
+        """What is taken now, also when needed only or when the records don't say."""
         active = []
         for med in medications:
             status = (med.get("status") or "").lower()
-            if status not in ("active", "current", ""):
+            if status not in ("active", "current", "prn", "unknown", ""):
                 continue
 
             name = (med.get("name") or "").strip()
@@ -782,6 +790,7 @@ class PharmacogenomicEngine:
             active.append({
                 "name_lower": name.lower(),
                 "display_name": name,
+                "is_active": status in ("active", "current"),
             })
 
         return active

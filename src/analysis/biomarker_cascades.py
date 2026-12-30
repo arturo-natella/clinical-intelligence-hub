@@ -35,6 +35,7 @@ from src.standardization.record_categories import (
     lab_test_key,
     matches_test,
     newest_results,
+    plain_number,
     unit_key,
 )
 
@@ -436,6 +437,16 @@ def _day(lab) -> Optional[date]:
         return None
 
 
+def _side(lab) -> tuple:
+    """('high', 'low' or '', whether the records say): by the flag or, without one, by the value beside its range."""
+    if lab_flag(lab):
+        return flag_direction(lab), bool(flag_direction(lab)) or not is_flagged(lab_flag(lab))
+    value, low, high = plain_number(lab), lab.get("reference_low"), lab.get("reference_high")
+    if value is None or (low is None and high is None):
+        return "", False
+    return "low" if low is not None and value < low else "high" if high is not None and value > high else "", True
+
+
 class BiomarkerCascadeEngine:
     """Analyzes patient labs against cascade knowledge base."""
 
@@ -455,9 +466,13 @@ class BiomarkerCascadeEngine:
                  "category": "...", "active_nodes": 2, "total_nodes": 7},
             ],
             "left_out": ["Vitamin D 28 ng/mL on Dec 1, 2026 (a chain starts below 20 ng/mL)"],
+            "unsure": ["CRP 48 mg/L on Dec 1, 2026"],
+            "about": "",
         }
         measured: what the records hold for a step that they don't show.
         left_out: results outside their range that no chain starts from, and why.
+        unsure: results a chain could start from, when the records don't say whether they are high or low.
+        about: what to say when no chain starts.
         """
         from src.report.one_axis import medicines_of  # names and dates as the chart reads them
 
@@ -505,6 +520,10 @@ class BiomarkerCascadeEngine:
         # The chains with the most of the patient's own results come first
         active_cascades.sort(key=lambda c: -c["active_nodes"])
         in_a_chain = {(node["patient_test"], node["patient_value"]) for node in all_nodes}
+        starts = {id(lab): lab for chain in CASCADE_CHAINS for step in chain["nodes"] if step.get("start")
+                  for test in step["tests"] if (lab := self._find_lab(test, lab_lookup))}.values()
+        unsure = [self._said(lab) + (f" (flagged {lab_flag(lab['lab'])})" if is_flagged(lab["flag"]) else "") for lab in starts
+                  if not lab["known"] and (lab["test"], lab["display"]) not in in_a_chain]
 
         logger.info(
             "Biomarker cascade analysis: %d active cascades, %d nodes, %d edges",
@@ -517,6 +536,11 @@ class BiomarkerCascadeEngine:
             "active_cascades": active_cascades,
             "left_out": [f"{self._said(lab)} ({why})" for lab, why in held_back
                          if (lab["test"], lab["display"]) not in in_a_chain],
+            "unsure": unsure,
+            "about": "" if active_cascades
+                     else "Your records hold none of the lab tests these chains start from." if not starts
+                     else "No chain starts from your lab results." if unsure or held_back
+                     else "None of the results these chains start from is outside its range in your records.",
         }
 
     # ── Where a chain starts ──────────────────────────
@@ -577,7 +601,7 @@ class BiomarkerCascadeEngine:
             days.setdefault(_day(lab), lab)
         dated = [(day, lab) for day, lab in days.items() if day]
         for day, lab in dated[1:]:
-            if flag_direction(lab) != direction or dated[0][0] - day > _TOO_LONG_AGO:
+            if _side(lab)[0] != direction or dated[0][0] - day > _TOO_LONG_AGO:
                 return False
             if dated[0][0] - day >= _STAYS:
                 return True
@@ -629,10 +653,11 @@ class BiomarkerCascadeEngine:
     def _question(starts: list) -> str:
         """What to ask the doctor, from the patient's own results."""
         results = " and ".join(f"{match['test']} of {match['display']}" for _, match in starts)
+        known = all(match["known"] for _, match in starts)
         if len(starts) == 1:
-            where = f"is {'below' if starts[0][0] == 'low' else 'above'} its range"
+            where = f"is {'below' if starts[0][0] == 'low' else 'above'} {'its' if known else 'the usual'} range"
         else:
-            where = "are outside their ranges"
+            where = f"are outside {'their' if known else 'the usual'} ranges"
         return f"My {results} {where}. What else should we check with that in mind, and how often?"
 
     def _build_lab_lookup(self, labs: list) -> dict:
@@ -645,12 +670,14 @@ class BiomarkerCascadeEngine:
             if name in lookup:
                 lookup[name]["results"].append(lab)
                 continue
+            direction, known = _side(lab)
             lookup[name] = {
                 "test": lab.get("name") or lab.get("test_name"),
                 "value": lab.get("value", lab.get("value_text", "")),
                 "unit": lab.get("unit", ""),
                 "flag": lab_flag(lab).lower(),
-                "direction": flag_direction(lab),
+                "direction": direction,
+                "known": known,
                 "date": lab.get("test_date") or lab.get("date", ""),
                 "display": lab_result_text(lab),
                 "lab": lab,
@@ -672,9 +699,14 @@ class BiomarkerCascadeEngine:
         outside = []
         for test in step.get("tests", []):
             lab = self._find_lab(test, lab_lookup)
-            if lab and self._points_there(step, test, lab) and not any(lab is other for _, other in outside):
+            if lab and not any(lab is other for _, other in outside) and (
+                    self._points_there(step, test, lab) or self._past_the_limit(step, test, lab)):
                 outside.append((test, lab))
         return outside
+
+    def _past_the_limit(self, step: dict, test: str, lab: dict) -> bool:
+        """Whether a result the records give no range for is past the line a guideline draws."""
+        return not lab["known"] and "limits" in step and not self._before_the_limit(lab, step["flag"], step["limits"][test])
 
     @staticmethod
     def _points_there(step: dict, test: str, lab: dict) -> bool:
@@ -696,7 +728,7 @@ class BiomarkerCascadeEngine:
     @staticmethod
     def _found(lab: dict) -> dict:
         day = _day(lab["lab"])
-        return {"test": lab["test"], "display": lab["display"], "flag": lab["flag"],
+        return {"test": lab["test"], "display": lab["display"], "flag": lab["flag"], "known": lab["known"],
                 "date": f"{day:%b} {day.day}, {day.year}" if day else None}
 
     def _said(self, lab: dict) -> str:

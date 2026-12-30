@@ -94,12 +94,9 @@ var SnowballDx = {
             place.appendChild(mapPart('div', 'snowball-empty', message));
         }
 
-        fetch('/api/snowball-diagnoses', { method: 'POST' })
-            .then(function(r) { return r.json(); })
+        api('/api/snowball-diagnoses', { method: 'POST' })
             .then(function(data) {
-                if (data.error) {
-                    say('This list could not be made just now. Close it and open it again.');
-                } else if (!data.about) {
+                if (!data.about) {
                     say('Add your medical records first, then come back here.');
                 } else {
                     self._data = data;

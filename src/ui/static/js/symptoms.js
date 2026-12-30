@@ -16,10 +16,12 @@ var Symptoms = {
     // ── Load & Render ────────────────────────────────────
 
     load: async function() {
+        this._failed = false;
         try {
             this._data = await api("/api/symptoms");
         } catch (e) {
             this._data = [];
+            this._failed = true;
         }
         this.render();
         // An entry just saved belongs on the chart too, when that is what's open
@@ -32,6 +34,7 @@ var Symptoms = {
         if (!container) return;
 
         while (container.firstChild) container.removeChild(container.firstChild);
+        if (this._failed) return sayNotLoaded(container, "Your symptoms");
 
         // Split into active and archived
         var active = [];
@@ -193,7 +196,7 @@ var Symptoms = {
         header.appendChild(actions);
         card.appendChild(header);
 
-        // Counter-evidence stats (the killer stat)
+        // What the doctor said, and what was rated since
         var stats = symptom.counter_stats || [];
         var activeCounters = stats.filter(function(c) { return !c.archived; });
         var archivedCounters = stats.filter(function(c) { return c.archived; });
@@ -391,33 +394,8 @@ var Symptoms = {
         // Data display
         var dataDiv = document.createElement("div");
         dataDiv.className = "counter-stat-data";
-
-        if (stat.episodes_tracked === 0) {
-            dataDiv.textContent = "No data yet \u2014 log episodes to build evidence.";
-            dataDiv.style.color = "var(--text-muted)";
-        } else if (stat.measure_type === "scale") {
-            var avg = stat.average || 0;
-            var dataLabel = document.createElement("span");
-            dataLabel.textContent = "Your data: Average " + (stat.measure_label || stat.doctor_claim) + " ";
-            var strong = document.createElement("strong");
-            strong.textContent = avg + "/5";
-            var suffix = document.createTextNode(" across " + this._episodes(stat.episodes_tracked));
-            dataDiv.appendChild(dataLabel);
-            dataDiv.appendChild(strong);
-            dataDiv.appendChild(suffix);
-        } else if (stat.measure_type === "yes_no") {
-            var noPct = 100 - (stat.yes_percent || 0);
-            var yLabel = document.createElement("span");
-            yLabel.textContent = "Your data: " + stat.doctor_claim + " \u2014 ";
-            var yStrong = document.createElement("strong");
-            yStrong.textContent = "No " + noPct + "%";
-            var ySuffix = document.createTextNode(" of " + this._episodes(stat.episodes_tracked));
-            dataDiv.appendChild(yLabel);
-            dataDiv.appendChild(yStrong);
-            dataDiv.appendChild(ySuffix);
-        } else {
-            dataDiv.textContent = this._episodes(stat.episodes_tracked) + " tracked with notes.";
-        }
+        dataDiv.textContent = stat.summary || "Nothing rated yet. Each time you log this symptom, the app asks about it.";
+        if (!stat.summary) dataDiv.style.color = "var(--text-muted)";
 
         div.appendChild(dataDiv);
         return div;
@@ -1482,7 +1460,7 @@ var Symptoms = {
 
         var sub = document.createElement("p");
         sub.className = "wizard-subtext";
-        sub.textContent = "You know your body. Let\u2019s track whether they\u2019re right.";
+        sub.textContent = "Each time you log this symptom, the app asks about it too. Then you can look at it together with your doctor.";
         card.appendChild(sub);
 
         var input = document.createElement("input");

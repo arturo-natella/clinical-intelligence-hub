@@ -51,7 +51,7 @@ def test_notes_about_the_doctors_explanation_are_numbers_to_show_not_a_verdict()
     high = {**low, "values": {"c": 4}}
     never = {"counters": [{"counter_id": "c", "doctor_claim": "coffee", "measure_type": "yes_no", "archived": False}],
              "values": {"c": False}}
-    for extra, number in ((low, "1.0 out of 5"), (high, "4.0 out of 5"), (never, "100%")):
+    for extra, number in ((low, "mostly low, 1 of 5"), (high, "mostly high, 4 of 5"), (never, "no each time")):
         said = messages(symptom("Headache", [1, 5, 9, 14], **extra))
         assert len(said) == 1 and number in said[0], said
         assert "doctor" in said[0] and not CLAIMS_A_CAUSE.search(said[0])

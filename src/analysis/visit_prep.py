@@ -7,7 +7,7 @@ Generates a structured visit preparation sheet with:
   3. Flagged Labs (abnormal with trends)
   4. Questions to Ask
   5. Medication Review (with flagged interactions)
-  6. Counter-Evidence Summary (the killer section)
+  6. What the doctor said about a symptom, and what was rated when it was logged
   7. Symptom Patterns (frequency/severity trends)
 
 Can produce on-screen JSON or a formatted Word doc for printing.
@@ -22,7 +22,7 @@ from typing import Optional
 
 from src.analysis.flag_questions import gaps_by_test, question_for_flag, question_for_gap
 from src.analysis.interaction_timeline import medicine_pairs, question_for_pair
-from src.analysis.symptom_analytics import STRENGTHS, part_of_day, standout, strength_over_time
+from src.analysis.symptom_analytics import STRENGTHS, claim_ratings, part_of_day, standout, strength_over_time
 from src.local_llm import call_local_text_model
 from src.standardization.record_categories import (
     is_flagged,
@@ -111,7 +111,7 @@ class VisitPrepGenerator:
                            f"{len(recent_episodes)} entries: " + ", ".join(f"{count} {word}" for count, word in said))
 
                 # Collect counter stats
-                counter_stats = self._compute_counter_stats_for_symptom(sym)
+                counter_stats = [row for row in self._rated(sym) if not row["archived"]]
 
                 result.append({
                     "name": sym.get("symptom_name", "Unknown"),
@@ -208,23 +208,11 @@ class VisitPrepGenerator:
             if sev in ("high", "critical"):
                 questions.append({"source": "flag", "question": question_for_flag(flag, timeline)})
 
-        # From counter-evidence
-        symptoms = timeline.get("symptoms", [])
-        for sym in symptoms:
-            for counter in sym.get("counter_definitions", []):
-                if counter.get("archived"):
-                    continue
-                stats = self._single_counter_stats(sym, counter)
-                if stats and stats.get("verdict") == "Strongly contradicts":
-                    questions.append({
-                        "source": "counter_evidence",
-                        "question": (
-                            f"You've said my {sym.get('symptom_name', '')} "
-                            f"are caused by {counter.get('doctor_claim', '')}. "
-                            f"My tracked data shows {stats.get('summary', '')}. "
-                            f"Could there be another explanation?"
-                        ),
-                    })
+        # From what the doctor said about a symptom, and what was rated when it was logged
+        for sym in timeline.get("symptoms", []):
+            for row in self._rated(sym):
+                if row["question"]:
+                    questions.append({"source": "counter_evidence", "question": row["question"]})
 
         # From missing negative monitoring gaps
         if profile_data:
@@ -295,26 +283,18 @@ class VisitPrepGenerator:
 
         return result
 
-    # ── Section 6: Counter-Evidence Summary ──────────────
+    # ── Section 6: What the Doctor Said ──────────────────
+
+    @staticmethod
+    def _rated(symptom: dict) -> list:
+        """What the doctor said about a symptom, with what was rated when it was logged. Nothing without a rating."""
+        rows = (claim_ratings(symptom, counter) for counter in symptom.get("counter_definitions") or [])
+        return [row for row in rows if row["summary"]]
 
     def _counter_evidence_summary(self, timeline: dict) -> list:
-        """Dedicated section: all counter-evidence with verdicts."""
-        symptoms = timeline.get("symptoms", [])
-        evidence = []
-
-        for sym in symptoms:
-            for counter in sym.get("counter_definitions", []):
-                stats = self._single_counter_stats(sym, counter)
-                if stats:
-                    evidence.append({
-                        "symptom": sym.get("symptom_name", ""),
-                        "doctor_claim": counter.get("doctor_claim", ""),
-                        "measure_type": counter.get("measure_type", ""),
-                        "archived": counter.get("archived", False),
-                        **stats,
-                    })
-
-        return evidence
+        """Everything a doctor said that was rated at least once, the archived ones too."""
+        return [{"symptom": row["symptom_name"], **row}
+                for sym in timeline.get("symptoms", []) for row in self._rated(sym)]
 
     # ── Section 7: Symptom Patterns ──────────────────────
 
@@ -350,97 +330,6 @@ class VisitPrepGenerator:
             })
 
         return patterns
-
-    # ── Counter-Evidence Helpers ─────────────────────────
-
-    def _compute_counter_stats_for_symptom(self, symptom: dict) -> list:
-        """Compute stats for all active counters on a symptom."""
-        stats = []
-        for counter in symptom.get("counter_definitions", []):
-            if counter.get("archived"):
-                continue
-            s = self._single_counter_stats(symptom, counter)
-            if s:
-                stats.append(s)
-        return stats
-
-    def _single_counter_stats(self, symptom: dict, counter: dict) -> Optional[dict]:
-        """Compute stats + verdict for one counter definition."""
-        cid = counter.get("counter_id")
-        mtype = counter.get("measure_type", "")
-        claim = counter.get("doctor_claim", "")
-        episodes = symptom.get("episodes", [])
-
-        # Collect values for this counter across all episodes
-        values = []
-        for ep in episodes:
-            cv = ep.get("counter_values", {})
-            if cid in cv:
-                values.append(cv[cid])
-
-        if not values:
-            return None
-
-        result = {
-            "doctor_claim": claim,
-            "measure_type": mtype,
-            "episode_count": len(values),
-            "total_episodes": len(episodes),
-        }
-
-        if mtype == "scale":
-            nums = [v for v in values if isinstance(v, (int, float))]
-            if nums:
-                avg = round(sum(nums) / len(nums), 1)
-                result["average"] = avg
-                result["summary"] = (
-                    f"Average {claim} level {avg}/5 "
-                    f"across {_episodes(len(nums))}"
-                )
-                # Verdict
-                if avg < 2.0:
-                    result["verdict"] = "Strongly contradicts"
-                elif avg < 3.0:
-                    result["verdict"] = "Weakly contradicts"
-                elif avg < 3.5:
-                    result["verdict"] = "Inconclusive"
-                else:
-                    result["verdict"] = "Supports claim"
-            else:
-                return None
-
-        elif mtype == "yes_no":
-            yes_count = sum(1 for v in values if v is True)
-            no_count = sum(1 for v in values if v is False)
-            total = yes_count + no_count
-            if total > 0:
-                no_pct = round(no_count / total * 100)
-                result["yes_count"] = yes_count
-                result["no_count"] = no_count
-                result["no_percentage"] = no_pct
-                result["summary"] = (
-                    f"{claim}: Yes {yes_count}, No {no_count} "
-                    f"({no_pct}% No across {_episodes(total)})"
-                )
-                if no_pct > 70:
-                    result["verdict"] = "Strongly contradicts"
-                elif no_pct > 50:
-                    result["verdict"] = "Weakly contradicts"
-                elif no_pct > 30:
-                    result["verdict"] = "Inconclusive"
-                else:
-                    result["verdict"] = "Supports claim"
-            else:
-                return None
-
-        elif mtype == "free_text":
-            result["entries"] = [str(v) for v in values[:10]]
-            result["summary"] = (
-                f"{len(values)} free-text entries for '{claim}'"
-            )
-            result["verdict"] = "Review needed"
-
-        return result
 
     # ── Local Narrative ──────────────────────────────────
 
@@ -536,14 +425,8 @@ class VisitPrepGenerator:
 
                 # Counter stats
                 for cs in sym.get("counter_stats", []):
-                    summary = cs.get("summary", "")
-                    verdict = cs.get("verdict", "")
                     p2 = doc.add_paragraph(style="List Bullet")
-                    p2.add_run(f"Doctor says: {cs.get('doctor_claim', '')} → ")
-                    run2 = p2.add_run(summary)
-                    run2.font.color.rgb = RGBColor(200, 160, 50)
-                    if verdict:
-                        p2.add_run(f"  [{verdict}]")
+                    p2.add_run(f"Your doctor said: “{cs['doctor_claim']}”. {cs['summary']}")
 
         # Section 3: Flagged Labs
         flagged = sections.get("flagged_labs", [])
@@ -598,13 +481,13 @@ class VisitPrepGenerator:
                 run.font.color.rgb = RGBColor(200, 80, 60)
                 p.add_run(description)
 
-        # Section 5: Counter-Evidence Summary (THE KILLER SECTION)
+        # Section 5: What the Doctor Said
         evidence = sections.get("counter_evidence", [])
         if evidence:
-            doc.add_heading("Counter-Evidence Summary", level=1)
+            doc.add_heading("What Your Doctor Said, and What You Rated", level=1)
             p = doc.add_paragraph(
-                "The following data tracks claims your doctor has made "
-                "about symptom causes, measured against your actual experience."
+                "What your doctor said about a symptom, and what you rated each time you logged it. "
+                "What the two mean together is a question for your doctor."
             )
             p.runs[0].font.italic = True
             p.runs[0].font.size = Pt(10)
@@ -612,30 +495,9 @@ class VisitPrepGenerator:
             for ev in evidence:
                 status = " (archived)" if ev.get("archived") else ""
                 p = doc.add_paragraph()
-                run = p.add_run(
-                    f"{ev.get('symptom', '')} — Doctor says: "
-                    f"{ev.get('doctor_claim', '')}{status}"
-                )
+                run = p.add_run(f"{ev['symptom']}: your doctor said “{ev['doctor_claim']}”{status}")
                 run.bold = True
-
-                summary = ev.get("summary", "")
-                verdict = ev.get("verdict", "")
-                p2 = doc.add_paragraph(style="List Bullet")
-                run2 = p2.add_run(f"Your data: {summary}")
-                run2.font.color.rgb = RGBColor(200, 160, 50)
-
-                if verdict:
-                    p3 = doc.add_paragraph(style="List Bullet")
-                    color = (
-                        RGBColor(60, 160, 60)
-                        if "contradicts" in verdict.lower()
-                        else RGBColor(200, 160, 50)
-                        if verdict == "Inconclusive"
-                        else RGBColor(200, 80, 60)
-                    )
-                    run3 = p3.add_run(f"Verdict: {verdict}")
-                    run3.bold = True
-                    run3.font.color.rgb = color
+                doc.add_paragraph(ev["summary"], style="List Bullet")
 
         # Section 6: Questions to Ask
         questions = sections.get("questions", [])
