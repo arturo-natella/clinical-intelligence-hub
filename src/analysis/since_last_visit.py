@@ -8,6 +8,12 @@ day the app suggests, so the person is asked nothing.
 from datetime import date, timedelta
 from typing import Optional, TypedDict
 
+from src.analysis.flag_questions import lab_name, range_text
+from src.standardization.record_categories import (
+    is_flagged, lab_flag, lab_result_text, lab_test_key, newest_results, number_text, plain_number,
+    unit_key,
+)
+
 _VISIT_NOTES = {"visit_summary", "provider_note"}
 _DEFAULT_REACH = timedelta(days=90)
 
@@ -90,3 +96,117 @@ def newest_record_day(timeline: dict, today: Optional[date] = None) -> Optional[
         days += [_iso_day(record.get(field)) for record in timeline.get(section) or [] for field in fields]
     latest = (today or date.today()).isoformat()
     return max((day for day in days if day and day <= latest), default=None)
+
+
+def _distance(lab) -> float:
+    """How far the result is past its own printed range: 0 inside it, or when it cannot be measured."""
+    value = plain_number(lab)
+    if value is None:
+        return 0
+    low, high = lab.get("reference_low"), lab.get("reference_high")
+    if low is not None and value < float(low):
+        return float(low) - value
+    if high is not None and value > float(high):
+        return value - float(high)
+    return 0
+
+
+def _outside(lab) -> bool:
+    return _distance(lab) > 0 or is_flagged(lab_flag(lab))
+
+
+def _measurable(lab) -> bool:
+    """A plain number with at least one printed bound to measure it against."""
+    return plain_number(lab) is not None and (
+        lab.get("reference_low") is not None or lab.get("reference_high") is not None)
+
+
+def _value(lab) -> dict:
+    number = plain_number(lab)
+    text = lab_result_text(lab) if number is None else number_text(number)
+    return {"value": text, "day": _lab_day(lab)}
+
+
+def _source(lab) -> Optional[dict]:
+    where = lab.get("provenance") or {}
+    if not where.get("source_file"):
+        return None
+    return {"file": where["source_file"], "page": where.get("source_page")}
+
+
+def _direction(results) -> Optional[str]:
+    """'lower' or 'higher' when each result, oldest first, moved that way from the one before."""
+    numbers = [plain_number(lab) for lab in results]
+    if len(numbers) < 2 or None in numbers:
+        return None
+    steps = list(zip(numbers, numbers[1:]))
+    if all(after < before for before, after in steps):
+        return "lower"
+    if all(after > before for before, after in steps):
+        return "higher"
+    return None
+
+
+def _run(series) -> Optional[dict]:
+    """The longest stretch of three or more results, ending at the newest, that moved one way."""
+    for length in range(len(series), 2, -1):
+        stretch = series[:length][::-1]
+        if direction := _direction(stretch):
+            return {"direction": direction, "values": [_value(lab)["value"] for lab in stretch]}
+    return None
+
+
+def lab_changes(labs: list, since: str) -> dict:
+    """The tests with a result on or after `since`, sorted by how they moved against their own range.
+
+    Each result is measured against the range printed with it, and only results
+    in one unit are compared. A result with no plain date cannot be placed, so
+    it is left out.
+    """
+    found = {"moved_away": [], "moved_toward": [], "unchanged_outside": [],
+             "inside_moving": [], "no_range": []}
+    tests = {}
+    for lab in labs or []:
+        if lab_name(lab):
+            tests.setdefault(lab_test_key(lab), []).append(lab)
+
+    for group in tests.values():
+        dated = [lab for lab in newest_results(group) if _lab_day(lab)]
+        if not dated or _lab_day(dated[0]) < since:
+            continue
+        now = dated[0]
+        if not _measurable(now):
+            found["no_range"].append({"name": lab_name(now), "now": _value(now),
+                                      "flagged": is_flagged(lab_flag(now)), "source": _source(now)})
+            continue
+
+        series = [lab for lab in dated if unit_key(lab) == unit_key(now)]
+        before = series[1] if len(series) > 1 else None
+        test = {"name": lab_name(now), "unit": str(now.get("unit") or ""), "range": range_text(now)}
+
+        newest_three = dated[:3][::-1]
+        if (len(newest_three) == 3
+                and all(unit_key(lab) == unit_key(now) and _measurable(lab) and not _outside(lab)
+                        for lab in newest_three)
+                and (direction := _direction(newest_three))):
+            found["inside_moving"].append({**test, "values": [_value(lab) for lab in newest_three],
+                                           "direction": direction, "source": _source(now)})
+
+        if _outside(now):
+            if before is None or not _outside(before) or _distance(now) > _distance(before):
+                moved = "moved_away"
+            elif _distance(now) < _distance(before):
+                moved = "moved_toward"
+            else:
+                moved = "unchanged_outside"
+        elif before is not None and _outside(before):
+            moved = "moved_toward"
+        else:
+            continue
+        found[moved].append({**test, "before": None if before is None else _value(before),
+                             "now": _value(now), "run": _run(series),
+                             "first_on_file": before is None, "source": _source(now)})
+
+    for lines in found.values():
+        lines.sort(key=lambda line: line["name"].casefold())
+    return found

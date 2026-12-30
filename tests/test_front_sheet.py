@@ -50,3 +50,58 @@ def test_the_sheet_can_be_built_for_a_fixed_day():
     assert slv.newest_record_day(_timeline(), day) <= "2025-06-30"
     assert all(d["day"] <= "2025-06-30" for d in slv.visit_days(_timeline(), day))
     assert slv.suggest_start(_timeline(), day)["day"] != "2025-12-01"
+
+def _lab(name, value, day, low=None, high=None, unit="mg/dL", flag=""):
+    return {"name": name, "value": value, "unit": unit, "flag": flag, "test_date": day,
+            "reference_low": low, "reference_high": high}
+
+def _names(lines):
+    return [line["name"] for line in lines]
+
+def test_the_sample_patients_results_sort_into_the_three_lists():
+    found = slv.lab_changes(_timeline()["labs"], "2025-09-01")
+    assert {"HbA1c", "Fasting Glucose", "eGFR", "BUN", "CRP (hs)", "Total Cholesterol"} == set(_names(found["moved_away"]))
+    assert {"LDL Cholesterol", "Triglycerides", "HDL Cholesterol", "Vitamin D", "Blood Pressure (Systolic)"} == set(_names(found["moved_toward"]))
+    assert _names(found["inside_moving"]) == ["Creatinine"]
+    assert [v["value"] for v in found["inside_moving"][0]["values"]] == ["0.9", "1", "1.1"]
+
+def test_a_run_is_told_in_measured_values():
+    lines = {l["name"]: l for l in slv.lab_changes(_timeline()["labs"], "2025-09-01")["moved_away"]}
+    assert lines["eGFR"]["run"] == {"direction": "lower", "values": ["92", "88", "82", "78"]}
+    assert lines["HbA1c"]["run"] is None
+    assert lines["HbA1c"]["before"]["value"] == "7.8" and lines["HbA1c"]["now"]["value"] == "8.2"
+    assert lines["BUN"]["first_on_file"] is True
+
+def test_a_test_with_no_result_since_the_day_is_left_out():
+    labs = [_lab("Iron", 30, "2025-01-01", 50, 150), _lab("Iron", 20, "2025-02-01", 50, 150)]
+    assert not any(slv.lab_changes(labs, "2025-06-01").values())
+
+def test_outside_and_unchanged_stays_on_the_sheet():
+    labs = [_lab("Iron", 30, "2025-01-01", 50, 150), _lab("Iron", 30, "2025-07-01", 50, 150)]
+    assert _names(slv.lab_changes(labs, "2025-06-01")["unchanged_outside"]) == ["Iron"]
+
+def test_a_result_without_a_number_or_a_range_is_listed_as_written():
+    labs = [_lab("Culture", "Positive", "2025-07-01", flag="A"), _lab("Zinc", 80, "2025-07-01")]
+    listed = slv.lab_changes(labs, "2025-06-01")["no_range"]
+    assert _names(listed) == ["Culture", "Zinc"] and listed[0]["flagged"] is True
+
+def test_results_in_different_units_are_never_compared():
+    labs = [_lab("Glucose", 5.5, "2025-01-01", 3.9, 5.6, unit="mmol/L"), _lab("Glucose", 156, "2025-07-01", 70, 100)]
+    line = slv.lab_changes(labs, "2025-06-01")["moved_away"][0]
+    assert line["before"] is None and line["first_on_file"] is True
+
+def test_each_result_is_measured_against_its_own_range():
+    labs = [_lab("TSH", 4.2, "2025-01-01", 0.4, 4.0, unit="mIU/L"), _lab("TSH", 4.2, "2025-07-01", 0.4, 4.5, unit="mIU/L")]
+    assert _names(slv.lab_changes(labs, "2025-06-01")["moved_toward"]) == ["TSH"]
+
+def test_a_line_carries_the_range_and_page_of_the_newest_result():
+    newest = _lab("Iron", 30, "2025-07-01", 50)
+    newest["provenance"] = {"source_file": "panel.pdf", "source_page": 2}
+    line = slv.lab_changes([newest], "2025-06-01")["moved_away"][0]
+    assert line["range"] == "50 mg/dL or more" and line["source"] == {"file": "panel.pdf", "page": 2}
+
+def test_a_result_without_a_plain_date_is_never_now_or_before():
+    labs = [_lab("Iron", 10, "March 3, 2025", 50, 150), _lab("Iron", 20, None, 50, 150),
+            _lab("Iron", 30, "2025-07-01", 50, 150)]
+    line = slv.lab_changes(labs, "2025-06-01")["moved_away"][0]
+    assert line["now"]["value"] == "30" and line["first_on_file"] is True
