@@ -1383,6 +1383,15 @@ def test_a_test_named_two_ways_is_not_called_first_in_either_order(earlier, newe
         assert _lines(_built(labs=stored), _AWAY) == [f"{newer}: 140, range 50 to 100 mg/dL. " + _ANOTHER]
 
 
+@pytest.mark.parametrize("old, new", [(None, None), ("", " "), ("500 mg", None), (None, "500 mg")])
+def test_courses_with_a_dose_missing_are_told_as_recorded(old, new):
+    courses = [_med("Metformin", dose=old, start_date="2019-01-05", end_date="2025-10-05", status="discontinued"),
+               _med("Metformin", dose=new, start_date="2025-10-05", status="active")]
+    for stored in (courses, courses[::-1]):
+        text = "\n".join(_lines(_built(medications=stored), "Medicines"))
+        assert "stopped October 5, 2025" in text and "started October 5, 2025" in text and _DENIED not in text
+
+
 # The Word file and the routes
 
 def _sample_prep(since=None):

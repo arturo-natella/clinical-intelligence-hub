@@ -417,7 +417,8 @@ def _without_renewals(recorded: list) -> list:
 
     A course that ended the day another of the same name and dose began was
     renewed, so it neither stopped nor started. A course that began and ended on
-    one day is not a renewal of itself. Two that share only a year stay as recorded.
+    one day is not a renewal of itself. Two with no dose on file, or that share
+    only a year, stay as recorded: nothing says the course carried on unchanged.
     """
     days = {}
     for change in recorded:
@@ -425,11 +426,11 @@ def _without_renewals(recorded: list) -> list:
         days.setdefault(key, []).append(change)
 
     kept = []
-    for (_, _, day), group in days.items():
+    for (_, dose, day), group in days.items():
         others = {change["what"] == "started" for change in group if not change["one_day"]}
         for change in group:
             # A start is no start when an earlier course ended that day; a stop is none when one goes on.
-            if _known_by_year(day) or (change["what"] != "started") not in others:
+            if not dose or _known_by_year(day) or (change["what"] != "started") not in others:
                 kept.append(change)
     return kept
 
