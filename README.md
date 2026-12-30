@@ -115,7 +115,7 @@ Alerts are filtered by relevance to your conditions and medications, then sorted
 
 ### Snowball Differential Diagnostician
 
-Graph-theory differential diagnosis engine with a 20-condition knowledge base. Seeds patient findings, matches against condition patterns, expands related conditions, ranks by confidence, and builds a D3.js force-directed visualization. Click any condition node to see matched/missing findings and suggested tests.
+Compares what the records say with the typical findings of about a hundred conditions they don't mention yet. A condition is listed only when at least three separate findings fit and one of them isn't an everyday one (tiredness, headache, high blood pressure). Each finding is shown with the entry it comes from, what speaks against a condition counts too, and there are no percentages. The list of findings and both rules are the app's own, and no doctor has checked them: it is a reason to ask, not a diagnosis.
 
 ## Privacy & Security
 
