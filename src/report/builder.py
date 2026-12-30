@@ -442,6 +442,8 @@ class ReportBuilder:
                     self._doc.add_paragraph(f"    Trend: {trend}")
             if typical:
                 self._doc.add_paragraph(TYPICAL)
+            self._ask("Does this result need a closer look, and what could be behind it?" if len(flagged_labs) == 1 else
+                      "Which of these results need a closer look, and what could be behind them?")
 
         if unmarked := unmarked_outside(entries):
             self._doc.add_heading("Not Marked in the Records, but Outside a Range", level=2)
@@ -455,6 +457,8 @@ class ReportBuilder:
                           f"  [{self._format_provenance(lab.provenance)}]")
             if any(is_typical_range(results[0]) for results, _ in unmarked):
                 self._doc.add_paragraph(TYPICAL)
+            self._ask("Nothing in my records marks this result. Does it need a closer look?" if len(unmarked) == 1 else
+                      "Nothing in my records marks these results. Does one of them need a closer look?")
 
         readings = readings_of({"vitals_log": self._tracked, "clinical_timeline": entries})
         shown = add_one_axis(self._doc, entries, level=2, readings=readings)

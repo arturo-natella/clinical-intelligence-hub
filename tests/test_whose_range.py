@@ -470,3 +470,19 @@ def test_only_a_low_egfr_or_a_high_creatinine_asks_about_the_dose(creatinine, ma
         assert row["question"].startswith(asked) and row["question"].endswith("Is Metformin 1000mg still the right dose for me?")
     else:
         assert row["question"] == ""
+
+
+def test_in_print_these_results_have_a_question(tmp_path):
+    """ "The app has no question from these records" stood below a potassium of 7.5 and a creatinine marked high."""
+    potassium, sodium = (read_from_a_page(name, value, "2026-12-01", "mmol/L") for name, value in (("Potassium", 7.5), ("Sodium", 150)))
+    creatinine, urea = (read_from_a_page(name, value, "2026-12-01", "mg/dL", "H") for name, value in (("Creatinine", 1.4), ("BUN", 41)))
+    none = "The app has no question from these records."
+    for labs, asked in (
+        ([creatinine], "Does this result need a closer look, and what could be behind it?"),
+        ([creatinine, urea], "Which of these results need a closer look, and what could be behind them?"),
+        ([potassium], "Nothing in my records marks this result. Does it need a closer look?"),
+        ([potassium, sodium], "Nothing in my records marks these results. Does one of them need a closer look?"),
+    ):
+        text = printout(labs, tmp_path)
+        assert f"Ask your doctor: {asked}" in text and none not in text
+    assert none in printout([read_from_a_page("Calcium", 9.5, "2026-12-01", "mg/dL")], tmp_path)
