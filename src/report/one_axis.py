@@ -533,9 +533,15 @@ def _off(item, value) -> float:
 
 
 def _state(item):
-    """Where the newest result stands against the oldest one shown: words, and whether they are good news."""
-    if item.get("aside") and not outside_now(item) and not is_flagged(item["mark"]):  # nothing is well while that one is unclear
+    """Where the newest result stands, in a few words, and whether they are good news."""
+    state = _against_the_oldest(item)
+    if item.get("aside") and (not state or state["kind"] != "bad"):  # nothing is well while that one is unclear
         return {"text": f"A{item['aside'][1:]}", "kind": "bad"}
+    return state
+
+
+def _against_the_oldest(item):
+    """Where the newest result stands against the oldest one shown."""
     if item["newer"]:
         return {"text": f"Newest: {item['newer']['result']}", "kind": item["newer"]["kind"]}
     if item["mark"]:  # the records say something else than the range

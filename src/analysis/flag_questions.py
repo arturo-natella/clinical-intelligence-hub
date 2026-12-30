@@ -111,11 +111,18 @@ def in_order(timeline, medicines=None) -> Order:
             elif ranged := found.get(id(lab)):
                 standing[id(lab)] = marked_critical(lab), is_flagged(lab_flag(lab)), beyond(
                     lab, ranged.get("reference_low"), ranged.get("reference_high"))
-    tests = [found for labs in groups.values() if (found := newest_results(labs, standing))]
-    alone = [lab for results in tests for lab in results[1:]
-             if (misdated(lab) or not result_day(lab) and marked_critical(lab)) and any(rank(lab, standing)[2:])]
-    apart = set(map(id, alone))
-    return Order([[lab for lab in results if id(lab) not in apart] for results in tests], alone, borrowed, medicines, standing)
+    tests, alone = [], []
+    for labs in groups.values():
+        kept, said = [], set()
+        for lab in newest_results(labs, standing):
+            same = lab_result_text(lab), str(lab.get("test_date"))
+            if not kept or not (misdated(lab) or not result_day(lab) and marked_critical(lab)) or not any(rank(lab, standing)[2:]):
+                kept.append(lab)
+            elif same not in said:  # the lab's report and a letter about it can hold the same misread day
+                alone.append(lab)
+            said.add(same)
+        tests += [kept] if kept else []
+    return Order(tests, alone, borrowed, medicines, standing)
 
 
 def critical_note(lab) -> str:
@@ -193,6 +200,11 @@ def asks_about(flag, lab) -> bool:
     return up == down or not side or side == ("high" if up else "low")
 
 
+# What stands between a test's name and its result ("Potassium was 6"), and what makes a number a time or a count
+_LEADS_TO_IT = r"(?:\W*|\D{0,28}(?:\b(?:at|of|is|was|to|now|level|result|value)|[(:=])\s*)$"
+_A_TIME_OR_COUNT = re.compile(r"(?:hours?|days?|weeks?|months?|years?|times|tests?|results?)\b")
+
+
 def _covers(flag, lab) -> bool:
     """Whether a finding speaks of this very result: its value stands there with the unit, right after the test's
     name, or at the end of a line of evidence. The 6 in "2026-06-06", "stage 6" or "within 6 months" is no result."""
@@ -208,8 +220,8 @@ def _covers(flag, lab) -> bool:
         for found in re.finditer(r"(?<![\w.,/-])\d[\d,]*(?:\.\d+)?", text):
             before, after = text[:found.start()], text[found.end():].lstrip()
             if float(found.group().replace(",", "")) == value and (
-                    unit and after.startswith(unit) or words and re.search(rf"\b(?:{words})\D{{0,30}}$", before)
-                    or before.endswith(": ") and not after.strip(".")):
+                    unit and after.startswith(unit) or before.endswith(": ") and not after.strip(".")
+                    or words and re.search(rf"\b(?:{words}){_LEADS_TO_IT}", before) and not _A_TIME_OR_COUNT.match(after)):
                 return True
     return False
 
@@ -281,20 +293,32 @@ def _newer_ones(lab, order) -> list:
     return sorted(found, key=result_day, reverse=True)
 
 
+def _judged(lab, order) -> bool:
+    """Whether a result can be judged: by a mark, its own range or one that stands in for it."""
+    return bool(lab_flag(lab) or range_text(lab) or id(lab) in order.borrowed or clotting(lab))
+
+
 def _settles(newer, lab, order) -> bool:
     """Whether a newer result of the same test tells how things stand now: it can be judged, in the same unit, or the
     older one is from over a year before it. White cells in urine say nothing about the count in the blood of yesterday."""
-    judged = lab_flag(newer) or range_text(newer) or id(newer) in order.borrowed or clotting(newer)
     before, after = result_day(lab), result_day(newer)
-    return bool(judged) and unit_key(newer) == unit_key(lab) or after[:4].isdigit() and before < _a_year_before(after)
+    return _judged(newer, order) and unit_key(newer) == unit_key(lab) or after[:4].isdigit() and before < _a_year_before(after)
+
+
+def _newest_one(newer, lab, order) -> str:
+    """A newer result that doesn't settle this one, so that this one doesn't pass for the newest."""
+    why = ("came without a range to compare it with" if not _judged(newer, order) else
+           "is in another unit" if unit_key(newer) and unit_key(lab) else
+           "can't be compared with it, because one of them has no unit")
+    return f"The newest one, {lab_result_text(newer)}{on_day(newer)}, {why}."
 
 
 def unmarked_outside(timeline, known=()) -> list:
     """Every test whose newest result is outside its range while nothing in the records marks it, the farthest first:
     what _outside says about it, with the test's "results", newest first.
 
-    One that a newer result of the test follows under another code, unit or name isn't the newest. "later" is such a
-    result when it can't be compared with a range itself.
+    One that a newer result of the test follows under another code, unit or name isn't the newest. "later" names such
+    a result when it doesn't settle this one, else it is "".
     """
     order, found = in_order(timeline), []
     for results in order.to_judge():
@@ -307,14 +331,8 @@ def unmarked_outside(timeline, known=()) -> list:
             continue
         value, edge = plain_number(newest), outside["edge"]
         found.append((abs(value - edge) / (abs(edge) or 1) if value is not None else math.inf,
-                      {**outside, "results": results, "later": later[0] if later else None}))
+                      {**outside, "results": results, "later": _newest_one(later[0], newest, order) if later else ""}))
     return [entry for _, entry in sorted(found, key=lambda row: -row[0])]
-
-
-def newer_one(entry) -> str:
-    """The newer result that can't be compared, so that the older one doesn't pass for the newest."""
-    later = entry["later"]
-    return f" The newest one, {lab_result_text(later)}{on_day(later)}, came without a range to compare it with." if later else ""
 
 
 def _outside_a_typical_range(outside) -> dict:
@@ -329,7 +347,7 @@ def _outside_a_typical_range(outside) -> dict:
                  + " a typical range, not marked in your records",
         "description": f"Nothing in your records marks {'it' if one else 'them'}. {TYPICAL}",
         "evidence": [f"{lab_name(lab)}: {lab_result_text(lab)}{on_day(lab)}, {entry['side']} the typical range ({entry['range']})"
-                     + (f".{newer_one(entry)}" if entry["later"] else "") for lab, entry in zip(labs, outside)],
+                     + (f". {entry['later']}" if entry["later"] else "") for lab, entry in zip(labs, outside)],
         "tests": names,
         "question_for_doctor": f"My {names[0]} was {lab_result_text(labs[0])}{on_day(labs[0])}. That is {side} a typical range, and "
                                "nothing in my records marks it. Does it need a closer look?" if one else
@@ -347,10 +365,10 @@ def _only_marked(lab) -> bool:
 def lab_question(lab, timeline) -> str:
     side = against(lab, lab.get("reference_low"), lab.get("reference_high"))
     where = _WHERE.get(flag_direction(lab)) or (side if side in _WHERE.values() else "outside")
-    if goal := own_goal(lab, timeline):
-        return (f"My {lab_name(lab)} was {lab_result_text(lab)}{on_day(lab)}. "
-                f"Is that where it should be for me with {goal['medicine']}?")
     result, mark = lab_result_text(lab), mark_text(lab)
+    if goal := own_goal(lab, timeline):
+        return (f"My {lab_name(lab)} was {result}{on_day(lab)}{f', marked {mark} in the records' if marked_critical(lab) else ''}. "
+                f"Is that where it should be for me with {goal['medicine']}?")
     was = (f"was marked {mark}{on_day(lab)}" if result == FLAG_ONLY_TEXT else
            f"was {result}{on_day(lab)}, marked {mark} in the records" if _only_marked(lab) or marked_critical(lab) else
            f"was {result}{on_day(lab)}, {where} the reference range")
@@ -367,10 +385,10 @@ def question_for_flag(flag, timeline=None) -> str:
     category = flag.get("category") or ""
 
     if category in _LAB_CATEGORIES:
-        for results in in_order(timeline).to_judge():
-            marked = is_flagged(lab_flag(results[0])) or own_goal(results[0], timeline)
-            if marked and _is_about(flag, results[0]):
-                return lab_question(results[0], timeline)
+        meant = [lab for lab, *_ in in_order(timeline).to_judge()
+                 if (is_flagged(lab_flag(lab)) or own_goal(lab, timeline)) and _is_about(flag, lab)]
+        if meant:  # the one whose value it gives, and of two alike the one that can't wait
+            return lab_question(min(meant, key=lambda lab: (not _covers(flag, lab), not critical_note(lab))), timeline)
     if category in ("Monitoring Gap", "screening_gap"):
         test = flag.get("missing_test") or title
         return f"I don't see this in my records: {test}. Do I need it, and how often?"
@@ -438,7 +456,7 @@ def lab_flags(timeline, known) -> list:
             "category": "Lab Finding", "severity": "moderate", "severity_label": OUTSIDE,
             "title": f"{lab_name(newest)} {entry['side']} the reference range",
             "description": f"{lab_result_text(newest)}{on_day(newest)}. Reference range: {entry['range']}. "
-                           f"Nothing in your records marks it.{newer_one(entry)}",
+                           f"Nothing in your records marks it. {entry['later']}".rstrip(),
             "evidence": [f"{_day(lab) or 'No date'}: {lab_result_text(lab)}" for lab in results[:3]],
             "question_for_doctor": lab_question(newest, timeline), "tests": [lab_name(newest)],
         })

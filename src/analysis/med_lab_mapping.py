@@ -8,7 +8,7 @@ and "Your medicines, before and now" use it.
 import re
 from functools import lru_cache
 
-from src.standardization.record_categories import against, matches_test, number_text
+from src.standardization.record_categories import against, matches_test, number_text, result_day
 
 
 # ── Medication → Lab Test Mapping Table ──────────────────
@@ -177,7 +177,7 @@ def inr_words(medicine: dict, lab, lab_range: str) -> str:
     lead = (f"The usual goal with {medicine['name']} is" if medicine["periods"] else
             f"The records don't say since when you take {medicine['name']}. With it, the usual goal is")
     return (f"{lead} {low} to {high}, with some heart valves {number_text(valves_low)} to {number_text(valves_high)}."
-            + (f" The newest result is {where}." if where else "") + " Your own goal is the one your doctor set."
+            + (f" {'The newest' if result_day(lab) else 'This'} result is {where}." if where else "") + " Your own goal is the one your doctor set."
             + (f" The range ({lab_range}) is for people who don't take it." if lab_range else ""))
 
 

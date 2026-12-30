@@ -256,7 +256,10 @@ class VisitPrepGenerator:
                     type(e).__name__,
                 )
 
-        return questions
+        once = {}  # a finding without its value and the result itself lead to the same question
+        for question in questions:
+            once.setdefault(str(question["question"]), question)
+        return list(once.values())
 
     def asked(self, profile_data: dict) -> set:
         """The text of every question the visit prep holds."""

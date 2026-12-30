@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Optional
 
 from src.analysis.flag_questions import (
-    TYPICAL, critical_note, in_order, lab_question, newer_one, outside_words, own_goal, question_for_flag, range_text,
+    TYPICAL, critical_note, in_order, lab_question, outside_words, own_goal, question_for_flag, range_text,
     unmarked_outside,
 )
 from src.models import (
@@ -469,7 +469,7 @@ class ReportBuilder:
                 if entry["goal"]:
                     self._doc.add_paragraph(f"    {entry['goal']['says']}")
                 if entry["later"]:
-                    self._doc.add_paragraph(f"   {newer_one(entry)}")
+                    self._doc.add_paragraph(f"    {entry['later']}")
             if any(entry["typical"] for entry in unmarked):
                 self._doc.add_paragraph(TYPICAL)
             self._ask("Nothing in my records marks this result. Does it need a closer look?" if len(unmarked) == 1 else

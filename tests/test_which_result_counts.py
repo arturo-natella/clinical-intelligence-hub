@@ -146,10 +146,15 @@ HEMOGLOBIN = read_from_a_page("Hemoglobin", 6.5, "2026-12-01", "g/dL", "LL")
     # A date, a time or a stage is no result
     (potassium(6.0, mark="H"), finding("Potassium above range", "moderate", "Potassium 5.6 mmol/L on 2026-06-06"), True),
     (potassium(3.0), finding("CKD stage 3, potassium 4.9", "high"), True),
+    (potassium(3.0), finding("Potassium in CKD stage 3", "moderate", "Potassium 4.9 mmol/L"), True),
+    (potassium(6.0, mark="H"), finding("Potassium rising over the last 6 months", "high"), True),
+    (read_from_a_page("HbA1c", 7, "2026-12-01", "%", "H"), finding("HbA1c is 7 months old"), True),
     (read_from_a_page("Hemoglobin", 7, "2026-12-01", "g/dL", "L"),
      finding("Hemoglobin falling", "high", "Hemoglobin 10.2 g/dL, down from 13.1 within 7 months"), True),
     (read_from_a_page("eGFR", 28, "2026-12-01", "mL/min/1.73m2"), finding("eGFR declining", "moderate", "eGFR 58 on 2025-02-28"), True),
     (potassium(6.0, mark="H"), finding("Potassium is 6 now", "high"), False),
+    (potassium(7.5), finding("Potassium dangerously high at 7.5", "high"), False),
+    (read_from_a_page("INR", 6.8, "2026-12-01", ""), finding("INR far too high (6.8)", "high"), False),
     (potassium(6.0, mark="H"), {**finding("Potassium above range", "high"), "evidence": ["2026-12-01: 6.0 mmol/L"]}, False),
     (read_from_a_page("INR", 6.8, "2026-12-01", "", "H"), {**finding("INR above range", "high"), "evidence": ["December 1, 2026: 6.8"]}, False),
 ])
@@ -544,6 +549,43 @@ def test_a_misread_day_hides_nothing_that_is_off(value, mark, named, tmp_path):
     assert ("5.9 mmol/L (dated December 10, 2062, which can't be right)" in json.dumps(everything_said(labs, LISINOPRIL))) is named
 
 
+@pytest.mark.parametrize("before, newest", [(8.0, 5.9), (5.9, 4.2), (4.1, 4.2)])  # closer to the range, back inside, inside
+def test_no_chart_looks_well_beside_a_critical_result_without_a_usable_day(before, newest):
+    labs = [potassium(before, "2026-03-01"), potassium(before, "2026-06-01"), potassium(newest, "2026-08-10"),
+            potassium(7.5, "2062-12-10", "HH")]
+    (card,) = everything_said(labs, LISINOPRIL)["chart"]["cards"]
+    assert card["state"] == {"text": "Also 7.5 mmol/L, date unclear", "kind": "bad"}
+
+
+def test_a_misread_result_from_two_documents_is_named_once(tmp_path):
+    """The lab's report and a letter about it, the year misread in both."""
+    labs = [*BEFORE, potassium(7.5, "2062-12-10", "HH"), potassium(7.5, "2062-12-10")]
+    assert len(titles(labs)) == len(visit_prep(labs)) == len(asked(labs)) == 1
+    assert json.dumps(everything_said(labs, LISINOPRIL)["chart"]).count("which can't be right") == 1
+    assert printout(labs, tmp_path).count("My Potassium result was 7.5 mmol/L") == 1
+    assert len(titles([potassium(7.5, "2062-12-10", "HH"), potassium(7.5, "2062-12-10")])) == 1
+
+
+def test_the_question_about_a_critical_inr_says_that_it_was_marked():
+    assert asked([*INRS, inr(6.8, mark="HH")], medicines=[WARFARIN])[0] == (
+        "My INR was 6.8 on December 1, 2026, marked Critical High in the records. Is that where it should be for me with Warfarin?")
+
+
+def test_an_inr_with_a_misread_day_isnt_called_the_newest_result():
+    (found,) = lab_flags({"labs": [*INRS, inr(2.6), inr(6.8, "2062-12-10")], "medications": [WARFARIN]}, [])
+    assert found["title"] == "INR 6.8 with Warfarin" and "This result is above both." in found["description"]
+
+
+def test_a_finding_asks_about_the_result_it_names():
+    """Of two results with that value, about the one that can't wait."""
+    labs = [potassium(5.3, mark="H"), potassium(7.5, "2062-12-10", "HH")]
+    about = lambda value: question_for_flag(finding(f"Potassium at {value} mmol/L", "high"), {"labs": labs})
+    assert about(5.3).startswith("My Potassium result was 5.3 mmol/L on December 1, 2026")
+    assert about(7.5).startswith("My Potassium result was 7.5 mmol/L (dated December 10, 2062")
+    labs = [potassium(7.5, mark="H"), potassium(7.5, None, "HH")]
+    assert "marked Critical High in the records" in about(7.5)
+
+
 def test_a_misread_result_under_another_name_has_its_question_too():
     labs = [*BEFORE, potassium(5.9, "2062-12-10", "H", name="Potassium, Serum")]
     assert asked(labs) == ["One of my lab results is marked or outside a usual range: Potassium, Serum. "
@@ -565,25 +607,31 @@ def test_the_chat_without_a_model_says_what_visit_prep_says(labs, says, monkeypa
     assert told is not says.startswith("None")
 
 
-@pytest.mark.parametrize("older, newer, hidden", [
-    (("WBC", 45, "K/uL"), {"name": "WBC", "value_text": "0-5", "unit": "/hpf"}, False),            # the newer one is about urine
-    (("Glucose", 400, "mg/dL"), {"name": "Glucose", "value": 22.2, "unit": "mmol/L"}, False),
-    (("Creatinine", 4.0, "mg/dL"), {"name": "Creatinine", "value": 360, "unit": "umol/L"}, False),
-    (("Hemoglobin", 6.5, "g/dL"), {"name": "Plasma Hemoglobin", "value": 3, "unit": "mg/dL"}, False),
-    (("Total Protein", 4.1, "g/dL"), {"name": "Protein", "value_text": "Negative", "unit": ""}, False),
-    (("Glucose", 400, "mg/dL"), {"name": "Glucose, fasting", "value": 92, "unit": "mg/dL", "reference_low": 70, "reference_high": 99}, True),
-    (("Glucose", 400, "mg/dL"), {"name": "Glucose, fasting", "value": 92, "unit": "mg/dL", "flag": "Normal"}, True),
-    (("Glucose", 400, "mg/dL"), {"name": "Glucose, fasting", "value": 92, "unit": "mg/dL"}, False),  # nothing to judge it by
+NOTHING_BESIDE = "came without a range to compare it with"
+
+
+@pytest.mark.parametrize("older, newer, why", [
+    (("WBC", 45, "K/uL"), {"name": "WBC", "value_text": "0-5", "unit": "/hpf"}, NOTHING_BESIDE),            # the newer one is about urine
+    (("Glucose", 400, "mg/dL"), {"name": "Glucose", "value": 22.2, "unit": "mmol/L"}, NOTHING_BESIDE),
+    (("Glucose", 400, "mg/dL"), {"name": "Glucose", "value": 5.1, "unit": "mmol/L", "reference_low": 3.9, "reference_high": 5.6}, "is in another unit"),
+    (("Glucose", 400, "mg/dL"), {"name": "Glucose", "value": 5.1, "unit": "mmol/L", "flag": "Normal"}, "is in another unit"),
+    (("Glucose", 400, "mg/dL"), {"name": "Glucose", "value": 92, "unit": "", "reference_low": 70, "reference_high": 99}, "can't be compared with it, because one of them has no unit"),
+    (("Creatinine", 4.0, "mg/dL"), {"name": "Creatinine", "value": 360, "unit": "umol/L"}, NOTHING_BESIDE),
+    (("Hemoglobin", 6.5, "g/dL"), {"name": "Plasma Hemoglobin", "value": 3, "unit": "mg/dL"}, NOTHING_BESIDE),
+    (("Total Protein", 4.1, "g/dL"), {"name": "Protein", "value_text": "Negative", "unit": ""}, NOTHING_BESIDE),
+    (("Glucose", 400, "mg/dL"), {"name": "Glucose, fasting", "value": 92, "unit": "mg/dL", "reference_low": 70, "reference_high": 99}, None),
+    (("Glucose", 400, "mg/dL"), {"name": "Glucose, fasting", "value": 92, "unit": "mg/dL", "flag": "Normal"}, None),
+    (("Glucose", 400, "mg/dL"), {"name": "Glucose, fasting", "value": 92, "unit": "mg/dL"}, NOTHING_BESIDE),
 ])
-def test_a_newer_result_that_cant_be_judged_hides_nothing(older, newer, hidden, tmp_path):
+def test_a_newer_result_that_cant_be_judged_hides_nothing(older, newer, why, tmp_path):
     name, value, unit = older
     labs = [read_from_a_page(name, value, "2026-11-30", unit),
             {"flag": "", "test_date": "2026-12-01", "provenance": {"source_file": "lab.pdf"}, **newer}]
     flags = lab_flags({"labs": labs}, [])
-    assert [flag["title"].startswith(name) for flag in flags] == [] if hidden else [True]
-    if not hidden:
-        assert "The newest one, " in (said := json.dumps(flags)) and "came without a range to compare it with" in said
-        assert "came without a range to compare it with" in printout(labs, tmp_path)
+    assert [flag["title"].startswith(name) for flag in flags] == ([True] if why else [])
+    if why:
+        says = f"The newest one, {lab_result_text(labs[1])} on December 1, 2026, {why}."
+        assert says in json.dumps(flags) and says in printout(labs, tmp_path)
 
 
 def test_an_inr_called_normal_is_below_its_goal_on_every_page(tmp_path):
@@ -622,6 +670,12 @@ def test_what_a_finding_asks_about_a_test_isnt_asked_again():
     assert asked([high], {"flags": [written]}) == ["Is my BUN a problem?"]
     of_another_day = {**finding("Low BUN in 2019"), "question_for_doctor": "Why was my BUN so low?"}
     assert len(asked([high], {"flags": [of_another_day]})) == 2
+
+
+def test_no_question_stands_there_twice():
+    """A finding without its value and the result itself lead to the same question."""
+    (question,) = asked([potassium(7.5, mark="HH")], {"flags": [finding("High potassium", "critical")]})
+    assert question.startswith("My Potassium result was 7.5 mmol/L on December 1, 2026, marked Critical High")
 
 
 def test_a_critical_result_has_a_question_of_its_own_in_print(tmp_path):

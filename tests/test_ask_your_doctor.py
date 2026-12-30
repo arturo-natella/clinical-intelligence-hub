@@ -120,8 +120,9 @@ def test_the_inr_on_warfarin_is_measured_by_its_own_goal(value, flag, where, lab
             f"{where}. Your own goal is the one your doctor set. The range (0.9 to 1.1) is for people who don't "
             "take it.") in found["description"]
     assert found["severity_label"] == label
+    marked = f", marked {flag} in the records" if label == "Marked critical" else ""
     assert found["question_for_doctor"] == (
-        f"My INR was {value:g} on November 1, 2026. Is that where it should be for me with Warfarin?")
+        f"My INR was {value:g} on November 1, 2026{marked}. Is that where it should be for me with Warfarin?")
 
 
 @pytest.mark.parametrize("value, flag, where, label", [
