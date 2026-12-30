@@ -333,6 +333,14 @@ def test_the_page_of_visit_prep_says_it_once():
     assert in_the_page(page % rows([potassium(5.4, mark="H")])) == 0
 
 
+@needs_node
+def test_the_flags_page_shows_it_in_red():
+    """Red is for alerts, and this is one: it had the yellow of "Outside range"."""
+    badges = in_the_page("escapeHtml = String, [['critical', 'Marked critical'], ['moderate', 'Outside range'], ['high']].map(is => severityBadge(...is))")
+    assert badges == ['<span class="badge badge-critical">MARKED CRITICAL</span>', '<span class="badge badge-moderate">OUTSIDE RANGE</span>',
+                      '<span class="badge badge-high">HIGH</span>']
+
+
 # ── A day still to come compares with nothing ─────────────
 
 @pytest.mark.parametrize("day, trend", [("2026-08-10", "↑"), ("2062-06-10", "—"), (None, "—")])

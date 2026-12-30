@@ -22,7 +22,8 @@ function escapeHtml(text) {
     return div.innerHTML;
 }
 
-function severityBadge(severity) {
+// label: what stands on it instead of the rating
+function severityBadge(severity, label) {
     const s = escapeHtml((severity || "info").toLowerCase());
     const map = {
         critical: "badge-critical",
@@ -32,7 +33,7 @@ function severityBadge(severity) {
         info: "badge-info",
     };
     const cls = map[s] || "badge-info";
-    return '<span class="badge ' + cls + '">' + s.toUpperCase() + "</span>";
+    return '<span class="badge ' + cls + '">' + (label ? escapeHtml(label.toUpperCase()) : s.toUpperCase()) + "</span>";
 }
 
 function formatDate(dateStr) {
@@ -2433,9 +2434,7 @@ var App = {
 
                 html += '<div style="padding:16px 0; border-bottom:1px solid var(--border-faint);">'
                     + '<div style="display:flex; flex-wrap:wrap; align-items:center; gap:6px 12px; margin-bottom:8px;">'
-                    + (f.severity_label
-                        ? '<span class="badge badge-moderate">' + escapeHtml(f.severity_label.toUpperCase()) + "</span>"
-                        : severityBadge(f.severity))
+                    + severityBadge(f.severity, f.severity_label)
                     + '<span class="badge badge-info">' + escapeHtml(f.category || "") + "</span>"
                     + '<strong style="font-size:15px;">' + escapeHtml(f.title || "") + "</strong>"
                     + "</div>"
