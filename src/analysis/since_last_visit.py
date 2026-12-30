@@ -273,8 +273,17 @@ def _is_first(now, group: list, labs: list) -> bool:
     return all((day := _lab_day(lab)) and day >= newest for lab in newest_results(group + same_name))
 
 
-def _same_result(lab) -> tuple:
-    return lab_test_key(lab), _lab_day(lab), unit_key(lab), lab_result_text(lab, include_unit=False)
+def _same_result(lab, other) -> bool:
+    """Whether two entries of one test hold one result. A copy may lack its unit."""
+    def said(entry):
+        return lab_test_key(entry), _lab_day(entry), lab_result_text(entry, include_unit=False)
+
+    return said(lab) == said(other) and (unit_key(lab) == unit_key(other) or not unit_key(lab) or not unit_key(other))
+
+
+def _before(lab) -> dict:
+    """The value of the result before, with its mark when the records mark it critical."""
+    return {**_value(lab), "marked": lab["critical"][0]} if lab["critical"] else _value(lab)
 
 
 def _told_alone(lab) -> dict:
@@ -304,7 +313,7 @@ def lab_changes(labs: list, since: str, today: Optional[date] = None, order=None
     latest = (today or date.today()).isoformat()
     found = {"moved_away": [], "moved_toward": [], "unchanged_outside": [],
              "inside_moving": [], "app_range": [], "not_sorted": []}
-    critical, told = [], set()
+    critical, told = [], []
     labs = _with_printed_ranges([lab for lab in labs or [] if lab_name(lab)])
     tests = {}
     for lab in labs:
@@ -323,7 +332,8 @@ def lab_changes(labs: list, since: str, today: Optional[date] = None, order=None
             if unit_key(lab) == unit_key(now):
                 by_day.setdefault(_lab_day(lab), []).append(lab)
         others = sorted(((_standing(lab), _value(lab)["value"]) for lab in by_day[newest]), reverse=True)
-        also = [value for value in dict.fromkeys(value for _, value in others)
+        marks = {_value(lab)["value"]: f", marked {lab['critical'][0]}" for lab in by_day[newest] if lab["critical"]}
+        also = [value + marks.get(value, "") for value in dict.fromkeys(value for _, value in others)
                 if value != _value(now)["value"]]
         test = {"name": lab_name(now), "unit": str(now.get("unit") or ""),
                 "range": now.get("app_range") or range_text(now), "now": _value(now),
@@ -332,7 +342,7 @@ def lab_changes(labs: list, since: str, today: Optional[date] = None, order=None
         if now["critical"]:
             mark, note = now["critical"]
             test.update(marked=mark, note=note, on_day=newest)
-            told |= {_same_result(lab) for lab in by_day[newest]}
+            told += by_day[newest]
             if own_goal(now, order):  # the range printed for people without the medicine says nothing here
                 critical.append({**test, **_told_alone(now), "also_that_day": also})
                 continue
@@ -344,7 +354,7 @@ def lab_changes(labs: list, since: str, today: Optional[date] = None, order=None
             before = next((lab for lab in series[1:] if plain_number(lab) is not None), None)
             found["app_range"].append({
                 **test, "flagged": is_flagged(lab_flag(now)),
-                "before": _value(before) if before and plain_number(now) is not None else None})
+                "before": _before(before) if before and plain_number(now) is not None else None})
             continue
         if why:
             if why == "not_a_number":  # its unit is printed with the range
@@ -383,7 +393,7 @@ def lab_changes(labs: list, since: str, today: Optional[date] = None, order=None
             moved = "moved_toward"
         else:
             continue
-        found[moved].append({**test, "before": None if before is None else _value(before),
+        found[moved].append({**test, "before": None if before is None else _before(before),
                              "before_app_range": bool(before and before.get("app_range")),
                              "run": _run(in_a_row), "crossed": crossed,
                              "first_on_file": before is None and _is_first(now, group, labs),
@@ -393,7 +403,7 @@ def lab_changes(labs: list, since: str, today: Optional[date] = None, order=None
         critical += [{**line, "was": section} for line in lines if line.get("marked")]
         found[section] = sorted((line for line in lines if not line.get("marked")), key=lambda line: line["name"].casefold())
     for lab in (results[0] for results in order.to_judge()):
-        if (note := critical_note(lab)) and _same_result(lab) not in told:
+        if (note := critical_note(lab)) and not any(_same_result(lab, line) for line in told):
             critical.append({**_told_alone(lab), "marked": mark_text(lab), "note": note, "on_day": result_day(lab)[:10]})
     # What needs a call first, then the newest day, then by name (stable sorts).
     critical.sort(key=lambda line: line["name"].casefold())
@@ -679,12 +689,18 @@ def _where(source: Optional[dict]) -> Optional[str]:
 
 
 def _also(lab: dict) -> str:
-    return f" Also that day: {', '.join(lab['also_that_day'])}." if lab["also_that_day"] else ""
+    # Beside a mark a comma would run on into the next value.
+    between = "; " if any(", marked " in value for value in lab["also_that_day"]) else ", "
+    return f" Also that day: {between.join(lab['also_that_day'])}." if lab["also_that_day"] else ""
 
 
-def _marked(lab: dict) -> str:
-    """The mark of a result marked critical, right beside it. No other line says one."""
-    return f" Marked {lab['marked']} in the records." if lab.get("marked") else ""
+def _marked(lab: dict, inside: str = "") -> str:
+    """The mark and the day of a newest result that is marked critical, right beside it."""
+    return f" Marked {lab['marked']} in the records{inside}. Result dated {day_text(lab['on_day'])}." if lab.get("marked") else ""
+
+
+def _value_before(before: dict) -> str:
+    return f"{before['value']} (marked {before['marked']})" if before.get("marked") else before["value"]
 
 
 def _result_line(lab: dict, mark: str) -> dict:
@@ -693,7 +709,8 @@ def _result_line(lab: dict, mark: str) -> dict:
     if not lab["compared"]:
         why = ("The range stored with that result is the same as the app's own" if lab["before_app_range"]
                else "That result has no number or no range on file")
-        text = (f"{name}: {now}, range {limits}.{_marked(lab)} Before it: {before['value']} ({_short_day(before['day'])}). "
+        since = (f"marked {before['marked']}, " if before.get("marked") else "") + _short_day(before["day"])
+        text = (f"{name}: {now}, range {limits}.{_marked(lab)} Before it: {before['value']} ({since}). "
                 f"{why}, so the two are not compared.")
     elif lab["first_on_file"]:
         text = f"{name}: {now}, range {limits}, first result on file.{_marked(lab)}"
@@ -701,7 +718,7 @@ def _result_line(lab: dict, mark: str) -> dict:
         text = (f"{name}: {now}, range {limits}.{_marked(lab)} Another result that may be the same test is on file. "
                 "The two are not compared.")
     else:
-        text = f"{name}: {before['value']} → {now}, range {limits}.{_marked(lab)}"
+        text = f"{name}: {_value_before(before)} → {now}, range {limits}.{_marked(lab)}"
     if lab["crossed"]:
         was, is_now = ("below", "above") if lab["crossed"] == "up" else ("above", "below")
         text += f" Was {was} its range, now {is_now} it."
@@ -725,7 +742,7 @@ def _with_unit(lab: dict) -> str:
 
 def _app_range_line(lab: dict) -> dict:
     """What was measured, before and now. It carries no mark and no range: nothing was compared."""
-    before = f"{lab['before']['value']} → " if lab["before"] else ""
+    before = f"{_value_before(lab['before'])} → " if lab["before"] else ""
     flagged = ", flagged in the record" if lab["flagged"] and not lab.get("marked") else ""
     return _line(f"{lab['name']}: {before}{_with_unit(lab)}{flagged}.{_marked(lab)}{_also(lab)}", source=_where(lab["source"]))
 
@@ -740,7 +757,8 @@ def _not_sorted_line(lab: dict) -> dict:
     if lab["why"] == "not_a_number":
         text = f"{name}: {value}, range {limits}. The result is not a plain number, so it is not compared.{flagged}"
     else:
-        text = f"{name}: {value}, range {limits}.{flagged[:-1]}, inside the printed range."
+        inside = ", inside the printed range"
+        text = f"{name}: {value}, range {limits}.{_marked(lab, inside) or f' Flagged in the record{inside}.'}"
     return _line(text + _also(lab), source=_where(lab["source"]))
 
 

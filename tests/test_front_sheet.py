@@ -1494,12 +1494,13 @@ def _only_critical(text, *lines):
 
 
 @pytest.mark.parametrize("labs, medicines, line", [
-    (_FALLING, [], "Potassium: 7.6 → 7, range 3.5 to 5.1 mmol/L. Marked Critical in the records. "
-                   "Three results in a row, each lower: 8, 7.6, 7."),
-    (_MISREAD, [], "Potassium: 4.4 → 7.5, range 3.5 to 5.1 mmol/L. Marked Critical in the records."),
+    (_FALLING, [], "Potassium: 7.6 (marked Critical) → 7, range 3.5 to 5.1 mmol/L. Marked Critical in the records. "
+                   f"Result dated {_on(5)}. Three results in a row, each lower: 8, 7.6, 7."),
+    (_MISREAD, [], "Potassium: 4.4 → 7.5, range 3.5 to 5.1 mmol/L. Marked Critical in the records. "
+                   f"Result dated {_on(5)}."),
     (_INRS, _WARFARIN, f"INR: 6.8 on {_on(5)}, marked Critical in the records."),
     (_OVER_8, [], "Potassium: >8.0, range 3.5 to 5.1 mmol/L. The result is not a plain number, so it is not compared. "
-                  "Marked Critical in the records.")])
+                  f"Marked Critical in the records. Result dated {_on(5)}.")])
 def test_a_result_marked_critical_stands_first_with_its_mark_and_what_to_do(labs, medicines, line):
     from src.analysis.flag_questions import CRITICAL
     for stored in (labs, labs[::-1]):
@@ -1513,7 +1514,7 @@ def test_a_result_marked_critical_stands_first_with_its_mark_and_what_to_do(labs
     ({"low": None, "high": None}, f"Potassium: 7 mmol/L ({slv._short_day(_ago(5))}). Marked Critical Low in the records."),
     ({"low": 6, "high": 8}, "Potassium: 7, range 6 to 8 mmol/L. Marked Critical Low in the records, inside the printed range.")])
 def test_the_mark_takes_the_place_of_flagged_in_the_record(fields, line):
-    _only_critical(_now_sheet(labs=[_potassium(7.0, _ago(5), "LL", **fields)]), line)
+    _only_critical(_now_sheet(labs=[_potassium(7.0, _ago(5), "LL", **fields)]), f"{line} Result dated {_on(5)}.")
 
 
 def test_one_marked_critical_over_a_year_ago_has_no_note():
@@ -1522,7 +1523,8 @@ def test_one_marked_critical_over_a_year_ago_has_no_note():
         if since == _ago(10):
             assert _CRITICAL not in [s["heading"] for s in text["sections"]]
             continue
-        _only_critical(text, "Potassium: 7.5, range 3.5 to 5.1 mmol/L, first result on file. Marked Critical in the records.")
+        _only_critical(text, "Potassium: 7.5, range 3.5 to 5.1 mmol/L, first result on file. Marked Critical in the records. "
+                             f"Result dated {_on(400)}.")
         assert _section(text, _CRITICAL)["note"] is None
 
 
@@ -1545,7 +1547,7 @@ def test_of_one_day_the_result_marked_critical_is_the_one_told():
     unmarked, marked = _potassium(7.9, _ago(5)), _potassium(7.0, _ago(5), "Critical")
     for stored in ([unmarked, marked], [marked, unmarked]):
         _only_critical(_now_sheet(labs=stored), "Potassium: 7, range 3.5 to 5.1 mmol/L, first result on file. "
-                                                "Marked Critical in the records. Also that day: 7.9.")
+                                                f"Marked Critical in the records. Result dated {_on(5)}. Also that day: 7.9.")
 
 
 def test_two_critical_results_of_one_day_are_both_told_without_a_range():
@@ -1553,6 +1555,46 @@ def test_two_critical_results_of_one_day_are_both_told_without_a_range():
     for stored in (labs, labs[::-1]):
         text = "\n".join(_lines(_now_sheet(labs=stored), _CRITICAL))
         assert "7.5 mmol/L" in text and ">8.0 mmol/L" in text
+
+
+@pytest.mark.parametrize("more, also", [([], "2, marked Critical Low"), ([_potassium(5.4, _ago(5), "High")], "2, marked Critical Low; 5.4")])
+def test_another_critical_result_of_that_day_says_its_mark(more, also):
+    labs = [_potassium(7.0, _ago(5), "Critical"), _potassium(2.0, _ago(5), "Critical Low"), *more]
+    for stored in (labs, labs[::-1]):
+        _only_critical(_now_sheet(labs=stored), "Potassium: 7, range 3.5 to 5.1 mmol/L, first result on file. "
+                                                f"Marked Critical in the records. Result dated {_on(5)}. Also that day: {also}.")
+
+
+def test_another_critical_inr_of_that_day_says_its_mark():
+    labs = [_inr(6.8, _ago(5), "Critical"), _inr(7.5, _ago(5), "HH"), _inr(2.5, _ago(5), "High")]
+    for stored in (labs, labs[::-1]):
+        _only_critical(_now_sheet(labs=stored, medications=_WARFARIN),
+                       f"INR: 7.5 on {_on(5)}, marked Critical High in the records. Also that day: 6.8, marked Critical; 2.5.")
+
+
+@pytest.mark.parametrize("before, now, heading, line", [
+    (_potassium(7.5, _ago(7), "Critical"), _potassium(5.4, _ago(5), "High"), "Results that moved toward their range",
+     "Potassium: 7.5 (marked Critical) → 5.4, range 3.5 to 5.1 mmol/L."),
+    (_potassium(None, _ago(7), "Critical", value_text=">8.0"), _potassium(5.4, _ago(5), "High"), _AWAY,
+     f"Potassium: 5.4, range 3.5 to 5.1 mmol/L. Before it: >8.0 mmol/L (marked Critical, {slv._short_day(_ago(7))}). "
+     "That result has no number or no range on file, so the two are not compared."),
+    (_potassium(7.5, _ago(7), "Critical", high=5.0), _potassium(5.4, _ago(5), "High", high=5.0),
+     "Not compared: the range on file may be the app's own",
+     "Potassium: 7.5 (marked Critical) → 5.4 mmol/L, flagged in the record.")])
+def test_a_critical_result_before_the_newest_says_its_mark(before, now, heading, line):
+    for stored in ([before, now], [now, before]):
+        text = _now_sheet(labs=stored)
+        assert [s["heading"] for s in text["sections"]] == [heading, "Medicines"] and _lines(text, heading) == [line]
+
+
+def test_a_copy_without_its_unit_is_not_told_again():
+    bare = _potassium(7.5, _ago(5), "Critical", None, None, unit=None)
+    labs = [bare, _potassium(7.5, _ago(5), "Critical"), _potassium(4.4, _ago(200))]
+    for stored in (labs, labs[::-1]):
+        _only_critical(_now_sheet(labs=stored), "Potassium: 4.4 → 7.5, range 3.5 to 5.1 mmol/L. "
+                                                f"Marked Critical in the records. Result dated {_on(5)}.")
+    other = _now_sheet(labs=[{**bare, "value": 7.9}, *labs[1:]])
+    assert len(_lines(other, _CRITICAL)) == 2  # another number is another result
 
 
 def test_a_copy_flagged_otherwise_does_not_hide_the_critical_mark():
