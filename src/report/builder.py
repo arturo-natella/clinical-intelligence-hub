@@ -260,6 +260,11 @@ class ReportBuilder:
                                f"{'Changed' if before else 'Started'} {med.name} {med.dosage or ''} {med.frequency or ''}".strip()
                                + (f", before that {before.dosage}" if before and before.dosage else ""),
                                med.provenance))
+        # The end of an active prescription is the day it runs out, not a stop
+        begun = {((med.name or "").lower(), med.start_date) for med in timeline.medications if med.start_date}
+        for med in timeline.medications:
+            if med.end_date and med.status.value == "discontinued" and ((med.name or "").lower(), med.end_date) not in begun:
+                events.append((med.end_date, "Medication", f"Stopped {med.name} {med.dosage or ''}".strip(), med.provenance))
 
         for lab in timeline.labs:
             if lab.test_date:

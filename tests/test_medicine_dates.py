@@ -112,6 +112,24 @@ def test_the_timeline_page_and_the_report_call_it_a_change(monkeypatch):
     assert "Changed Metformin 1000mg, before that 500mg" in said and "Started Metformin 500mg" in said
 
 
+def test_the_timeline_page_and_the_report_say_when_a_medicine_was_stopped(monkeypatch):
+    """A week of prednisone stood there as started and never as stopped."""
+    course = [*CHANGED, {"name": "Prednisone", "dosage": "40mg", "start_date": "2026-11-08", "end_date": "2026-11-15", "status": "discontinued"}]
+    monkeypatch.setattr(ui, "_profile_data", {"clinical_timeline": {"medications": course}})
+    events = ui.app.test_client().get("/api/timeline").get_json()
+    assert [(event["date"], event["title"], event["detail"]) for event in events if "Prednisone" in event["title"]] == [
+        ("2026-11-15", "Stopped Prednisone", "40mg"), ("2026-11-08", "Started Prednisone", "40mg")]
+    assert len(events) == 4, "a changed dose is no stop"
+    running = {"name": "Lisinopril", "dosage": "20mg", "start_date": "2026-01-05", "end_date": "2026-07-05", "status": "active"}
+    builder, profile = ReportBuilder(), PatientProfile()
+    profile.clinical_timeline.medications = [
+        Medication(**m, provenance=Provenance(source_file="note.pdf")) for m in [*course, running]]
+    builder._doc = Document()
+    builder._section_2_health_timeline(profile.clinical_timeline)
+    rows = [[cell.text for cell in row.cells] for table in builder._doc.tables for row in table.rows]
+    assert [row[:3] for row in rows if "Stopped" in row[2]] == [["2026-11-15", "Medication", "Stopped Prednisone 40mg"]]
+
+
 def test_two_medicines_taken_together_are_one_stretch_whatever_the_dose():
     other = {"name": "Lisinopril", "start_date": "2025-01-01", "status": "active"}
     zones = InteractionTimelineAnalyzer().analyze([*CHANGED, other], [], [], [])["overlap_zones"]
