@@ -1543,8 +1543,7 @@ def test_a_range_the_app_filled_in_is_never_told_as_the_records(low, high):
     assert _section(text, _APPS) == {
         "heading": _APPS,
         "lines": [{"text": "Glucose: 90 → 105 mg/dL, flagged in the record.", "mark": None, "source": None}],
-        "note": "No range was read from the record for these. The app filled one in from its own table, "
-                "so nothing is measured against it."}
+        "note": "The app filled these ranges in from its own table, so nothing is measured against them."}
     assert _OWN not in _headings(text) and _AWAY not in _headings(text)
     assert f"{low} to {high}" not in _all_text(text)
 

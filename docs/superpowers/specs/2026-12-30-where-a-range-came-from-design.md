@@ -52,9 +52,10 @@ A FHIR range needs nothing of its own: it passes the same gate once the FHIR rea
 
 - Taken from `cbe4fe7`: both instructions ask for the range printed beside the result and forbid
   filling one in; anything that is not a number, or a low above the high, drops the whole range.
-- Added here: a range is kept only when each of its numbers stands in the text that was read. A
-  model that supplies a usual range from memory is then mostly caught. It is not proof: the number
-  may stand there for another reason.
+- Added here: a range is kept only when the text that was read prints it as a range
+  (`src/extraction/printed_ranges.py`): "3.5-5.1", "3.5 to 5.1", "<100", "> OR = 60", or a FHIR
+  record's low and high. A usual range the model supplies from memory is then mostly caught. It is
+  not proof: the text may print that range for another test.
 
 ## Records saved before this
 
@@ -81,9 +82,9 @@ learn more.
 | `"app"` | Never prints or uses the range. Listed under a new heading, with the values before and now |
 | empty | As today: "Not compared: the range on file may be the app's own" |
 
-New heading: "Not compared: the range on file is the app's own". Under it: "No range was read from
-the record for these. The app filled one in from its own table, so nothing is measured against it."
-It does not say "the record printed no range", because the reading can miss one.
+New heading: "Not compared: the range on file is the app's own". Under it: "The app filled these
+ranges in from its own table, so nothing is measured against them." It does not say that the record
+printed no range, because the reading can miss one.
 
 When the earlier of two results has the app's range, the line ends: "The range stored with that
 result is the app's own, so the two are not compared."
@@ -109,9 +110,19 @@ are opened. The tests cover what happens to its answer, not the answer itself.
 
 The session decided these; Arturo has not reviewed them.
 
-- A low of zero that the text does not hold is left out and the printed high stays: "<100" is often
-  read as 0 to 100, and dropping the whole range would lose the printed 100.
-- Signs are not checked against the text: the minus of "-2" looks like the dash of "3.5-5.1".
+- The approved text checked only that each number stands somewhere in the text. The review showed
+  that an ordinary letter with ages, doses and room numbers let 21 of the table's 76 ranges pass, so
+  the check now asks for a printed range.
+- "<100" read as 0 to 100 is kept as "up to 100". Half of a two-sided range is dropped.
+- A layout the check does not know, such as low and high in separate columns, loses its range. The
+  app then fills in its own and marks it "app", so the error is on the safe side.
+- The sentence under the new heading no longer says "No range was read from the record": an entry
+  with a range and no result can be folded into its result, and its range goes with it, as before.
+- "None" as a microscopy finding ("Hyaline casts: None /lpf, 0-2") stays a result beside a range. A
+  printed range would otherwise have turned it into a blank, and the app's own range already did.
+- Text for the cloud reader is cut at a line's end or a space, so no number is cut in two.
+- The Labs page does not show the field yet.
+- A copy of the sample that an older release saved is recognized but does not gain the field.
 - The one-time repair of old codes can clear a range and fill in the same numbers again. That range
   stays "not known", because it may have been the record's.
 - When a second copy of a result brings the printed range, the result keeps the first copy's file

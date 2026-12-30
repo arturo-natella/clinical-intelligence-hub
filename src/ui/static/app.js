@@ -1714,6 +1714,7 @@ var App = {
             date: true,
             reference_low: true,
             reference_high: true,
+            reference_range_source: true,
             ordering_provider: true,
             provider: true,
             lab_facility: true,

@@ -20,6 +20,7 @@ import re
 from pathlib import Path
 from typing import Optional
 
+from src.extraction.printed_ranges import printed_ranges
 from src.models import (
     Allergy,
     ClinicalNote,
@@ -461,8 +462,8 @@ Output strictly valid JSON:"""
                        text: Optional[str] = None):
         """Merge extracted data into results with provenance.
 
-        With the text that was read, a lab keeps its range only when the range's
-        numbers stand in it.
+        With the text that was read, a lab keeps its range only when the text
+        prints it.
         """
         from src.standardization.record_categories import normalize_lab_procedures
 
@@ -473,7 +474,7 @@ Output strictly valid JSON:"""
             extraction_model="medgemma-27b",
         )
 
-        numbers = None if text is None else self._numbers_in(text)
+        ranges = None if text is None else printed_ranges(text)
 
         for med_data in extracted.get("medications", []):
             if isinstance(med_data, dict) and med_data.get("name"):
@@ -516,7 +517,7 @@ Output strictly valid JSON:"""
                             )
                             value = None
 
-                    reference_low, reference_high = self._printed_range(lab_data, numbers)
+                    reference_low, reference_high = self._printed_range(lab_data, ranges)
                     results["labs"].append(LabResult(
                         name=lab_data["name"],
                         source_procedure=lab_data.get("source_procedure"),
@@ -597,28 +598,14 @@ Output strictly valid JSON:"""
                     self._log_parse_failure("note", e)
 
     @staticmethod
-    def _numbers_in(text: str) -> set:
-        """Every number written in the text, without its sign: the minus of "-2"
-        cannot be told from the dash of "3.5-5.1". A comma may group thousands
-        or mark the decimals, so "3,5" counts as both."""
-        found = set()
-        for written in re.findall(r"\d+(?:[.,]\d+)*|\.\d+", text):
-            for number in (written.replace(",", ""), written.replace(",", ".")):
-                try:
-                    found.add(float(number))
-                except ValueError:
-                    pass  # "1.2.2000" is a date
-        return found
-
-    @staticmethod
-    def _printed_range(lab_data: dict, numbers: Optional[set] = None) -> tuple:
+    def _printed_range(lab_data: dict, ranges: Optional[set] = None) -> tuple:
         """The printed range an extraction gives, as (low, high) numbers, or (None, None).
 
         Each bound is a finite number, a string holding one, or missing. Any
         other value, or a low above the high, drops both: half of a misread
-        range would misstate the one the record printed. So does a bound that is
-        not among the numbers of the text that was read, when those are given; a
-        low of zero is only left out, since "<100" is often read as 0 to 100.
+        range would misstate the one the record printed. With the ranges the
+        read text prints, any other is dropped too; "<100" read as 0 to 100 keeps
+        its 100.
         """
         bounds = []
         for key in ("reference_low", "reference_high"):
@@ -640,12 +627,9 @@ Output strictly valid JSON:"""
         low, high = bounds
         if low is not None and high is not None and low > high:
             return None, None
-        if numbers is not None:
-            if low == 0 and high is not None and 0 not in numbers:
-                low = None
-            if any(bound is not None and abs(bound) not in numbers for bound in (low, high)):
-                return None, None
-        return low, high
+        if ranges is None or (low, high) in ranges:
+            return low, high
+        return (None, high) if low == 0 and (None, high) in ranges else (None, None)
 
     @staticmethod
     def _log_parse_failure(category: str, error: Exception):

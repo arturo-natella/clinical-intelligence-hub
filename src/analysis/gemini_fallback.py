@@ -105,10 +105,17 @@ class GeminiFallback:
             return []
         if chunk_chars <= 0:
             raise ValueError("chunk_chars must be positive")
-        return [
-            redacted_text[start:start + chunk_chars]
-            for start in range(0, len(redacted_text), chunk_chars)
-        ]
+        chunks = []
+        while redacted_text:
+            end = chunk_chars
+            if end < len(redacted_text):
+                # At a line's end or a space, so no number is cut in two.
+                window = max(0, end - 200)
+                end = (redacted_text.rfind("\n", window, end) + 1
+                       or redacted_text.rfind(" ", window, end) + 1 or end)
+            chunks.append(redacted_text[:end])
+            redacted_text = redacted_text[end:]
+        return chunks
 
     def analyze_complex_document(self, redacted_text: str,
                                  source_file: str) -> Optional[str]:

@@ -210,11 +210,13 @@ var LabResults = {
         return !!key && LabResults._NOT_FLAGGED.indexOf(key) === -1;
     },
 
-    // A test reported as a number: it has a range, or a unit other than a count per field.
+    // A test reported as a number: its unit is no count per field, or without a unit it has a
+    // range. One the record printed from zero ("Crystals None 0-1") fits a count too.
     _measured: function(lab) {
-        if (lab.reference_low != null || lab.reference_high != null) return true;
         var unit = LabResults._text(lab.unit).toLowerCase();
-        return !!unit && !/hpf|lpf|field/.test(unit);
+        if (unit) return !/hpf|lpf|field/.test(unit);
+        if (lab.reference_range_source === "record") return !!lab.reference_low;
+        return lab.reference_low != null || lab.reference_high != null;
     },
 
     // The result text, or "" for a blank written as text: "null", "-", or

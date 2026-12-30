@@ -89,6 +89,12 @@ def test_a_fhir_range_is_the_records(tmp_path):
     assert [_range(lab) for lab in labs] == [(3.5, 5.0, "record"), (3.5, 5.0, "app")]
 
 
+def test_a_finding_of_none_stays_a_result_beside_its_printed_range(tmp_path):
+    labs = _run(tmp_path, [_lab(0, 2, name="Hyaline Casts", value=None, value_text="None", unit="/lpf"),
+                           _lab(0, 2, name="Hyaline Casts", value=3, unit="/lpf")])
+    assert [(lab.value, lab.value_text) for lab in labs] == [(None, "None"), (3, None)]
+
+
 # ── A second copy of one result ───────────────────────────
 
 @pytest.mark.parametrize("saved, printed, kept", [
@@ -154,6 +160,13 @@ def test_a_repair_keeps_a_range_the_record_printed():
     assert _repaired("record", **_OLDER_RBC) == (4.5, 5.5, "record")
 
 
+def test_the_pipelines_own_repair_keeps_a_range_the_record_printed(tmp_path):
+    pipeline = Pipeline(tmp_path, "synthetic-test-passphrase")
+    for source, kept in (("record", (12.0, 150.0, "record")), (None, (250.0, 370.0, "app"))):
+        lab = _lab(12.0, 150.0, source, name="TIBC", loinc_code="2500-7", unit="ug/dL")
+        assert _range(pipeline._standardize_lab(lab, saved_by_old_matcher=True)) == kept
+
+
 def test_a_lab_that_gets_its_code_later_keeps_the_records_range():
     profile = code_uncoded_labs(_profile(reference_low=3.5, reference_high=5.0, **{SOURCE: "record"}), LOINCDatabase())
     (lab,) = profile["clinical_timeline"]["labs"]
@@ -181,32 +194,74 @@ def _read(text, low, high):
 @pytest.mark.parametrize("text, low, high", [
     ("Potassium 4.1 mmol/L 3.5-5.1", 3.5, 5.1),
     ("Potassium 4.1 mmol/L 3.50 - 5.10", 3.5, 5.1),
-    ("Potassium 4.1 (<5.1)", None, 5.1),
-    ("Potassium 4.1 (>= .5)", 0.5, None),
+    ("Potassium 4.1 [3.5\u20135.1].", 3.5, 5.1),
+    ("Potassium 4.1 (3.5 to 5.1 mmol/L)", 3.5, 5.1),
+    ("Potassium 4.1, normal 3.5 mmol/L - 5.1 mmol/L", 3.5, 5.1),
     ("Platelets 245,000 150,000-400,000", 150000, 400000),
     ("Kalium 4,1 mmol/l 3,5-5,1", 3.5, 5.1),
     ("Base excess 1 -2 to +3", -2, 3),
-    ("Potassium 4.1 [3.5–5.1].", 3.5, 5.1),
+    ("Base excess 1 (-2 - 3)", -2, 3),
+    ("LDL 118 mg/dL 0-100", 0, 100),
+    ("Potassium 4.1 (<5.1)", None, 5.1),
+    ("LDL 118 mg/dL < OR = 100", None, 100),
+    ("LDL 118 mg/dL less than 100 mg/dL", None, 100),
+    ("LDL 118 mg/dL 100 or less", None, 100),
+    ("eGFR 78 > OR = 60", 60, None),
+    ("eGFR 78 \u226560", 60, None),
+    ("Potassium 4.1 (>= .5)", 0.5, None),
+    ("HDL 42, 40 or greater", 40, None),
+    ('"referenceRange": [{"low": {"value": 3.5, "unit": "mmol/L"}, "high": {"value": 5.1}}]', 3.5, 5.1),
+    ('"referenceRange":[{"high":{"value":100,"unit":"mg/dL"}}]', None, 100),
+    ('"referenceRange":[{"low":{"value":60}}]', 60, None),
 ])
-def test_a_range_whose_numbers_stand_in_the_text_is_kept(text, low, high):
+def test_a_range_printed_in_the_text_is_kept(text, low, high):
     assert _read(text, low, high) == (low, high)
 
 
 @pytest.mark.parametrize("text, low, high", [
     ("Potassium 4.1 mmol/L", 3.5, 5.1),
-    ("Potassium 4.1 mmol/L 3.5-5.3", 3.5, 5.1),   # one invented bound drops both
+    ("Potassium 4.1 mmol/L 3.5-5.3", 3.5, 5.1),      # one invented bound drops both
     ("Potassium 4.1 mmol/L 13.5 - 15.1", 3.5, 5.1),  # part of a longer number is not the number
-    ("Potassium 4.1 mmol/L, year 2005", None, 200),
+    ("Potassium 4.1 mmol/L 3.5-5.15", 3.5, 5.1),
+    ("Ht 70 in, call 100. Page 7 of 20.", 70, 100),  # both numbers, and no range
+    ("Room 150, suite 400", 150, 400),
+    ("Seen 2000-12-20, 12/07-20/00", 7, 20),         # days are no range
+    ("Phone 555-70-100", 70, 100),
+    ("Aspirin 100 mg", None, 100),
+    ("Potassium 4.1 mmol/L 3.5-5.1", None, 5.1),     # half of a printed range misstates it
+    ("Potassium 4.1 mmol/L 3.5-5.1", 3.5, None),
+    ("WBC 7,200 /uL 4,500-11,000", 4.5, 11),         # printed in another unit
     ("", 3.5, 5.1),
 ])
-def test_a_range_the_text_does_not_hold_is_dropped(text, low, high):
+def test_a_range_not_printed_in_the_text_is_dropped(text, low, high):
     assert _read(text, low, high) == (None, None)
 
 
-def test_a_low_of_zero_nobody_printed_is_left_out_and_the_printed_high_stays():
+def test_a_low_of_zero_nobody_printed_is_left_out_only_beside_a_one_sided_range():
     assert _read("LDL 118 mg/dL <100", 0, 100) == (None, 100)
-    assert _read("LDL 118 mg/dL 0-100", 0, 100) == (0, 100)
-    assert _read("LDL 118 mg/dL", 0, 100) == (None, None)
+    assert _read("LDL 118 mg/dL 100", 0, 100) == (None, None)
+    # Kept as (none, 5.1), a potassium of 2.9 would pass for inside the record's range.
+    assert _read("Potassium 2.9 mmol/L 3.5-5.1", 0, 5.1) == (None, None)
+
+
+def test_a_letter_without_a_printed_range_gives_none_of_the_apps_usual_ranges():
+    letter = ("Page 7. Age 62, Ht 70 in, Wt 180 lb, BP 120/80, pulse 60. Seen 12/01/2000 at 10:20, room 150, suite 200. "
+              "Aspirin 81 mg, vitamin D 30 mg, atorvastatin 40 mg. Call 100 for help. Glucose 105, BUN 22, LDL 118, "
+              "platelets 245, ALT 32, AST 28, vitamin D 28. Return in 4 to 6 weeks, or 2-3 months. Page 8 of 20.")
+    kept = [(row["reference_low"], row["reference_high"]) for row in LOINCDatabase()._codes.values()
+            if (row["reference_low"], row["reference_high"]) != (None, None)
+            and _read(letter, row["reference_low"], row["reference_high"]) != (None, None)]
+    assert kept == []
+
+
+def test_a_cloud_chunk_never_ends_inside_a_number():
+    from src.analysis.gemini_fallback import GeminiFallback
+
+    text = "Potassium 4.1 mmol/L 3.5-5.3\n" * 40
+    for size in range(40, 70):
+        chunks = GeminiFallback.chunk_redacted_text(text, size)
+        assert "".join(chunks) == text and all(0 < len(chunk) <= size for chunk in chunks)
+        assert all(chunk[-1].isspace() for chunk in chunks)
 
 
 def test_both_readers_check_against_the_text_they_read(monkeypatch):
@@ -285,3 +340,27 @@ def test_a_copy_with_any_other_change_is_not_the_sample(change):
 def test_a_profile_without_a_proper_timeline_is_not_the_sample(timeline):
     profile = {"demographics": ui._build_demo_profile()["demographics"], "clinical_timeline": timeline}
     assert ui._matches_builtin_demo_profile(profile) is False
+
+
+def test_the_labs_page_does_not_print_the_field_as_an_unnamed_extra():
+    # Every key the page does not know is shown under "Additional Details".
+    from pathlib import Path
+
+    page = Path(ui.__file__).parent.joinpath("static/app.js").read_text()
+    known = page.split("_normalizeLabRecord: function")[1].split("};")[0]
+    assert "reference_range_source: true" in known
+
+
+@pytest.mark.parametrize("text, printed", [
+    ("2025-12-01", set()), ("Collected 12/01/2025-12/05/2025", set()), ("10:30-11:45", set()), ("1:40", set()),
+    ("<1:80", set()), ("Phone 555-70-100", set()), ("ICD 1.2.3-1.2.4", set()),
+    ("12.0-15.5 g/dL 2025-12-01", {(12, 15.5)}), ("<5.7 % of total Hgb", {(None, 5.7)}),
+    ("> OR = 60 mL/min/1.73m2", {(60, None)}), ("4.5-11.0 x10E3/uL", {(4.5, 11)}),
+    ("150-400 Thousand/uL", {(150, 400)}), ("no less than 40", {(40, None)}), ("no more than 5", {(None, 5)}),
+    ("Ref:70-100", {(70, 100)}), ("Ref.70-100", {(70, 100)}), ("(H)70-100", {(70, 100)}),
+    ("3.5-\n5.1", {(3.5, 5.1)}), ("0,125-0,5", {(0.125, 0.5)}), ("Negative", set()),
+])
+def test_only_what_is_printed_as_a_range_is_one(text, printed):
+    from src.extraction.printed_ranges import printed_ranges
+
+    assert printed_ranges(text) == printed

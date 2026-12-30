@@ -790,8 +790,7 @@ def as_text(sheet: dict, questions: list[str]) -> dict:
          [_result_line(lab, "out" if lab["outside"] else "in") for lab in labs["moved_toward"]], None),
         ("Not compared: the range on file is the app's own",
          [_app_range_line(lab) for lab in labs["app_range"] if lab["app_filled"]],
-         "No range was read from the record for these. The app filled one in from its own table, "
-         "so nothing is measured against it."),
+         "The app filled these ranges in from its own table, so nothing is measured against them."),
         ("Not compared: the range on file may be the app's own",
          [_app_range_line(lab) for lab in labs["app_range"] if not lab["app_filled"]],
          "The range stored with each of these is the same as the app's own table, "
