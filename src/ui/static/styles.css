@@ -2901,6 +2901,22 @@ div.map-item.is-lit { background: var(--accent-primary-12); }
     margin-bottom: 12px;
 }
 
+/* Front sheet: long file names wrap instead of being cut off */
+.visit-prep-front {
+    overflow-wrap: anywhere;
+}
+
+.visit-prep-front h4 {
+    margin: 18px 0 4px;
+    font-size: 15px;
+}
+
+.visit-prep-front .form-group {
+    max-width: 420px;
+    gap: 8px;
+    margin-bottom: 8px;
+}
+
 /* Counter-evidence star section */
 .visit-prep-evidence {
     background: rgba(168, 130, 255, 0.06);

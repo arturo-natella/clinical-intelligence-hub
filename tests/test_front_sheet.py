@@ -1,5 +1,6 @@
 from datetime import date
 import io
+from pathlib import Path
 import pytest
 from docx import Document
 from docx.oxml.ns import qn
@@ -913,3 +914,41 @@ def test_the_download_builds_the_sheet_from_the_same_day(monkeypatch, tmp_path):
     assert answer.status_code == 200, answer.get_data(as_text=True)[:200]
     headings = [p.text for p in Document(io.BytesIO(answer.data)).paragraphs if p.style.name == "Heading 1"]
     assert headings[0] == "Since September 1, 2025"
+
+def _screen_source():
+    return Path("src/ui/static/app.js").read_text()
+
+def _screen_between(first, after):
+    source = _screen_source()
+    start = source.index(first)
+    return source[start:source.index(after, start)]
+
+def _screen_sheet_code():
+    return _screen_between("_vpDayWords: function", "_vpEvidenceRow: function")
+
+def test_the_screen_draws_the_sheet_and_sends_the_day():
+    source = _screen_source()
+    assert "data.front_sheet" in source and "visit-prep-since" in source and "_visitPrepSince" in source
+    start = source.index("_renderVisitPrep: function")
+    assert source.index("data.front_sheet", start) < source.index("data.chart_count", start)
+    assert "innerHTML" not in source[start:source.index("data.chart_count", start)]
+
+def test_the_screen_asks_for_the_chosen_day_and_downloads_the_same_one():
+    asked = _screen_between("prepareForVisit: async function", "closeVisitPrep: function")
+    assert "JSON.stringify(since ? { since: since } : {})" in asked
+    download = _screen_between("downloadVisitPrep: function", "_renderVisitPrep: function")
+    assert '"?since=" + encodeURIComponent(since)' in download
+
+def test_the_screen_offers_three_kinds_of_day_and_says_when_the_sheet_failed():
+    code = _screen_sheet_code()
+    for words in ('"The suggested day"', '"Another day\\u2026"', '"Change the day"',
+                  '"visit-prep-since"', '"visit-prep-since-day"'):
+        assert words in code, words
+    assert ('"The front sheet could not be put together this time. The rest of Visit Prep is below."'
+            in _screen_source())
+
+def test_the_screen_keeps_the_day_in_memory_and_reads_it_without_a_time_zone():
+    code = _screen_sheet_code()
+    assert "innerHTML" not in code and "localStorage" not in code and "cookie" not in code
+    # Only today's date is read from the clock; a day on file is never parsed.
+    assert code.count("new Date(") == code.count("new Date()")

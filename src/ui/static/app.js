@@ -3470,6 +3470,9 @@ var App = {
 
     // ── Visit Prep ──────────────────────────────────────
 
+    // The day the front sheet starts from, when the person changed it. Kept in memory only.
+    _visitPrepSince: null,
+
     prepareForVisit: async function() {
         var overlay = $("visit-prep-overlay");
         var content = $("visit-prep-content");
@@ -3483,10 +3486,11 @@ var App = {
         content.appendChild(loading);
 
         try {
+            var since = App._visitPrepSince;
             var data = await api("/api/visit-prep", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: "{}",
+                body: JSON.stringify(since ? { since: since } : {}),
             });
             while (content.firstChild) content.removeChild(content.firstChild);
             App._renderVisitPrep(content, data);
@@ -3505,11 +3509,21 @@ var App = {
     },
 
     downloadVisitPrep: function() {
-        window.open("/api/visit-prep/download", "_blank");
+        var since = App._visitPrepSince;
+        window.open("/api/visit-prep/download" + (since ? "?since=" + encodeURIComponent(since) : ""), "_blank");
     },
 
     _renderVisitPrep: function(container, data) {
         var self = this;
+
+        if (data.front_sheet) {
+            container.appendChild(self._vpFrontSheet(data.front_sheet));
+        } else if (data.front_sheet_error) {
+            var failed = document.createElement("div");
+            failed.className = "visit-prep-section";
+            failed.textContent = "The front sheet could not be put together this time. The rest of Visit Prep is below.";
+            container.appendChild(failed);
+        }
 
         var tests = function(count) { return count === 1 ? " lab test" : " lab tests"; }, drawn = [];
         if (data.card_count) drawn.push(data.card_count + tests(data.card_count) + " with the medicines and symptoms of the same time");
@@ -3606,6 +3620,107 @@ var App = {
             empty.textContent = "No data available yet. Upload medical records or start tracking symptoms to generate a visit prep.";
             container.appendChild(empty);
         }
+    },
+
+    // "2025-12-01" as "December 1, 2025", from its parts: reading the text as a date would shift it by time zone.
+    _vpDayWords: function(day) {
+        var months = ["January", "February", "March", "April", "May", "June",
+            "July", "August", "September", "October", "November", "December"];
+        var parts = day.split("-");
+        return months[Number(parts[1]) - 1] + " " + Number(parts[2]) + ", " + parts[0];
+    },
+
+    _vpFrontSheet: function(sheet) {
+        var card = document.createElement("div");
+        card.className = "visit-prep-section visit-prep-front";
+        var add = function(parent, tag, className, text) {
+            var node = document.createElement(tag);
+            if (className) node.className = className;
+            node.textContent = text;
+            parent.appendChild(node);
+            return node;
+        };
+        add(card, "h3", "", sheet.title);
+        add(card, "p", "visit-prep-section-desc", sheet.subtitle);
+        card.appendChild(this._vpSinceControl(sheet.start, sheet.choices));
+        sheet.sections.forEach(function(section) {
+            add(card, "h4", "", section.heading);
+            section.lines.forEach(function(line) {
+                var mark = line.mark === "out" ? "\u25cf " : line.mark === "in" ? "\u25cb " : "";
+                var row = add(card, "div", "visit-prep-symptom-row", mark + line.text);
+                if (line.source) add(row, "span", "visit-prep-q-source", "  " + line.source);
+            });
+            if (section.note) add(card, "p", "visit-prep-section-desc", section.note);
+        });
+        add(card, "p", "visit-prep-section-desc", sheet.closing);
+        return card;
+    },
+
+    _vpSinceControl: function(start, choices) {
+        var self = this;
+        var group = document.createElement("div");
+        group.className = "form-group";
+        var label = document.createElement("label");
+        label.className = "form-label";
+        label.htmlFor = "visit-prep-since";
+        label.textContent = "Change the day";
+        group.appendChild(label);
+
+        var select = document.createElement("select");
+        select.id = "visit-prep-since";
+        select.className = "form-input";
+        var option = function(value, text) {
+            var node = document.createElement("option");
+            node.value = value;
+            node.textContent = text;
+            select.appendChild(node);
+        };
+        option("", "The suggested day");
+        choices.forEach(function(choice) {
+            var words = self._vpDayWords(choice.day);
+            option(choice.day, choice.provider ? words + ", " + choice.provider : words);
+        });
+        option("other", "Another day\u2026");
+        group.appendChild(select);
+
+        var input = document.createElement("input");
+        input.type = "date";
+        input.id = "visit-prep-since-day";
+        input.className = "form-input";
+        input.setAttribute("aria-label", "The day to start from");
+        var now = new Date();
+        var two = function(n) { return (n < 10 ? "0" : "") + n; };
+        input.min = "1900-01-01";
+        input.max = now.getFullYear() + "-" + two(now.getMonth() + 1) + "-" + two(now.getDate());
+        input.style.display = "none";
+        group.appendChild(input);
+
+        if (start.from === "chosen") {
+            if (choices.some(function(choice) { return choice.day === start.day; })) {
+                select.value = start.day;
+            } else {
+                select.value = "other";
+                input.value = start.day;
+                input.style.display = "";
+            }
+        }
+
+        select.addEventListener("change", function() {
+            if (select.value === "other") {
+                input.style.display = "";
+                input.focus();
+                return;
+            }
+            App._visitPrepSince = select.value || null;
+            App.prepareForVisit();
+        });
+        input.addEventListener("change", function() {
+            // While a year is being typed the box holds years like 0002: wait for a whole one.
+            if (input.value < input.min || input.value > input.max) return;
+            App._visitPrepSince = input.value;
+            App.prepareForVisit();
+        });
+        return group;
     },
 
     _vpEvidenceRow: function(ev) {
