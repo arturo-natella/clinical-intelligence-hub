@@ -194,8 +194,8 @@ here. Arturo approved the design above; he has not reviewed these.
   the line adds the others: "Also that day: 80."
 - The same result stored twice on one day counts once.
 - "First result on file" prints only when no other result by that name is on file. Otherwise:
-  "Another result by this name is on file in another unit, under another code or with no day, so
-  the two are not compared."
+  "Another result that may be the same test is on file. The two are not compared." The sentence
+  gives no reason, because the stored results do not always show one.
 - When the earlier result has no number or no range, the line says the two are not compared and
   prints no arrow.
 - A result that went from below its range to above it, or the other way, is listed in section 1:
@@ -217,11 +217,17 @@ here. Arturo approved the design above; he has not reviewed these.
   month or January 1. The sheet prints such a day as "October 2025" or "2025", counts it as on or
   after the starting day when its month or year reaches that day, and does not read a dose change
   into two courses that share a January 1.
-- A course renewed at the same dose prints nothing. An active medicine is never printed as
-  stopped.
+- A course renewed at the same dose prints nothing, when both doses are on file. With a dose
+  missing, the stop and the start both print as recorded.
+- An active medicine is never printed as stopped. When its record holds an end day on or after
+  the starting day, the line reads: "Metformin 500 mg: listed as active, with an end day of
+  October 5, 2025 on file."
 - Medicines with no start or stop day are counted and said: "3 medicines have no start or stop
-  day on file." "No medicine started or stopped since <day>" prints only when every medicine has
-  its days.
+  day on file." So are stopped ones with no stop day. "No medicine started or stopped since
+  <day>" prints only when every medicine has its days.
+- Those counts go entry by entry. One entry answers for another only when it reads as a copy of
+  the same course: the same name and dose, and the same start day or no days at all. An active
+  medicine's end day, or a day still to come, never answers as the day another entry stopped.
 - The same change stored twice lists once, and the count of active medicines counts each name and
   dose once. The count can differ from the Medications page when a medicine is stored twice.
 - When some active medicines name no prescriber: "N active medicines, M of them from P prescribers."
@@ -270,16 +276,17 @@ here. Arturo approved the design above; he has not reviewed these.
 
 **Known faults, not fixed**
 
-The last review of the fixes found these. Each prints only for a particular shape of record, and
-none shows on the sample patient. They should be fixed before the sheet is used on real records.
+The reviews found these. Each prints only for a particular shape of record, and none shows on the
+sample patient. The four that could print a false sentence about medicines or about an earlier
+result were fixed on 2026-12-30, at Arturo's word ("Fix the four"), and are described above.
 
-- "No medicine started or stopped since <day>" can print when it should not: for an active
-  medicine whose end day falls on or after the starting day; for two courses with no dose on
-  file, one ending the day the other begins; and for a stopped medicine with no stop day when an
-  older course of the same name and dose has one.
-- "Another result by this name is on file in another unit, under another code or with no day"
-  can print for a result under a differently written name ("Zinc, Serum", then "Zinc") when none
-  of those three reasons is true.
+- A medicine marked discontinued whose only stop day is still to come (a record that contradicts
+  itself) leaves "No medicine started or stopped since <day>" standing. It needs a sentence of
+  its own.
+- A medicine stored twice, once with its dose as active and once with no dose as discontinued,
+  on the same days, shows only the active line. The recorded stop is not shown.
+- "Zinc, Serum" then "Zinc, Plasma" still prints "first result on file": neither name holds the
+  other, so the sheet does not see that they may be one test.
 - A result written as words and a number ("Less than 0.3 mg/dL") loses its unit. An entry with a
   flag and no value reads "The result is not a plain number".
 - "Non-dilated eye exam" counts as the dilated exam, so the eye line is left out.

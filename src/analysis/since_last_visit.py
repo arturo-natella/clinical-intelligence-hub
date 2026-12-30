@@ -267,10 +267,11 @@ def _why_not_sorted(lab) -> Optional[str]:
 
 
 def _is_first(now, group: list, labs: list) -> bool:
-    """Whether no earlier result of the test is on file, in any unit or under any code, and none without a day."""
+    """Whether no earlier result that may be of the test is on file, in any unit or under any code or
+    longer or shorter name, and none without a day."""
     name, newest = lab_name(now), _lab_day(now)
     same_name = [lab for lab in labs if lab_test_key({"name": lab_name(lab)}) == lab_test_key({"name": name})
-                 or matches_test(lab, name)]
+                 or matches_test(lab, name) or matches_test(now, lab_name(lab))]
     return all((day := _lab_day(lab)) and day >= newest for lab in newest_results(group + same_name))
 
 
@@ -424,7 +425,8 @@ def _without_renewals(recorded: list) -> list:
 
     A course that ended the day another of the same name and dose began was
     renewed, so it neither stopped nor started. A course that began and ended on
-    one day is not a renewal of itself. Two that share only a year stay as recorded.
+    one day is not a renewal of itself. Two with no dose on file, or that share
+    only a year, stay as recorded: nothing says the course carried on unchanged.
     """
     days = {}
     for change in recorded:
@@ -432,11 +434,11 @@ def _without_renewals(recorded: list) -> list:
         days.setdefault(key, []).append(change)
 
     kept = []
-    for (_, _, day), group in days.items():
+    for (_, dose, day), group in days.items():
         others = {change["what"] == "started" for change in group if not change["one_day"]}
         for change in group:
             # A start is no start when an earlier course ended that day; a stop is none when one goes on.
-            if _known_by_year(day) or (change["what"] != "started") not in others:
+            if not dose or _known_by_year(day) or (change["what"] != "started") not in others:
                 kept.append(change)
     return kept
 
@@ -475,12 +477,39 @@ def _days_of(med) -> tuple:
 
 
 def _dose_of(med) -> Optional[str]:
-    return med.get("dosage") or med.get("dose") or None
+    """The dose on file; one that is only spaces is none."""
+    return next((dose for dose in (med.get("dosage"), med.get("dose")) if _plain_dose(dose)), None)
+
+
+def _without_days(entries: list, latest: str) -> tuple:
+    """The medicines (name and dose) with an entry that has no day at all, and those with an
+    ended entry that has no stop day.
+
+    Counted entry by entry, since an older course says nothing of a newer one. An
+    entry is passed over only when another of the same medicine reads as a copy of it,
+    ended or not as it is: an active entry's end day is not a stopped one's stop day,
+    and neither is a day after `latest`, which is still to come.
+    Each entry is (medicine, (start, stop), whether it is marked ended, whether it reads as ended).
+    """
+    of_medicine = {}
+    for medicine, days, _, ended in entries:
+        of_medicine.setdefault(medicine, set()).add((days, ended))
+    undated, stopped = set(), set()
+    for medicine, (start, stop), marked, ended in entries:
+        others = of_medicine[medicine]
+        if not start and not stop and not any(any(days) and reads == ended for days, reads in others):
+            undated.add(medicine)
+        if marked and not stop and not any(
+                reads and days[1] and days[1] <= latest and start in (None, days[0]) for days, reads in others):
+            stopped.add(medicine)
+    return undated, stopped
 
 
 def medicine_changes(medications: list, since: str, today: Optional[date] = None) -> dict:
     """The medicines started, stopped or changed in dose on or after `since`, newest first,
-    none after today. A medicine whose status is active is never listed as stopped.
+    none after today. A medicine whose status is active is never listed as stopped:
+    its end day is told as "ended", unless another course carried on from it, and
+    is not the newest change on file.
 
     Also how many are active, how many of those name a prescriber, how many
     prescribers they name, the newest change on file however old, how many
@@ -494,24 +523,20 @@ def medicine_changes(medications: list, since: str, today: Optional[date] = None
         if _plain_dose(_dose_of(med)) and any(_days_of(med)):
             dosed.setdefault((_plain(med["name"]), _days_of(med)), set()).add(_plain_dose(_dose_of(med)))
 
-    recorded, active, undated, dated = [], [], set(), set()
-    stopped, with_stop_day = set(), set()
+    recorded, active, entries = [], [], []
     for med in named:
         name, dose, days = _plain(med["name"]), _dose_of(med), _days_of(med)
         # With no dose, and the days of a course that has one, it is a copy of that course.
         copied = None if _plain_dose(dose) else dosed.get((name, days))
         medicine = (name, min(copied) if copied else _plain_dose(dose))
-        (dated if any(days) else undated).add(medicine)
         status = (med.get("status") or "unknown").lower()
-        if days[1]:
-            with_stop_day.add(medicine)
-        elif status in _STOPPED:
-            stopped.add(medicine)
+        marked = status in _STOPPED
+        entries.append((medicine, days, marked, marked or (status != "active" and days[1] is not None)))
         if status == "active" or (status == "unknown" and not med.get("end_date")):
             active.append((medicine, _plain(med.get("prescriber"))))
         if copied:
             continue
-        # The end of an active medicine is kept only to see what carried on from it.
+        # An active medicine's end day is not a stop: the record says both.
         for what, day in (("started", days[0]), ("ended" if status == "active" else "stopped", days[1])):
             if day and day <= latest:
                 recorded.append({
@@ -520,20 +545,22 @@ def medicine_changes(medications: list, since: str, today: Optional[date] = None
                     "reason": med.get("reason") or None,
                     "source": _source(med), "one_day": days[0] == days[1],
                 })
+    undated, stopped = _without_days(entries, latest)
     changes = [{key: value for key, value in change.items() if key != "one_day"}
                for change in _without_renewals(recorded)]
-    on_file = [change for change in _dose_changes(_listed_once(changes)) if change["what"] != "ended"]
-    # By name, then "changed", "started", "stopped"; then newest day first (a stable sort).
+    on_file = _dose_changes(_listed_once(changes))
+    # By name, then "changed", "ended", "started", "stopped"; then newest day first (a stable sort).
     on_file.sort(key=lambda c: (_plain(c["name"]), c["what"], str(c)))
     on_file.sort(key=lambda c: c["day"], reverse=True)
-    newest = {key: on_file[0][key] for key in ("name", "what", "day")} if on_file else None
+    newest = next(({key: change[key] for key in ("name", "what", "day")}
+                   for change in on_file if change["what"] != "ended"), None)
     return {"changes": [c for c in on_file if _last_it_can_be(c["day"]) >= since],
             "active": len({medicine for medicine, _ in active}),
             "prescribers": len({prescriber for _, prescriber in active if prescriber}),
             "with_prescriber": len({medicine for medicine, prescriber in active if prescriber}),
             "newest_on_file": newest,
-            "undated": len(undated - dated),
-            "stopped_undated": len(stopped - with_stop_day),
+            "undated": len(undated),
+            "stopped_undated": len(stopped),
             "any_day_since": any(day and _last_it_can_be(day) >= since for med in named for day in _days_of(med))}
 
 
@@ -638,8 +665,8 @@ def _result_line(lab: dict, mark: str) -> dict:
     elif lab["first_on_file"]:
         text = f"{name}: {now}, range {limits}, first result on file."
     elif before is None:
-        text = (f"{name}: {now}, range {limits}. Another result by this name is on file in another unit, "
-                "under another code or with no day, so the two are not compared.")
+        text = (f"{name}: {now}, range {limits}. Another result that may be the same test is on file. "
+                "The two are not compared.")
     else:
         text = f"{name}: {before['value']} → {now}, range {limits}."
     if lab["crossed"]:
@@ -690,6 +717,8 @@ def _change_line(change: dict) -> dict:
         text = f"{change['name']}: dose changed {day}, {change['before_dose']} → {dose}"
     else:
         named = f"{change['name']} {dose}" if dose else change["name"]
+        if change["what"] == "ended":
+            return _line(f"{named}: listed as active, with an end day of {day} on file.", source=_where(change["source"]))
         text = f"{named}: {change['what']} {day}"
     if change["prescriber"]:
         text += f", {change['prescriber']}"

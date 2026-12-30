@@ -792,8 +792,7 @@ def test_a_sheet_that_fails_leaves_the_rest_of_visit_prep_and_is_logged(monkeypa
 _AWAY = "Results that moved away from their range"
 _TOWARD = "Results that moved toward their range"
 _LISTED = "Listed without comparison"
-_ANOTHER = ("Another result by this name is on file in another unit, under another code or with no day, "
-            "so the two are not compared.")
+_ANOTHER = "Another result that may be the same test is on file. The two are not compared."
 
 
 @pytest.mark.parametrize("earlier", [
@@ -811,7 +810,7 @@ def test_an_earlier_result_that_is_not_compared_stops_first_on_file(earlier, ord
 def test_the_other_values_of_the_day_follow_a_result_that_is_not_compared():
     labs = [_lab("Glucose", 90, None, 70, 99),
             _lab("Glucose", 180, "2025-10-01", 70, 99), _lab("Glucose", 120, "2025-10-01", 70, 99)]
-    assert _lines(_built(labs=labs), _AWAY)[0].endswith("so the two are not compared. Also that day: 120.")
+    assert _lines(_built(labs=labs), _AWAY)[0].endswith(_ANOTHER + " Also that day: 120.")
 
 
 def test_a_later_or_resultless_entry_leaves_a_result_the_first_on_file():
@@ -1208,12 +1207,11 @@ def test_undated_medicines_are_counted_beside_what_is_dated():
 
 
 @pytest.mark.parametrize("dated", [
-    [_med("Iron", start_date="2024-02-03", end_date="2025-10-02", status="active")],
     [_med("Iron", dose="5 mg", start_date="2024-02-03", end_date="2025-10-02", status="discontinued"),
      _med("Iron", dose="5 mg", start_date="2025-10-02", status="active")],
     [_med("Iron", start_date="2026-02-03", status="active")]])
 def test_no_day_is_denied_that_a_medicine_has(dated):
-    """A day on file that is no change (an active end, a renewal, one to come) is still a day on file."""
+    """A day on file that is no change (a renewal, one to come) is still a day on file."""
     lines = _lines(_built(medications=[*dated, _med("Aspirin", status="discontinued")]), "Medicines")
     assert lines[0] == "1 medicine has no start or stop day on file."
     assert not any(line.startswith("No medicine") for line in lines)
@@ -1222,6 +1220,7 @@ def test_no_day_is_denied_that_a_medicine_has(dated):
 def test_an_active_medicine_is_never_told_as_stopped():
     text = _built(medications=[_med("Iron", start_date="2025-09-02", end_date="2025-10-02", status="active")])
     assert _lines(text, "Medicines") == [
+        "Iron: listed as active, with an end day of October 2, 2025 on file.",
         "Iron: started September 2, 2025",
         "1 active medicine. Newest change on file: Iron started September 2, 2025."]
 
@@ -1344,6 +1343,115 @@ def test_a_medicine_not_stopped_or_with_its_stop_day_leaves_the_sentence(meds):
     lines = _lines(_built(medications=meds), "Medicines")
     assert lines[0] == "No medicine started or stopped since September 1, 2025 in the records uploaded."
     assert "stopped medicine" not in " ".join(lines[1:])
+
+
+# One course does not answer for another
+
+_DENIED = "No medicine started or stopped since"
+_OLD_COURSE = _med("Metformin", dose="500 mg", start_date="2019-01-05", end_date="2020-02-05", status="discontinued")
+
+
+@pytest.mark.parametrize("newer, told", [
+    ({"start_date": "2023-02-05", "status": "discontinued"}, "1 stopped medicine has no stop day on file."),
+    ({"status": "active"}, "1 medicine has no start or stop day on file."),
+    ({}, "1 medicine has no start or stop day on file."),
+    ({"status": "prn"}, "1 medicine has no start or stop day on file.")])
+def test_an_older_course_does_not_hide_a_newer_one_without_its_days(newer, told):
+    course = _med("metformin", dose="500mg", **newer)
+    for stored in ([_OLD_COURSE, course], [course, _OLD_COURSE], [_OLD_COURSE, course, course]):
+        lines = _lines(_built(medications=stored), "Medicines")
+        assert told in lines and not any(line.startswith(_DENIED) for line in lines)
+
+
+@pytest.mark.parametrize("copy", [
+    {"start_date": "2019-01-05", "status": "discontinued"}, {"status": "discontinued"}])
+def test_a_copy_of_a_course_without_its_stop_day_is_not_counted(copy):
+    for stored in ([_OLD_COURSE, _med("Metformin", dose="500 mg", **copy)], [_med("Metformin", dose="500 mg", **copy), _OLD_COURSE]):
+        lines = _lines(_built(medications=stored), "Medicines")
+        assert lines[0].startswith(_DENIED) and " on file." not in " ".join(lines)
+
+
+def test_an_undated_ended_course_is_not_a_copy_of_one_still_running():
+    running = _med("Iron", start_date="2019-01-05", status="active")
+    lines = _lines(_built(medications=[running, _med("Iron", status="discontinued")]), "Medicines")
+    assert lines[1:3] == ["1 medicine has no start or stop day on file.", "1 stopped medicine has no stop day on file."]
+
+
+@pytest.mark.parametrize("earlier, newer", [("Zinc, Serum", "Zinc"), ("Zinc", "Zinc, Serum")])
+def test_a_test_named_two_ways_is_not_called_first_in_either_order(earlier, newer):
+    labs = [_lab(earlier, 130, "2025-01-01", 50, 100), _lab(newer, 140, "2025-10-01", 50, 100)]
+    for stored in (labs, labs[::-1]):
+        assert _lines(_built(labs=stored), _AWAY) == [f"{newer}: 140, range 50 to 100 mg/dL. " + _ANOTHER]
+
+
+@pytest.mark.parametrize("old, new", [(None, None), ("", " "), ("500 mg", None), (None, "500 mg")])
+def test_courses_with_a_dose_missing_are_told_as_recorded(old, new):
+    courses = [_med("Metformin", dose=old, start_date="2019-01-05", end_date="2025-10-05", status="discontinued"),
+               _med("Metformin", dose=new, start_date="2025-10-05", status="active")]
+    for stored in (courses, courses[::-1]):
+        text = "\n".join(_lines(_built(medications=stored), "Medicines"))
+        assert "stopped October 5, 2025" in text and "started October 5, 2025" in text and _DENIED not in text
+
+
+def _active_until(day, **fields):
+    return _med("Metformin", dose="500 mg", start_date="2019-01-05", end_date=day, status="active", **fields)
+
+
+@pytest.mark.parametrize("day, told", [
+    ("2025-10-05", "October 5, 2025"), ("2025-09-01", "September 2025"), ("2025-01-01", "2025"), ("2025-12-12", "December 12, 2025")])
+def test_an_active_medicine_with_an_end_day_is_told_as_both(day, told):
+    med = _active_until(day, prescriber="Dr. A", reason="Sugar", provenance={"source_file": "rx.pdf", "source_page": 2})
+    text = _built(medications=[med])
+    assert _section(text, "Medicines")["lines"][0] == {
+        "text": f"Metformin 500 mg: listed as active, with an end day of {told} on file.", "mark": None, "source": "rx.pdf, p. 2"}
+    assert _lines(text, "Medicines")[1:] == [
+        "1 active medicine from 1 prescriber. Newest change on file: Metformin started January 5, 2019."]
+    assert _lines(_built(medications=[{**med, "dose": None}]), "Medicines")[0].startswith("Metformin: listed as active")
+
+
+@pytest.mark.parametrize("day", ["2025-08-31", "2025-12-13"])
+def test_an_active_end_before_the_day_or_after_today_prints_nothing(day):
+    assert _lines(_built(medications=[_active_until(day)]), "Medicines")[0].startswith(_DENIED)
+
+
+def test_an_active_course_carried_on_by_another_has_no_line_of_its_own():
+    for dose, first in (("500 mg", _DENIED), ("1000 mg", "Metformin: dose changed October 5, 2025, 500 mg → 1000 mg")):
+        meds = [_active_until("2025-10-05"), _med("Metformin", dose=dose, start_date="2025-10-05", status="active")]
+        for stored in (meds, meds[::-1]):
+            lines = _lines(_built(medications=stored), "Medicines")
+            assert lines[0].startswith(first) and "listed as active" not in " ".join(lines)
+
+
+@pytest.mark.parametrize("end, before", [
+    ("2026-06-01", []),
+    ("2020-06-01", ["No medicine has a start or stop day on or after September 1, 2025."]),
+    ("2025-10-05", ["Metformin 500 mg: listed as active, with an end day of October 5, 2025 on file."])])
+def test_an_active_end_day_is_never_the_stop_day_of_a_stopped_entry(end, before):
+    for start in ("2019-01-05", None):
+        meds = [_active_until(end), _med("Metformin", dose="500 mg", start_date=start, status="discontinued")]
+        for stored in (meds, meds[::-1]):
+            lines = _lines(_built(medications=stored), "Medicines")
+            told = [line for line in lines[:-1] if "no start or stop day" not in line]
+            assert told == before + ["1 stopped medicine has no stop day on file."]
+
+
+@pytest.mark.parametrize("status", ["prn", None, "discontinued"])
+@pytest.mark.parametrize("end, counted", [("2026-06-01", True), ("2025-12-13", True), ("2025-12-12", False)])
+def test_a_day_still_to_come_is_never_the_stop_day_of_a_stopped_entry(status, end, counted):
+    meds = [_med("Metformin", dose="500 mg", start_date="2019-01-05", end_date=end, status=status),
+            _med("Metformin", dose="500 mg", start_date="2019-01-05", status="discontinued")]
+    for stored in (meds, meds[::-1]):
+        lines = _lines(_built(medications=stored), "Medicines")
+        assert not any(line.startswith(_DENIED) for line in lines)
+        assert ("1 stopped medicine has no stop day on file." in lines) == counted
+
+
+def test_a_dose_that_is_only_spaces_is_no_dose():
+    for fields in ({"dose": "  "}, {"dosage": " ", "dose": " "}):
+        med = _med("Metformin", start_date="2025-10-05", status="active", **fields)
+        assert _lines(_built(medications=[med]), "Medicines")[0] == "Metformin: started October 5, 2025"
+    med = _med("Metformin", dosage=" ", dose="500 mg", start_date="2025-10-05", status="active")
+    assert _lines(_built(medications=[med]), "Medicines")[0] == "Metformin 500 mg: started October 5, 2025"
 
 
 # The Word file and the routes
