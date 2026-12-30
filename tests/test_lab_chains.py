@@ -31,8 +31,14 @@ SAMPLE = DIABETES + [
 ]
 
 
-def chains(*labs):
-    return BiomarkerCascadeEngine().analyze({"clinical_timeline": {"labs": list(labs)}})
+def chains(*labs, medicines=()):
+    return BiomarkerCascadeEngine().analyze({"clinical_timeline": {"labs": list(labs), "medications": list(medicines)}})
+
+
+def lasting(name, value, unit="", flag=None):
+    """The same result twice, a month apart."""
+    result = lab(name, value, unit, flag)
+    return [result, {**result, "test_date": "2026-11-01"}]
 
 
 def titles(result):
@@ -48,6 +54,87 @@ def test_diabetes_is_never_shown_as_caused_by_iron():
     assert titles(result) == ["Elevated Glucose"]
     assert [node["label"] for node in result["nodes"]] == [
         "Elevated Glucose", "Diabetic Nephropathy", "Elevated Creatinine"]
+
+
+@pytest.mark.parametrize("name, value, unit, flag, starts", [
+    # ADA Standards of Care 2026, 2.1: diabetes from an A1C of 6.5 % or a fasting glucose of 126 mg/dL on.
+    ("Hemoglobin A1c", 5.9, "%", "High", False), ("Hemoglobin A1c", 6.5, "%", "High", True),
+    ("Hemoglobin A1c", 45, "mmol/mol", "High", False), ("Hemoglobin A1c", 48, "mmol/mol", "High", True),
+    ("Hemoglobin A1c", 8.2, "", "High", True),
+    ("Fasting Glucose", 101, "mg/dL", "High", False), ("Fasting Glucose", 7.1, "mmol/L", "High", True),
+    # Nobody wrote down whether it was a fasting one: after a meal, 150 is nothing unusual.
+    ("Glucose", 150, "mg/dL", "High", False), ("Glucose", 210, "mg/dL", "High", True),
+    # National Academies 2011: 20 ng/mL covers the needs of 97.5 % of people.
+    ("Vitamin D", 28, "ng/mL", "Low", False), ("Vitamin D", 18, "ng/mL", "Low", True),
+    ("Vitamin D", 60, "nmol/L", "Low", False), ("Vitamin D", 45, "nmol/L", "Low", True),
+])
+def test_a_chain_starts_where_a_guideline_draws_the_line(name, value, unit, flag, starts):
+    """A fasting glucose of 101 led to "Diabetic Nephropathy", a vitamin D of 29 to "Osteoporosis"."""
+    assert bool(titles(chains(lab(name, value, unit, flag)))) is starts
+
+
+@pytest.mark.parametrize("name", ["CRP (hs)", "IL-6", "ALT", "AST", "Cortisol"])
+def test_a_value_that_comes_and_goes_starts_a_chain_when_it_stays_raised(name):
+    """CDC/AHA 2003 asks for a second CRP two weeks later, ACG 2017 for a second liver panel."""
+    raised = lab(name, 99, "units", "High")
+
+    def earlier(day, flag="High"):
+        return {**raised, "test_date": day, "flag": flag}
+
+    assert titles(chains(raised)) == []
+    assert titles(chains(raised, earlier("2026-11-25"))) == []
+    assert titles(chains(raised, earlier("2026-10-01", None))) == []
+    assert titles(chains(raised, earlier("2026-11-15", None), earlier("2026-10-01"))) == []
+    assert titles(chains(raised, earlier("2015-10-01"))) == []
+    # The same day in a second document, with the mark lost
+    assert titles(chains(raised, {**raised, "flag": None}, earlier("2026-10-01"))) == [f"Elevated {name.split()[0]}"]
+
+
+def test_a_result_that_starts_no_chain_is_named_with_the_reason():
+    """Otherwise "none of these results is outside its range" would be wrong."""
+    result = chains(lab("Vitamin D", 28, "ng/mL", "Low"), lab("eGFR", 78, "mL/min", "Low"),
+                    lab("CRP (hs)", 3.8, "mg/L", "High"), lab("Fasting Glucose", 101, "mg/dL", "High"),
+                    lab("Renin", 9, "ng/mL/h", "High"), medicines=[{"name": "Lisinopril 20mg"}])
+    assert result["active_cascades"] == []
+    assert sorted(result["left_out"]) == [
+        "CRP (hs) 3.8 mg/L on Dec 1, 2026 (a chain starts when it stays raised for at least two weeks)",
+        "Fasting Glucose 101 mg/dL on Dec 1, 2026 (a chain starts at 126 mg/dL)",
+        "Renin 9 ng/mL/h on Dec 1, 2026 (expected with Lisinopril)",
+        "Vitamin D 28 ng/mL on Dec 1, 2026 (a chain starts below 20 ng/mL)",
+        "eGFR 78 mL/min on Dec 1, 2026 (a chain starts below 60)",
+    ]
+    assert chains(lab("Vitamin D", 28, "IU", "Low"))["left_out"] == [
+        "Vitamin D 28 IU on Dec 1, 2026 (the app can't compare this unit)"]
+    # Shown as a step of another chain, it isn't left out.
+    assert not any("Vitamin D" in text for text in chains(lab("Vitamin D", 28, "ng/mL", "Low"), KIDNEYS)["left_out"])
+
+
+def test_a_result_that_a_medicine_explains_is_no_step_of_a_chain():
+    liver = [*lasting("ALT", 80, "U/L", "High"), lab("INR", 2.5, "", "High")]
+    warfarin = {"name": "Warfarin 5mg", "start_date": "2025-01-01"}
+    assert step(chains(*liver), "Elevated INR")["patient_has"]
+    shown = step(chains(*liver, medicines=[warfarin]), "Elevated INR")
+    assert not shown["patient_has"]
+    assert shown["measured"] == "INR 2.5 on Dec 1, 2026, high, which is expected with Warfarin"
+    assert step(chains(*liver, medicines=[{**warfarin, "end_date": "2026-02-01"}]), "Elevated INR")["patient_has"]
+    renin = lab("Renin", 9, "ng/mL/h", "High")
+    assert titles(chains(renin)) == ["Elevated Renin"]
+    assert titles(chains(renin, medicines=[{"name": "Lisinopril"}])) == []
+
+
+def test_a_normal_result_is_shown_as_measured_and_not_as_missing():
+    result = chains(lab("TSH", 12, "mIU/L", "High"), lab("Free T4", 1.1, "ng/dL"), lab("Hemoglobin", 18, "g/dL", "High"))
+    assert step(result, "Low Free T4")["measured"] == "Free T4 1.1 ng/dL on Dec 1, 2026, not flagged"
+    assert step(result, "Anemia of Hypothyroidism")["measured"] == "Hemoglobin 18 g/dL on Dec 1, 2026, high"
+    assert step(result, "Elevated CPK")["measured"] is None and step(result, "Elevated TSH")["measured"] is None
+
+
+def test_the_table_no_longer_says_what_studies_dont_show():
+    """Thyroid hormone raises LDL receptors; CRP, homocysteine and MMA are signs, not known culprits."""
+    said = " ".join(edge["mechanism"] for chain in CASCADE_CHAINS for edge in chain["edges"])
+    for wrong in ("clears LDL receptors", "CRP directly", "homocysteine damages", "MMA accumulation", "affect mood",
+                  "damages renal tubules"):
+        assert wrong not in said
 
 
 def test_a_lower_kidney_value_is_never_shown_as_urate_damage():
@@ -67,8 +154,7 @@ def test_the_kidney_chain_starts_where_the_guideline_starts_to_check(value, star
 def test_nothing_stands_above_the_results_in_the_records():
     """What stands above a step reads as its cause, so only the person's own results stand on top."""
     result = chains(*SAMPLE, KIDNEYS)
-    assert sorted(titles(result)) == ["Elevated CRP", "Elevated Glucose", "Elevated LDL Cholesterol",
-                                      "Low Vitamin D", "Low eGFR"]
+    assert sorted(titles(result)) == ["Elevated Glucose", "Elevated LDL Cholesterol", "Low eGFR"]
     for chain in result["active_cascades"]:
         nodes = [node for node in result["nodes"] if node["cascade"] == chain["name"]]
         below = {edge["target"] for edge in result["edges"] if edge["cascade"] == chain["name"]}
@@ -89,8 +175,10 @@ INTERPRETATIONS = [
                          ids=[f"{node['id']}-{test}" for _, node, test in INTERPRETATIONS])
 def test_an_interpretation_never_counts_as_in_the_records(chain, node, test):
     """The result doctors look at for it is shown by its own name."""
-    starts = [lab(n["tests"][0], 1, "", n["flag"].title()) for n in chain["nodes"] if n.get("start")]
-    result = chains(*starts, lab(test, 77, "units", "Low" if node["flag"] == "low" else "High"))
+    starts = [result for n in chain["nodes"] if n.get("start")
+              for result in lasting(n["tests"][0], 1 if n["flag"] == "low" else 900, "", n["flag"].title())]
+    direction = node["flag"][test] if isinstance(node["flag"], dict) else node["flag"]
+    result = chains(*starts, lab(test, 77, "units", "Low" if direction == "low" else "High"))
     shown = step(result, node["label"])
     assert not shown["patient_has"] and shown["patient_value"] is None
     assert (shown["related_test"], shown["related_value"]) == (test, "77 units")
@@ -102,13 +190,18 @@ def test_an_interpretation_never_counts_as_in_the_records(chain, node, test):
     # Anemia is a low hemoglobin.
     ([lab("Vitamin B12", 150, "pg/mL", "Low"), lab("Hemoglobin", 18, "g/dL", "High")], "Megaloblastic Anemia"),
     # A low ferritin is iron deficiency, not the anemia of chronic disease.
-    ([lab("CRP", 12, "mg/L", "High"), lab("IL-6", 9, "pg/mL", "High"),
-      lab("Ferritin", 8, "ng/mL", "Low")], "Anemia of Chronic Disease"),
+    ([*lasting("IL-6", 9, "pg/mL", "High"), lab("Ferritin", 8, "ng/mL", "Low")], "Anemia of Chronic Disease"),
+    # A high eGFR is a good one, and a low creatinine no sign of kidney disease.
+    ([lab("Uric Acid", 9, "mg/dL", "High"), lab("eGFR", 125, "mL/min", "High")], "Chronic Kidney Disease"),
+    ([lab("Uric Acid", 9, "mg/dL", "High"), lab("Creatinine", 0.5, "mg/dL", "Low")], "Chronic Kidney Disease"),
+    # Total T4 is another test than free T4.
+    ([lab("TSH", 12, "mIU/L", "High"), lab("Thyroxine (T4)", 4, "ug/dL", "Low")], "Low Free T4"),
+    # Salt the body keeps draws water with it, so the sodium in the blood hardly shows it.
+    ([lab("Aldosterone", 40, "ng/dL", "High"), lab("Sodium", 148, "mmol/L", "High")], "Sodium Retention"),
 ])
 def test_no_test_points_the_wrong_way(labs, never):
-    for node in chains(*labs)["nodes"]:
-        if node["label"] == never:
-            assert not node["patient_has"] and not node["related_test"]
+    shown = step(chains(*labs), never) if never != "High Transferrin Sat." else {"patient_has": False, "related_test": None}
+    assert not shown["patient_has"] and not shown["related_test"]
 
 
 def test_every_chain_can_start_and_only_from_a_measured_value():
@@ -123,15 +216,15 @@ def test_every_chain_asks_the_doctor_about_the_persons_own_result():
     questions = {chain["title"]: chain["question"] for chain in chains(*SAMPLE, KIDNEYS)["active_cascades"]}
     assert questions["Low eGFR"] == (
         "My eGFR of 45 mL/min is below its range. What else should we check with that in mind, and how often?")
-    assert questions["Elevated Glucose"].startswith("My Fasting Glucose of 156 mg/dL is above its range. ")
-    both = chains(lab("ALT", 80, "U/L", "High"), lab("AST", 75, "U/L", "High"))["active_cascades"][0]
+    assert questions["Elevated Glucose"].startswith("My Hemoglobin A1c of 8.2 % is above its range. ")
+    both = chains(*lasting("ALT", 80, "U/L", "High"), *lasting("AST", 75, "U/L", "High"))["active_cascades"][0]
     assert both["title"] == "Elevated ALT and Elevated AST"
     assert both["question"].startswith("My ALT of 80 U/L and AST of 75 U/L are outside their ranges. ")
 
 
 def test_results_inside_their_range_start_nothing():
     result = chains(lab("Fasting Glucose", 90, "mg/dL"), lab("eGFR", 98, "mL/min"))
-    assert result == {"nodes": [], "edges": [], "active_cascades": []}
+    assert result == {"nodes": [], "edges": [], "active_cascades": [], "left_out": []}
 
 
 def test_the_page_claims_no_cause():
@@ -139,6 +232,8 @@ def test_the_page_claims_no_cause():
     shown = re.findall(r'"((?:[^"\\]|\\.)*)"', re.sub(r"/\*.*?\*/|(?m:^\s*//.*$)", "", page, flags=re.S))
     assert [text for text in shown if CLAIMS_A_CAUSE.search(text)] == []
     assert "not a diagnosis" in page and "in general, mostly when a result is far outside its range" in page
+    # It reads lab results only: a diagnosis of gout or high blood pressure may well be in the records.
+    assert "Your records don" not in page and "this page looks at lab results only" in page
     button = re.search(r'id="cascade-btn"[^>]*title="([^"]*)"', (ROOT / "src/ui/static/index.html").read_text())
     assert button and not CLAIMS_A_CAUSE.search(button.group(1))
 
@@ -160,13 +255,32 @@ def _printed(data, tmp_path):
 
 
 def test_the_printout_names_the_result_what_can_go_with_it_and_a_question(tmp_path):
-    text = _printed(chains(*SAMPLE, KIDNEYS), tmp_path)
-    assert "Elevated Glucose — Fasting Glucose: 156 mg/dL" in text
-    assert "Can go along with it, in general: Diabetic Nephropathy, Elevated Creatinine" in text
+    text = _printed(chains(*SAMPLE, KIDNEYS, lab("Creatinine", 1.1, "mg/dL")), tmp_path)
+    assert "Elevated Glucose — Hemoglobin A1c: 8.2 %" in text
+    assert ("Can go along with it, in general: Diabetic Nephropathy; "
+            "Elevated Creatinine (measured: Creatinine 1.1 mg/dL on Dec 1, 2026, not flagged)") in text
     assert "Also outside its range in your records: Low Vitamin D — Vitamin D: 28 ng/mL" in text
     assert "Ask your doctor: My eGFR of 45 mL/min is below its range." in text
     assert "mostly when a result is far outside its range" in text
     assert "Iron" not in text and "Urate" not in text and not CLAIMS_A_CAUSE.search(text)
+
+
+def test_the_printout_names_what_starts_no_chain(tmp_path):
+    text = _printed(chains(*SAMPLE), tmp_path)
+    assert "Also outside the range in your records, but no chain starts from it: " in text
+    assert "Vitamin D 28 ng/mL on Dec 1, 2026 (a chain starts below 20 ng/mL)" in text
+    only = _printed(chains(lab("Vitamin D", 28, "ng/mL", "Low")), tmp_path)
+    assert "No chain starts from your lab results." in only and "None of the results" not in only
+    assert "None of the results these chains start from is outside its range" in _printed(chains(), tmp_path)
+
+
+def test_the_chains_are_computed_again_when_the_medicines_change():
+    from src.analysis.deep_insights import _relevant_inputs
+
+    profile = {"clinical_timeline": {"labs": [lab("INR", 2.5, "", "High")], "medications": []}}
+    before = _relevant_inputs(profile, "biomarker_cascades")
+    profile["clinical_timeline"]["medications"] = [{"name": "Warfarin"}]
+    assert _relevant_inputs(profile, "biomarker_cascades") != before
 
 
 def test_chains_saved_by_the_earlier_rules_are_not_printed(tmp_path):

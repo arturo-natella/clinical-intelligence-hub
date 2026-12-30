@@ -79,7 +79,7 @@ def _relevant_inputs(profile_data: dict, insight_type: str) -> dict:
             "flags": analysis.get("flags", []),
         }
     if insight_type == "biomarker_cascades":
-        return {"labs": timeline.get("labs", [])}
+        return {"labs": timeline.get("labs", []), "medications": timeline.get("medications", [])}
     if insight_type == "pgx_collisions":
         return {
             "genetics": timeline.get("genetics", []),

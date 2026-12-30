@@ -1164,9 +1164,9 @@ class ReportBuilder:
 
     @staticmethod
     def _chain_result(node: dict) -> str:
-        """The patient's result for a step of a chain, by the test's own name."""
+        """The patient's result for a step of a chain, by the test's own name, with its day."""
         return (f"{node['patient_test'] or node['related_test']}: "
-                f"{node['patient_value'] or node['related_value']}")
+                f"{node['patient_value'] or node['related_value']}" + (f", {node['date']}" if node.get("date") else ""))
 
     def _add_biomarker_insight(self, snapshot):
         self._doc.add_heading("Biomarker Cascades", level=2)
@@ -1181,8 +1181,10 @@ class ReportBuilder:
             self._doc.add_paragraph("This analysis was not available.")
             return
 
+        left_out = snapshot.data.get("left_out")
         if not cascades:
             self._doc.add_paragraph(
+                "No chain starts from your lab results." if left_out else
                 "None of the results these chains start from is outside its range in your records."
             )
         else:
@@ -1202,9 +1204,10 @@ class ReportBuilder:
                 also = [f"{node['label']} — {self._chain_result(node)}" for node in own if node not in starts]
                 if also:
                     self._doc.add_paragraph("    Also outside its range in your records: " + "; ".join(also))
-                general = [node["label"] for node in steps if not node["patient_has"]]
+                general = [node["label"] + (f" (measured: {node['measured']})" if node.get("measured") else "")
+                           for node in steps if not node["patient_has"]]
                 if general:
-                    self._doc.add_paragraph("    Can go along with it, in general: " + ", ".join(general))
+                    self._doc.add_paragraph("    Can go along with it, in general: " + "; ".join(general))
                 for node in steps:
                     if node["related_test"]:
                         self._doc.add_paragraph(
@@ -1212,6 +1215,9 @@ class ReportBuilder:
                             "That alone doesn't mean that you have it."
                         )
                 self._ask(cascade["question"], indent="    ")
+        if left_out:
+            self._doc.add_paragraph(
+                "Also outside the range in your records, but no chain starts from it: " + "; ".join(left_out) + ".")
         self._add_deep_insight_sources(snapshot)
 
     def _add_pgx_insight(self, snapshot):

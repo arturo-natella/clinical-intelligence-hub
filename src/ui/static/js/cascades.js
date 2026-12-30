@@ -4,7 +4,8 @@
  * What can go along with a lab result outside its range, in general. A chain starts
  * from a result in the patient's records, on top; what can go along with it stands
  * below, joined by arrows. One chain at a time.
- * Red = in the records and outside its range. Gray = general knowledge.
+ * Red = in the records and outside its range. Gray = general knowledge, with the
+ * patient's result where the test was done.
  * Pressing a step shows its value and why doctors look at it.
  */
 
@@ -80,7 +81,10 @@ var BiomarkerCascades = {
         if (!data.active_cascades || data.active_cascades.length === 0) {
             var empty = document.createElement("div");
             empty.className = "cascade-empty";
-            empty.textContent = "None of the results these chains start from is outside its range in your records.";
+            empty.textContent = (data.left_out || []).length
+                ? "No chain starts from your lab results."
+                : "None of the results these chains start from is outside its range in your records.";
+            this._addLeftOut(empty, data);
             content.appendChild(empty);
             overlay.appendChild(content);
             document.body.appendChild(overlay);
@@ -120,6 +124,7 @@ var BiomarkerCascades = {
 
             leftPanel.appendChild(item);
         }
+        this._addLeftOut(leftPanel, data);
 
         content.appendChild(leftPanel);
 
@@ -149,7 +154,7 @@ var BiomarkerCascades = {
 
         var body = document.createElement("div");
         body.className = "cascade-partner-body";
-        body.textContent = "Red: a result in your records that\u2019s outside its range. Gray: what can go along with it, in general, mostly when a result is far outside its range. An arrow doesn\u2019t say that this is what happened to you. It\u2019s a conversation starter for your doctor, not a diagnosis. Your doctor visit printout includes these chains.";
+        body.textContent = "Red: a result in your records that\u2019s outside its range. Gray: what can go along with it, in general, mostly when a result is far outside its range. If you had the test, your result is in the box. An arrow doesn\u2019t say that this is what happened to you. It\u2019s a conversation starter for your doctor, not a diagnosis. Your doctor visit printout includes these chains.";
         partnerNote.appendChild(body);
 
         overlay.appendChild(partnerNote);
@@ -157,6 +162,16 @@ var BiomarkerCascades = {
         document.body.appendChild(overlay);
 
         this._showCascade(data.active_cascades[0].name);
+    },
+
+    /** Results outside their range that no chain starts from, each with the reason. */
+    _addLeftOut: function(parent, data) {
+        if (!(data.left_out || []).length) return;
+        var box = mapPart("div", "cascade-left-out", "Also outside the range in your records, but no chain starts from it:");
+        var list = mapPart("ul", "");
+        data.left_out.forEach(function(text) { list.appendChild(mapPart("li", "", text)); });
+        box.appendChild(list);
+        parent.appendChild(box);
     },
 
     _part: function(name) {
@@ -188,7 +203,8 @@ var BiomarkerCascades = {
             level.forEach(function(d) {
                 var box = boxes[d.id] = mapPart("button",
                     "cascade-step" + (d.patient_has ? " is-present" : ""), d.label);
-                if (self._valueText(d)) box.appendChild(mapPart("span", "cascade-step-value", self._valueText(d)));
+                var value = self._valueText(d) || d.measured;
+                if (value) box.appendChild(mapPart("span", "cascade-step-value", value));
                 box.setAttribute("aria-pressed", "false");
                 box.addEventListener("click", function() {
                     Object.keys(boxes).forEach(function(id) {
@@ -273,7 +289,7 @@ var BiomarkerCascades = {
         if (d.patient_has && d.patient_value) {
             var valEl = document.createElement("span");
             valEl.className = "cascade-detail-value";
-            valEl.textContent = this._valueText(d);
+            valEl.textContent = this._valueText(d) + (d.date ? " (" + d.date + ")" : "");
             header.appendChild(valEl);
         }
 
@@ -326,9 +342,11 @@ var BiomarkerCascades = {
         if (d.patient_has) {
             reassure.textContent = "This result is outside its range in your records. Your doctor visit printout names it, with the question above.";
         } else if (d.related_test) {
-            reassure.textContent = "Doctors look at this result for it: " + this._valueText(d) + ". That alone doesn\u2019t mean that you have it.";
+            reassure.textContent = "Doctors look at this result for it: " + this._valueText(d) + (d.date ? " (" + d.date + ")" : "") + ". That alone doesn\u2019t mean that you have it.";
+        } else if (d.measured) {
+            reassure.textContent = "In your records: " + d.measured + ".";
         } else {
-            reassure.textContent = "Your records don\u2019t show this. Whether it matters for you is a question for your doctor.";
+            reassure.textContent = "None of your lab results is about this, and this page looks at lab results only. Whether it matters for you is a question for your doctor.";
         }
         panel.appendChild(reassure);
     },
