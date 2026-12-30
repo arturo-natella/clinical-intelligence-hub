@@ -264,8 +264,13 @@ def lab_changes(labs: list, since: str, today: Optional[date] = None) -> dict:
 
 
 def _plain(text) -> str:
-    """A name or dose as compared: case and surrounding spaces aside."""
+    """A name as compared: case and surrounding spaces aside."""
     return str(text or "").strip().casefold()
+
+
+def _plain_dose(text) -> str:
+    """A dose as compared: case and every space aside, so "1000mg" is "1000 mg"."""
+    return "".join(str(text or "").split()).casefold()
 
 
 def _listed_once(changes) -> list:
@@ -275,7 +280,7 @@ def _listed_once(changes) -> list:
     """
     copies = {}
     for change in changes:
-        key = (_plain(change["name"]), change["what"], change["day"], _plain(change["dose"]))
+        key = (_plain(change["name"]), change["what"], change["day"], _plain_dose(change["dose"]))
         copies.setdefault(key, []).append(change)
     return [max(group, key=lambda c: (sum(bool(c[field]) for field in
                                           ("dose", "prescriber", "reason", "source")), str(c)))
@@ -285,8 +290,9 @@ def _listed_once(changes) -> list:
 def _dose_changes(changes) -> list:
     """The changes with a dose that stopped the day another began told as one "changed".
 
-    A dose on both sides carried on, so it is no change. With more than one other
-    dose on a side, nothing says which became which, so they stay as recorded.
+    A dose on both sides carried on, so it is no change. A change needs both doses
+    on file. With more than one other dose on a side, nothing says which became
+    which, so they stay as recorded.
     """
     days = {}
     for change in changes:
@@ -294,11 +300,11 @@ def _dose_changes(changes) -> list:
 
     told = []
     for group in days.values():
-        doses = {what: {_plain(c["dose"]) for c in group if c["what"] == what}
+        doses = {what: {_plain_dose(c["dose"]) for c in group if c["what"] == what}
                  for what in ("started", "stopped")}
-        new = [c for c in group if c["what"] == "started" and _plain(c["dose"]) not in doses["stopped"]]
-        old = [c for c in group if c["what"] == "stopped" and _plain(c["dose"]) not in doses["started"]]
-        if len(new) == 1 and len(old) == 1:
+        new = [c for c in group if c["what"] == "started" and _plain_dose(c["dose"]) not in doses["stopped"]]
+        old = [c for c in group if c["what"] == "stopped" and _plain_dose(c["dose"]) not in doses["started"]]
+        if len(new) == 1 and len(old) == 1 and all(_plain_dose(c["dose"]) for c in new + old):
             group = [c for c in group if c is not new[0] and c is not old[0]]
             group.append({**new[0], "what": "changed", "before_dose": old[0]["dose"]})
         told += group
@@ -321,7 +327,7 @@ def medicine_changes(medications: list, since: str, today: Optional[date] = None
         dose = med.get("dosage") or med.get("dose") or None
         status = (med.get("status") or "unknown").lower()
         if status == "active" or (status == "unknown" and not med.get("end_date")):
-            active.append((_plain(name), _plain(dose), med.get("prescriber")))
+            active.append((_plain(name), _plain_dose(dose), med.get("prescriber")))
         for what, field in (("started", "start_date"), ("stopped", "end_date")):
             if (day := _iso_day(med.get(field))) and day <= latest:
                 recorded.append({

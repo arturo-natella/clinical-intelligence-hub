@@ -312,3 +312,16 @@ def test_a_course_renewed_at_the_same_dose_is_not_a_change():
 def test_a_one_day_course_is_not_a_change_of_its_own_dose():
     changes = _both_ways([_med("Prednisone", start_date="2025-10-01", end_date="2025-10-01", dose="5mg")])["changes"]
     assert [c["what"] for c in changes] == ["started", "stopped"]
+
+def test_a_space_in_a_dose_does_not_make_it_another_dose():
+    changes = _both_ways(_courses("1000mg", "1000 mg"))["changes"]
+    assert [c["what"] for c in changes] == ["started", "stopped"]
+    meds = [_med("Metformin", start_date="2025-10-01", dosage=d, status="active") for d in ("1000mg", "1000 mg")]
+    found = _both_ways(meds)
+    assert len(found["changes"]) == 1 and found["active"] == 1
+    assert found["changes"][0]["dose"] in ("1000mg", "1000 mg")
+
+@pytest.mark.parametrize("old, new", [(None, "1000 mg"), ("500 mg", None), (" ", "1000 mg")])
+def test_a_change_needs_both_doses_on_file(old, new):
+    changes = _both_ways(_courses(old, new))["changes"]
+    assert [c["what"] for c in changes] == ["started", "stopped"]
