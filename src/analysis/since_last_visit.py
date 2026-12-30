@@ -261,3 +261,68 @@ def lab_changes(labs: list, since: str, today: Optional[date] = None) -> dict:
     for lines in found.values():
         lines.sort(key=lambda line: line["name"].casefold())
     return found
+
+
+def medicine_changes(medications: list, since: str, today: Optional[date] = None) -> dict:
+    """The medicines started or stopped on or after `since`, newest first, none after today.
+
+    Also how many are active, from how many prescribers, and the newest start or
+    stop on file however old.
+    """
+    latest = (today or date.today()).isoformat()
+    on_file, active = [], []
+    for med in medications or []:
+        name = med.get("name")
+        if not name:
+            continue
+        status = (med.get("status") or "unknown").lower()
+        if status == "active" or (status == "unknown" and not med.get("end_date")):
+            active.append(med)
+        for what, field in (("started", "start_date"), ("stopped", "end_date")):
+            if (day := _iso_day(med.get(field))) and day <= latest:
+                on_file.append({
+                    "name": name, "what": what, "day": day,
+                    "dose": med.get("dosage") or med.get("dose") or None,
+                    "prescriber": med.get("prescriber") or None,
+                    "reason": med.get("reason") or None,
+                    "source": _source(med),
+                })
+    # By name, "started" first, the rest of the record last; then newest day first (a stable sort).
+    on_file.sort(key=lambda c: (c["name"].casefold(), c["what"], str(c)))
+    on_file.sort(key=lambda c: c["day"], reverse=True)
+    newest = {key: on_file[0][key] for key in ("name", "what", "day")} if on_file else None
+    return {"changes": [c for c in on_file if c["day"] >= since], "active": len(active),
+            "prescribers": len({med["prescriber"] for med in active if med.get("prescriber")}),
+            "newest_on_file": newest}
+
+
+# Stored strengths, weakest first; an entry with none of them ranks -1, which reads the last word.
+_STRENGTHS = ("low", "mid", "high")
+_STRENGTH_WORDS = ("mild", "medium", "strong", "not recorded")
+
+
+def symptom_changes(symptoms: list, since: str, today: Optional[date] = None) -> dict:
+    """What the person logged on or after `since`, the most entries first, none after today.
+
+    First and last are by day, never by time within a day: a day is stood for by
+    its strongest entry.
+    """
+    latest = (today or date.today()).isoformat()
+    found, every_day = [], []
+    for symptom in symptoms or []:
+        entries = [
+            (day, _STRENGTHS.index(e["intensity"]) if e.get("intensity") in _STRENGTHS else -1)
+            for e in symptom.get("episodes") or []
+            if (day := _iso_day(e.get("episode_date"))) and day <= latest
+        ]
+        every_day += [day for day, _ in entries]
+        name = symptom.get("symptom_name") or symptom.get("name")
+        recent = [entry for entry in entries if entry[0] >= since]
+        if not name or not recent:
+            continue
+        strongest = dict(sorted(recent))  # day -> its highest rank, days in order
+        by_day = list(strongest.values())
+        found.append({"name": name, "entries": len(recent), "first": _STRENGTH_WORDS[by_day[0]],
+                      "last": _STRENGTH_WORDS[by_day[-1]], "new": min(entries)[0] >= since})
+    found.sort(key=lambda s: (-s["entries"], s["name"].casefold(), str(s)))
+    return {"symptoms": found, "log_begins": min(every_day, default=None)}

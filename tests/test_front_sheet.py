@@ -197,3 +197,75 @@ def test_a_result_that_can_be_measured_stands_for_its_day():
 def test_two_results_without_numbers_give_one_line_in_either_order():
     first, second = _both_orders([], [_lab("Culture", v, "2025-07-01") for v in ("Positive", "Negative")])
     assert first == second and _names(first["no_range"]) == ["Culture"]
+
+def test_the_sample_patient_has_no_medicine_change_since_september():
+    found = slv.medicine_changes(_timeline()["medications"], "2025-09-01")
+    assert found["changes"] == [] and found["active"] == 9 and found["prescribers"] == 4
+    assert found["newest_on_file"] == {"name": "Vitamin D3", "what": "started", "day": "2024-03-01"}
+
+def test_a_start_and_a_stop_since_the_day_are_both_listed():
+    found = slv.medicine_changes(_timeline()["medications"], "2023-05-01")
+    assert [(c["name"], c["what"], c["day"]) for c in found["changes"]][-2:] == [
+        ("Insulin Glargine", "started", "2023-06-01"), ("Glipizide", "stopped", "2023-05-15")]
+    assert found["changes"][-2]["dose"] == "24 units"
+
+def _med(name, **fields):
+    return {"name": name, **fields}
+
+def test_one_medicine_started_and_stopped_since_the_day_is_two_changes():
+    med = _med("Prednisone", start_date=date(2025, 10, 1), end_date="2025-10-01", dosage="5mg",
+               dose="10mg", prescriber="", provenance={"source_file": "rx.pdf", "source_page": 3})
+    changes = slv.medicine_changes([med], "2025-09-01", TODAY)["changes"]
+    assert [c["what"] for c in changes] == ["started", "stopped"]
+    assert changes[0] == {"name": "Prednisone", "what": "started", "day": "2025-10-01", "dose": "5mg",
+                          "prescriber": None, "reason": None, "source": {"file": "rx.pdf", "page": 3}}
+
+def test_a_medicine_change_after_today_is_not_a_change():
+    med = _med("Iron", start_date="2025-10-01", end_date="2026-02-01")
+    found = slv.medicine_changes([med], "2025-09-01", TODAY)
+    assert [c["what"] for c in found["changes"]] == ["started"]
+    assert found["newest_on_file"] == {"name": "Iron", "what": "started", "day": "2025-10-01"}
+
+def test_the_stored_order_of_medicines_does_not_matter():
+    meds = [_med("Zinc", start_date="2025-10-01"), _med("iron", end_date="2025-10-01"),
+            _med("Iron", start_date="2025-10-01", dose="65mg"), _med("Iron", start_date="2025-10-01", dose="30mg")]
+    found = slv.medicine_changes(meds, "2025-09-01", TODAY)
+    assert found == slv.medicine_changes(meds[::-1], "2025-09-01", TODAY)
+    assert [(c["name"].casefold(), c["what"]) for c in found["changes"]] == [
+        ("iron", "started"), ("iron", "started"), ("iron", "stopped"), ("zinc", "started")]
+
+def test_active_medicines_and_their_prescribers_are_counted():
+    meds = [_med("A", status="active", prescriber="Dr. A", end_date="2025-01-01"), _med("B", prescriber="Dr. A"),
+            _med("C", status="unknown", prescriber="Dr. B"), _med("D", status="unknown", end_date="2025-01-01"),
+            _med("E", status="prn", prescriber="Dr. C"), _med("F", status=None)]
+    found = slv.medicine_changes(meds, "2025-09-01", TODAY)
+    assert found["active"] == 4 and found["prescribers"] == 2
+    assert slv.medicine_changes([], "2025-09-01") == {
+        "changes": [], "active": 0, "prescribers": 0, "newest_on_file": None}
+
+def test_symptoms_are_counted_from_the_day_with_their_first_and_last_strength():
+    found = slv.symptom_changes(_timeline()["symptoms"], "2025-09-01")
+    by_name = {s["name"]: s for s in found["symptoms"]}
+    assert by_name["Tingling in feet"] == {"name": "Tingling in feet", "entries": 4, "first": "medium", "last": "strong", "new": False}
+    assert by_name["Numbness in hands"]["new"] is True and by_name["Numbness in hands"]["entries"] == 2
+    assert found["log_begins"] == "2025-08-05"
+    assert found["symptoms"][0]["entries"] >= found["symptoms"][-1]["entries"]
+
+def _symptom(name, *entries):
+    return {"symptom_name": name, "episodes": [{"episode_date": d, "intensity": i} for d, i in entries]}
+
+def test_a_symptom_entry_after_today_or_without_a_day_is_ignored():
+    symptoms = [_symptom("Cough", ("2025-10-01", "low"), ("2026-03-01", "high"), (None, "high")),
+                _symptom("Rash", ("2026-03-01", "high"))]
+    assert slv.symptom_changes(symptoms, "2025-09-01", TODAY) == {
+        "symptoms": [{"name": "Cough", "entries": 1, "first": "mild", "last": "mild", "new": True}],
+        "log_begins": "2025-10-01"}
+
+def test_the_stored_order_of_entries_does_not_matter_and_a_day_counts_its_strongest():
+    symptoms = [_symptom("Rash", ("2025-10-01", "low"), ("2025-10-01", "high"), ("2025-11-01", None)),
+                _symptom("Cough", ("2025-10-01", "mid"), ("2025-10-02", "mid"), ("2025-10-03", "mid"))]
+    reversed_ = [{**s, "episodes": s["episodes"][::-1]} for s in symptoms[::-1]]
+    found = slv.symptom_changes(symptoms, "2025-09-01", TODAY)
+    assert found == slv.symptom_changes(reversed_, "2025-09-01", TODAY)
+    assert [(s["name"], s["first"], s["last"]) for s in found["symptoms"]] == [
+        ("Cough", "medium", "medium"), ("Rash", "strong", "not recorded")]
