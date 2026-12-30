@@ -414,10 +414,10 @@ var OneAxis = (function() {
         nodes.forEach(function(node) {
             var size = node.offsetWidth, left = Math.min(Math.max(node.dataset.at / 100 * width - size / 2, 0), width - size), i = 0;
             while (lines[i] && lines[i].some(function(taken) { return left < taken[1] + 8 && taken[0] < left + size + 8; })) i++;
+            node.style.left = left + "px";  // a hidden one too: left at its first place, it can make the page wider than the window
             node.style.visibility = i < most ? "" : "hidden";
             if (i >= most) return;
             (lines[i] = lines[i] || []).push([left, left + size]);
-            node.style.left = left + "px";
             node.style.top = top + i * height + "px";
         });
         return lines.length;
@@ -528,6 +528,6 @@ var OneAxis = (function() {
         }
     }
 
-    return { load: load, search: function() { if (sheet) render(); }, days: days, matching: matching, nearest: nearest,
+    return { load: load, search: function() { if (sheet) render(); }, days: days, matching: matching, nearest: nearest, pack: pack,
              place: place, rowsOf: rowsOf };
 })();
