@@ -220,6 +220,7 @@ def lab_changes(labs: list, since: str, today: Optional[date] = None) -> dict:
         now = max((lab for lab in dated if _lab_day(lab) == newest), key=_standing)
         if not _measurable(now):
             found["no_range"].append({"name": lab_name(now), "now": _value(now),
+                                      "unit": now.get("unit") or None,
                                       "flagged": is_flagged(lab_flag(now)), "source": _source(now)})
             continue
 
@@ -319,8 +320,8 @@ def medicine_changes(medications: list, since: str, today: Optional[date] = None
     """The medicines started, stopped or changed in dose on or after `since`, newest first,
     none after today.
 
-    Also how many are active, from how many prescribers, and the newest change on
-    file however old.
+    Also how many are active, how many of those name a prescriber, how many
+    prescribers they name, and the newest change on file however old.
     """
     latest = (today or date.today()).isoformat()
     recorded, active = [], []
@@ -348,6 +349,7 @@ def medicine_changes(medications: list, since: str, today: Optional[date] = None
     return {"changes": [c for c in on_file if c["day"] >= since],
             "active": len({(name, dose) for name, dose, _ in active}),
             "prescribers": len({prescriber for _, _, prescriber in active if prescriber}),
+            "with_prescriber": len({(name, dose) for name, dose, prescriber in active if prescriber}),
             "newest_on_file": newest}
 
 
@@ -455,7 +457,11 @@ def _inside_line(lab: dict) -> dict:
 
 
 def _no_range_line(lab: dict) -> dict:
-    text = f"{lab['name']}: {lab['now']['value']} ({_short_day(lab['now']['day'])})."
+    value = lab["now"]["value"]
+    # Only a bare number lacks its unit: any other result text already carries it.
+    if lab["unit"] and plain_number({"value": value}) is not None:
+        value = f"{value} {lab['unit']}"
+    text = f"{lab['name']}: {value} ({_short_day(lab['now']['day'])})."
     if lab["flagged"]:
         text += " Flagged in the record."
     return _line(text, "out" if lab["flagged"] else None, _where(lab["source"]))
@@ -487,6 +493,8 @@ def _medicine_lines(found: dict, day: str) -> list:
     text = _counted(found["active"], "active medicine")
     # With no prescriber named in the records, their number is not known: it is not "0".
     if found["prescribers"]:
+        if found["with_prescriber"] < found["active"]:
+            text += f", {found['with_prescriber']} of them"
         text += f" from {_counted(found['prescribers'], 'prescriber')}"
     text += "."
     if newest := found["newest_on_file"]:
@@ -504,10 +512,14 @@ def _symptom_line(symptom: dict) -> dict:
 
 
 def _not_found_line(missing: dict) -> dict:
+    check = missing["check"]
     if missing["last"]:
-        text = f"{missing['check']} after {day_text(missing['last'])}. {missing['applies']}."
+        text = f"{check} newer than the one on {day_text(missing['last'])}."
+    elif missing["undated"]:
+        text = f"{check} with a day. One is on file with no day given."
     else:
-        text = f"{missing['check']}. None on file. {missing['applies']}."
+        text = f"{check}. None on file."
+    text += f" The records list {missing['applies']}."
     return _line(text, source=missing["source"]["title"])
 
 

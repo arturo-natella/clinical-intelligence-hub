@@ -241,7 +241,7 @@ def test_active_medicines_and_their_prescribers_are_counted():
     found = slv.medicine_changes(meds, "2025-09-01", TODAY)
     assert found["active"] == 4 and found["prescribers"] == 2
     assert slv.medicine_changes([], "2025-09-01") == {
-        "changes": [], "active": 0, "prescribers": 0, "newest_on_file": None}
+        "changes": [], "active": 0, "prescribers": 0, "with_prescriber": 0, "newest_on_file": None}
 
 def test_symptoms_are_counted_from_the_day_with_their_first_and_last_strength():
     found = slv.symptom_changes(_timeline()["symptoms"], "2025-09-01")
@@ -559,8 +559,9 @@ def test_the_lines_read_as_approved():
     assert "No medicine started or stopped since September 1, 2025 in the records uploaded." in text
     assert "9 active medicines from 4 prescribers. Newest change on file: Vitamin D3 started March 1, 2024." in text
     assert "Numbness in hands: 2 entries, mild → medium (new)" in text
-    assert "A vitamin B12 result. None on file. Metformin since April 1, 2019." in text
-    assert "A dilated eye exam after June 20, 2024." in text
+    assert "A vitamin B12 result. None on file. The records list Metformin since April 1, 2019." in text
+    assert ("A dilated eye exam newer than the one on June 20, 2024. "
+            "The records list Non-proliferative Diabetic Retinopathy.") in text
     assert "Four?" not in text and "Three?" in text
 
 
@@ -633,7 +634,7 @@ def test_a_line_moving_toward_is_marked_by_where_it_is_now():
 def test_a_result_with_no_range_says_whether_it_was_flagged():
     text = _built(labs=[_lab("Iron", 40, "2025-10-01", flag="low"), _lab("Zinc", 7, "2025-10-01")])
     assert [(l["text"], l["mark"]) for l in _section(text, "No range printed")["lines"]] == [
-        ("Iron: 40 (Oct 2025). Flagged in the record.", "out"), ("Zinc: 7 (Oct 2025).", None)]
+        ("Iron: 40 mg/dL (Oct 2025). Flagged in the record.", "out"), ("Zinc: 7 mg/dL (Oct 2025).", None)]
 
 
 def test_a_source_names_the_page_only_when_the_record_does():
@@ -700,3 +701,77 @@ def test_a_question_stored_as_a_record_is_asked_by_its_text():
     sheet = VisitPrepGenerator().generate(profile)["front_sheet"]
     assert [line["text"] for line in _section(sheet, "Three things to ask")["lines"]] == ["Why?", "How?"]
     assert sheet["closing"].startswith("For a conversation with your doctor.")
+
+
+_NOT_FOUND = "Looked for and not found in the records uploaded"
+
+
+@pytest.mark.parametrize("labs", [
+    [{"name": "UACR", "value": 12}, {"name": "Iron", "value": 1}],
+    [{"name": "Iron", "value": 1}, {"name": "UACR", "value": 12}],
+])
+def test_an_undated_record_is_not_told_as_none_on_file(labs):
+    assert checks.not_found(_diabetes(*labs), TODAY)[0]["undated"] is True
+    assert _lines(_built(**_diabetes(*labs)), _NOT_FOUND) == [
+        "A urine albumin result with a day. One is on file with no day given. "
+        "The records list Type 2 Diabetes."]
+
+
+@pytest.mark.parametrize("order", [1, -1])
+def test_a_dated_record_is_named_over_an_undated_one(order):
+    labs = [{"name": "UACR", "value": 12}, {"name": "UACR", "value": 9, "test_date": "2020-03-04"}][::order]
+    assert _lines(_built(**_diabetes(*labs)), _NOT_FOUND) == [
+        "A urine albumin result newer than the one on March 4, 2020. The records list Type 2 Diabetes."]
+
+
+def test_a_check_never_on_file_is_not_marked_undated():
+    assert checks.not_found(_diabetes(), TODAY)[0]["undated"] is False
+    assert _lines(_built(**_diabetes()), _NOT_FOUND) == [
+        "A urine albumin result. None on file. The records list Type 2 Diabetes."]
+
+
+@pytest.mark.parametrize("value, unit, told", [
+    (40, "ng/mL", "Iron: 40 ng/mL (Oct 2025)."),
+    (40, None, "Iron: 40 (Oct 2025)."),
+    (40, "", "Iron: 40 (Oct 2025)."),
+    ("<10", "ng/mL", "Iron: <10 ng/mL (Oct 2025)."),
+])
+def test_a_result_with_no_range_shows_its_unit_once(value, unit, told):
+    assert _lines(_built(labs=[_lab("Iron", value, "2025-10-01", unit=unit)]), "No range printed") == [told]
+
+
+@pytest.mark.parametrize("order", [1, -1])
+def test_medicines_with_no_prescriber_named_are_not_counted_to_the_prescribers(order):
+    meds = [_med("A", status="active", prescriber="Dr. A"), _med("B", status="active"),
+            _med("C", status="active", prescriber="Dr. B")][::order]
+    assert slv.medicine_changes(meds, "2025-09-01", TODAY)["with_prescriber"] == 2
+    assert _lines(_built(medications=meds), "Medicines")[-1] == "3 active medicines, 2 of them from 2 prescribers."
+
+
+@pytest.mark.parametrize("order", [1, -1])
+def test_a_medicine_recorded_twice_names_a_prescriber_if_either_record_does(order):
+    meds = [_med("A", status="active", prescriber="Dr. A"), _med("a", status="active")][::order]
+    assert slv.medicine_changes(meds, "2025-09-01", TODAY)["with_prescriber"] == 1
+    assert _lines(_built(medications=meds), "Medicines")[-1] == "1 active medicine from 1 prescriber."
+    meds.append(_med("B", status="active"))
+    assert _lines(_built(medications=meds), "Medicines")[-1] == (
+        "2 active medicines, 1 of them from 1 prescriber.")
+
+
+def test_a_sheet_that_fails_leaves_the_rest_of_visit_prep_and_is_logged(monkeypatch, caplog):
+    from src.analysis import visit_prep
+
+    profile = ui._build_demo_profile()
+    whole = visit_prep.VisitPrepGenerator().generate(profile)
+    assert whole["front_sheet_error"] is False
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("no sheet")
+
+    monkeypatch.setattr(visit_prep, "front_sheet", fail)
+    broken = visit_prep.VisitPrepGenerator().generate(profile)
+    assert broken["front_sheet"] is None and broken["front_sheet_error"] is True
+    changing = {"generated_at", "front_sheet", "front_sheet_error"}
+    assert {k: v for k, v in broken.items() if k not in changing} == {
+        k: v for k, v in whole.items() if k not in changing}
+    assert any(r.name == "CIH-VisitPrep" and r.levelname == "ERROR" and r.exc_info for r in caplog.records)

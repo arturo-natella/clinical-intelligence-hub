@@ -181,5 +181,6 @@ def not_found(timeline: dict, today: date, entries: list = CHECKS) -> list:
             shown = any(day >= since for day in dated)
         if not shown:
             missing.append({"check": entry["check"], "last": max(dated, default=None),
+                            "undated": None in days,
                             "applies": applies, "source": dict(entry["source"])})
     return missing

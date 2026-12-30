@@ -70,10 +70,17 @@ class VisitPrepGenerator:
         sections["narrative"] = self._generate_narrative(sections)
 
         # After the narrative, so what the local model is given stays as it was.
-        sheet = front_sheet(profile_data, since)
-        asked = [self._question_text(q) for q in sections["questions"]]
-        sections["front_sheet"] = {**as_text(sheet, [text for text in asked if text]),
-                                   "start": sheet["start"], "choices": sheet["choices"]}
+        # A sheet that fails is reported as failed, and the rest of the page stands.
+        try:
+            sheet = front_sheet(profile_data, since)
+            asked = [self._question_text(q) for q in sections["questions"]]
+            sections["front_sheet"] = {**as_text(sheet, [text for text in asked if text]),
+                                       "start": sheet["start"], "choices": sheet["choices"]}
+            sections["front_sheet_error"] = False
+        except Exception:
+            logger.exception("Front sheet failed; Visit Prep is returned without it")
+            sections["front_sheet"] = None
+            sections["front_sheet_error"] = True
 
         return sections
 
