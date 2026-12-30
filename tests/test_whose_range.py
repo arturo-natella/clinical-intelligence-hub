@@ -136,11 +136,11 @@ def test_the_labs_page_says_where_a_typical_range_comes_from():
     script = f"""const vm = require("vm"), fs = require("fs"), page = {{document: {{addEventListener() {{}}}}, window: {{}}}};
         vm.createContext(page);
         vm.runInContext(fs.readFileSync({json.dumps(str(STATIC / "app.js"))}, "utf8"), page);
-        console.log(vm.runInContext('JSON.stringify({json.dumps([*labs, {"typical_range": True}])}.map(App._labRange))', page));"""
+        console.log(vm.runInContext('JSON.stringify({json.dumps([*labs, {"typical_range": True}, {"reference_high": 100}, {"reference_low": 60, "unit": "U/L"}])}.map(App._labRange))', page));"""
     answer = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=30)
     assert answer.returncode == 0, answer.stderr[-800:]
     assert json.loads(answer.stdout) == [
-        "4 to 5.6 % (from this app's own table; the range your lab uses can differ)", "4 to 5.6 %", ""]
+        "4 to 5.6 % (from this app's own table; the range your lab uses can differ)", "4 to 5.6 %", "", "up to 100", "60 U/L or more"]
 
 
 def test_no_page_calls_every_range_the_labs():
@@ -388,11 +388,12 @@ def test_an_inr_on_warfarin_is_not_called_outside_a_typical_range():
 
 
 def test_visit_prep_and_the_printout_name_them_too(tmp_path):
-    labs = [read_from_a_page("Potassium", 7.5, "2026-12-01", "mmol/L"), read_from_a_page("Sodium", 140, "2026-12-01", "mmol/L")]
-    (row,) = VisitPrepGenerator()._flagged_labs({"labs": labs, "medications": []})
+    labs = [read_from_a_page("Potassium", 7.5, "2026-12-01", "mmol/L"), read_from_a_page("Sodium", 140, "2026-12-01", "mmol/L"),
+            read_from_a_page("Total Cholesterol", 180, "2026-12-01", "mg/dL", "H")]
+    row, _ = VisitPrepGenerator()._flagged_labs({"labs": labs, "medications": []})
     assert (row["name"], row["flag"]) == ("Potassium", "above a typical range, not marked")
     text = printout(labs, tmp_path)
-    assert "Not Marked in the Records, but Outside a Range" in text and "Flagged Results" not in text
+    assert "Total Cholesterol: 180 mg/dL [H] on 2026-12-01 (Typical range: up to 200 mg/dL)" in text
     assert "Potassium: 7.5 mmol/L on 2026-12-01 (above the typical range, 3.5 to 5 mmol/L)  [lab.pdf, p.1]" in text and TYPICAL in text
 
 

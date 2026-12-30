@@ -23,7 +23,9 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Optional
 
-from src.analysis.flag_questions import TYPICAL, outside_words, own_goal, question_for_flag, unmarked_outside
+from src.analysis.flag_questions import (
+    TYPICAL, outside_words, own_goal, question_for_flag, range_text, unmarked_outside,
+)
 from src.models import (
     AlertSeverity,
     AnalysisResults,
@@ -421,7 +423,7 @@ class ReportBuilder:
                 p = self._doc.add_paragraph()
                 p.add_run(f"{flagged.name}: ").bold = True
                 p.add_run(f"{lab_result_text(flagged)} [{lab_flag(flagged)}] on {self._lab_date(flagged)}")
-                reference = self._reference_range(flagged)
+                reference = range_text(flagged.model_dump(mode="json"))
                 if reference:
                     whose = "Typical range" if is_typical_range(flagged.model_dump()) else "Reference"
                     typical = typical or whose == "Typical range"
@@ -453,7 +455,7 @@ class ReportBuilder:
                 whose = "the typical" if is_typical_range(results[0]) else "its reference"
                 p = self._doc.add_paragraph()
                 p.add_run(f"{lab.name}: ").bold = True
-                p.add_run(f"{lab_result_text(lab)} on {self._lab_date(lab)} ({side} {whose} range, {self._reference_range(lab)})"
+                p.add_run(f"{lab_result_text(lab)} on {self._lab_date(lab)} ({side} {whose} range, {range_text(results[0])})"
                           f"  [{self._format_provenance(lab.provenance)}]")
             if any(is_typical_range(results[0]) for results, _ in unmarked):
                 self._doc.add_paragraph(TYPICAL)
@@ -555,20 +557,6 @@ class ReportBuilder:
     @staticmethod
     def _lab_date(lab) -> str:
         return str(lab.test_date) if lab.test_date else "date not recorded"
-
-    @staticmethod
-    def _reference_range(lab) -> str:
-        """The range as the Labs page writes it: '0 to 65 U/L', '>= 40', '<= 200'."""
-        low, high = lab.reference_low, lab.reference_high
-        if low is None and high is None:
-            return ""
-        if low is not None and high is not None:
-            text = f"{number_text(low)} to {number_text(high)}"
-        elif low is not None:
-            text = f">= {number_text(low)}"
-        else:
-            text = f"<= {number_text(high)}"
-        return f"{text} {lab.unit}" if lab.unit else text
 
     @staticmethod
     def _lab_trend(resulted) -> str:

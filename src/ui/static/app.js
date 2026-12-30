@@ -2246,16 +2246,9 @@ var App = {
 
     _formatLabReferenceRange: function(low, high, unit) {
         if (low == null && high == null) return "";
-        var range = "";
-        if (low != null && high != null) {
-            range = low + " to " + high;
-        } else if (low != null) {
-            range = ">= " + low;
-        } else {
-            range = "<= " + high;
-        }
-        if (unit) range += " " + unit;
-        return range;
+        unit = unit ? " " + unit : "";
+        if (low == null) return "up to " + high + unit;
+        return low + (high == null ? unit + " or more" : " to " + high + unit);
     },
 
     _compactLabParts: function(parts) {

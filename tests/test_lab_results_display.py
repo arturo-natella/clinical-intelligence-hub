@@ -525,6 +525,7 @@ def test_report_flagged_results_state_the_flagged_value_and_the_latest(tmp_path,
         "    Most recent result: Nonreactive [Not flagged] on 2000-03-04",
         "GGT: 140 U/L [High] on 2000-01-02 (Typical range: 0 to 65 U/L)  [synthetic-results.pdf, p.1]",
         "A typical range comes from this app's own table. The range your lab uses can differ.",
+        "Ask your doctor: Which of these results need a closer look, and what could be behind them?",
     ]
 
 
@@ -556,6 +557,7 @@ def test_report_trend_compares_only_dated_numbers_in_one_unit(tmp_path, monkeypa
         "    Most recent result: 100 mmol/L [Not flagged] on 2000-03-04",
         "    Trend: ↘ Lower than the earliest dated result: 110 mmol/L on 2000-01-02"
         " → 100 mmol/L on 2000-03-04",
+        "Ask your doctor: Which of these results need a closer look, and what could be behind them?",
     ]
 
 
@@ -973,7 +975,7 @@ def test_report_reads_normal_and_placeholder_flags_as_not_flagged(tmp_path, monk
         lab("Potassium", value=6.1, unit="mmol/L", flag="High"),
     ]})
     section = _section(paragraphs, "Flagged Results", "All Lab Results")
-    assert [line.split(":")[0] for line in section] == ["Potassium"]
+    assert [line.split(":")[0] for line in section] == ["Potassium", "Ask your doctor"]
     assert any("Lab Results on File: 4 (plus 1 test listed without a result)" in p
                for p in paragraphs)
 
