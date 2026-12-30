@@ -325,7 +325,17 @@ def test_every_sudden_illness_of_the_list_says_so():
     from src.analysis.snowball_engine import RIGHT_AWAY
     assert set(RIGHT_AWAY) <= set(CONDITION_DB)
     now = {cond_id for cond_id, words in RIGHT_AWAY.items() if "Call 911." in words}
-    assert now == {"stroke", "coronary_artery_disease", "pulmonary_embolism", "aortic_dissection", "sepsis", "meningitis"}
+    assert now == {"stroke", "coronary_artery_disease", "pulmonary_embolism", "aortic_dissection", "sepsis", "meningitis",
+                   "epilepsy", "guillain_barre", "ttp", "hemolytic_uremic_syndrome"}
+
+
+def test_what_cant_wait_stands_first():
+    """The printout names ten conditions: a stroke behind ten others would lose its line on paper."""
+    timeline = {**SLEEP, "symptoms": [*SLEEP["symptoms"], *STROKE]}
+    data, _ = deep_insights.compute_deep_insight({"clinical_timeline": timeline}, "snowball", force=True)
+    first, second = data["ranked_conditions"][:2]
+    assert (first["id"], second["id"]) == ("stroke", "sleep_apnea")
+    assert first["found_count"] < second["found_count"]
 
 
 def test_the_page_shows_it_in_the_list_and_beside_the_question():

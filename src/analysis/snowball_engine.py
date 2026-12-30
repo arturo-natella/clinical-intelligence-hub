@@ -1408,15 +1408,20 @@ EVERYDAY = {meaning(finding) for finding in (
 )}
 
 # Conditions whose findings can be an emergency: "ask at your next visit" would be the wrong advice.
-# CDC on stroke, heart attack, sepsis and meningitis, MedlinePlus on pulmonary embolism and aortic
-# dissection: 911. NHLBI on deep vein thrombosis, NHS on giant cell arteritis: a doctor at once. SAMHSA: 988.
+# 911 or the emergency room: CDC on stroke, heart attack, a first seizure, sepsis and hemolytic uremic
+# syndrome; MedlinePlus on lung clots, aortic dissection, meningitis and Guillain-Barre; Cleveland Clinic on
+# TTP. A doctor at once: NHLBI on leg clots; NIDDK on pancreatitis and gallbladder attacks; MedlinePlus on
+# endocarditis, pericarditis, diverticulitis, pneumonia, heart failure, atrial fibrillation, bleeding ulcers,
+# asthma and myasthenia gravis; RNIB on giant cell arteritis. SAMHSA: 988.
 _NEW = "If any of this is new or came on suddenly, don't wait for an appointment. "
 RIGHT_AWAY = {
     **dict.fromkeys(("stroke", "coronary_artery_disease", "pulmonary_embolism", "aortic_dissection", "sepsis",
-                     "meningitis"), _NEW + "Call 911."),
-    **dict.fromkeys(("deep_vein_thrombosis", "giant_cell_arteritis", "guillain_barre", "ttp", "epilepsy",
-                     "hemolytic_uremic_syndrome", "endocarditis", "pericarditis", "pancreatitis", "cholecystitis",
-                     "diverticulitis", "pneumonia"), _NEW + "Call a doctor the same day, or 911 if it is severe."),
+                     "meningitis", "epilepsy", "guillain_barre", "ttp", "hemolytic_uremic_syndrome"),
+                    _NEW + "Call 911."),
+    **dict.fromkeys(("deep_vein_thrombosis", "giant_cell_arteritis", "endocarditis", "pericarditis", "pancreatitis",
+                     "cholecystitis", "diverticulitis", "pneumonia", "congestive_heart_failure",
+                     "atrial_fibrillation", "peptic_ulcer", "asthma", "myasthenia_gravis"),
+                    _NEW + "Call a doctor the same day, or 911 if it is severe."),
     **dict.fromkeys(("depression", "bipolar_disorder"),
                     "If you think about harming yourself, call or text 988 now, at any hour."),
 }
@@ -1589,7 +1594,7 @@ class SnowballEngine:
             scored.update(self._discover_conditions(corpus, scored))
 
         ranked = sorted(scored.values(), key=lambda result: (
-            not result["worth_asking"], -result["found_count"],
+            not result["worth_asking"], not result.get("right_away"), -result["found_count"],
             -result["found_count"] / max(result["signs_count"], 1), -result["confidence"], result["label"]))
         return {
             **self._build_graph(ranked), "ranked_conditions": ranked, "left_out": left_out,

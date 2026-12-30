@@ -344,7 +344,7 @@ class AnomalyInvestigator:
         # Build correlation summary
         correlation_summary = self._build_correlation_summary(
             anomaly_info, window_days, medical_records, medication_changes, symptom_reports,
-            *self._taken_then(timeline, anom_date, test_name)
+            *self._taken_then(timeline, window_start, anom_date, test_name)
         )
 
         return {
@@ -464,7 +464,7 @@ class AnomalyInvestigator:
         self, timeline: dict, window_start: date, window_end: date
     ) -> list:
         """Every start, stop and change of dose within the window, in the words of the app's chart."""
-        from src.report.one_axis import _day, _key, _medicines
+        from src.report.one_axis import _day, _key
 
         def source(names, day):
             """The page that gives this day for this medicine."""
@@ -475,11 +475,32 @@ class AnomalyInvestigator:
                     return {key: found[key] for key in ("source_file", "source_page") if found.get(key)}
             return {}
 
-        found, _, _ = _medicines(timeline, window_end)
+        found, loose = self._medicines_now(timeline, window_end)
+        changes = [(med, day, text) for med in found for day, text, _ in med["changes"]]
+        changes += [(med, day, f"{med['name']} stopped") for med in loose for day in self._stops(timeline, med)]
         return sorted(({"date": day.isoformat(), "medication": med["name"], "detail": text,
                         "provenance": source(med["known_as"], day)}
-                       for med in found for day, text, _ in med["changes"] if window_start <= day <= window_end),
+                       for med, day, text in changes if window_start <= day <= window_end),
                       key=lambda change: change["date"])
+
+    @staticmethod
+    def _medicines_now(timeline: dict, day: date) -> tuple:
+        """The medicines with and without a date, as the records know them today.
+
+        As of the day of an old result, one that began later would count as one without a date.
+        """
+        from src.report.one_axis import _medicines
+
+        dated, _, loose = _medicines(timeline, max(day, date.today()))
+        return dated, loose
+
+    @staticmethod
+    def _stops(timeline: dict, med: dict) -> list:
+        """The days on which a medicine was stopped whose start isn't in the records."""
+        from src.report.one_axis import _day, _key
+
+        return [day for row in timeline.get("medications") or []
+                if med["known_as"] & {_key(row.get("name")), _key(row.get("generic_name"))} and (day := _day(row.get("end_date")))]
 
     def _gather_symptom_reports(
         self, timeline: dict, window_start: date, window_end: date
@@ -506,15 +527,15 @@ class AnomalyInvestigator:
         reports.sort(key=lambda r: r["date"])
         return reports
 
-    @staticmethod
-    def _taken_then(timeline: dict, day: date, test_name: str) -> tuple:
-        """Of the medicines the app's list names for this test: those taken on that day, and those without any day."""
-        from src.report.one_axis import _acts_on, _medicines
+    def _taken_then(self, timeline: dict, window_start: date, day: date, test_name: str) -> tuple:
+        """Of the medicines the app's list names for this test: those taken on that day, and those that may have been."""
+        from src.report.one_axis import _acts_on
 
-        dated, _, loose = _medicines(timeline, day)
+        dated, loose = self._medicines_now(timeline, day)
         return ([med["name"] for med in dated if _acts_on(med, test_name)
                  and any(start <= day and (end is None or day <= end) for start, end, _ in med["periods"])],
-                [med["name"] for med in loose if _acts_on(med, test_name)])
+                [med["name"] for med in loose if _acts_on(med, test_name)
+                 and max(self._stops(timeline, med), default=day) >= window_start])
 
     @staticmethod
     def _build_correlation_summary(anomaly_info: dict, window_days: int, medical_records: list, medication_changes: list,
@@ -536,7 +557,7 @@ class AnomalyInvestigator:
         about = f"Your {test}{value} on {day} lies away from the line through your results. In the {window_days} days before, "
         noticed = f"I noticed that my {test}{value} ({day}) is away from my other results"
         also = (f" You were taking {_listing(taken)} then, which the app's list names for this test." if taken else "") + (
-            f" When {_listing(undated)} {'was' if len(undated) == 1 else 'were'} started or changed isn't in your records."
+            f" When {_listing(undated)} {'was' if len(undated) == 1 else 'were'} started isn't in your records."
             if undated else "")
         if not counts:
             return {

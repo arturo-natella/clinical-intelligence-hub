@@ -114,7 +114,7 @@ var SnowballDx = {
             });
     },
 
-    /** The conditions worth asking about, the ones with the most findings first. */
+    /** The conditions worth asking about: first what can't wait, then the ones with the most findings. */
     _shown: function(data) {
         return data.ranked_conditions.filter(function(c) { return c.worth_asking; });
     },

@@ -217,7 +217,7 @@ def test_what_came_before_a_result_is_told_in_the_same_words():
     assert summary["discuss_because"] == (
         "Your HbA1c of 8.5 % on Jun 10, 2025 lies away from the line through your results. In the 90 days before, the app "
         "finds 1 change of medicine. That it came first doesn't mean that it is the reason. You were taking Metformin then, "
-        "which the app's list names for this test. When Glipizide was started or changed isn't in your records.")
+        "which the app's list names for this test. When Glipizide was started isn't in your records.")
     assert summary["how_to_bring_up"] == (
         "I noticed that my HbA1c of 8.5 % (Jun 10, 2025) is away from my other results. "
         "Could anything in the 90 days before have to do with it?")
@@ -263,7 +263,23 @@ def test_a_medicine_that_was_being_taken_is_named_though_it_began_earlier():
 
 def test_a_medicine_without_a_day_is_not_passed_over():
     summary = before_a_high_sugar(medications=[{"name": "Prednisone", "dosage": "40 mg"}])["correlation_summary"]
-    assert "When Prednisone was started or changed isn't in your records." in summary["discuss_because"]
+    assert "When Prednisone was started isn't in your records." in summary["discuss_because"]
+
+
+@pytest.mark.parametrize("dates, says, changes", [
+    # Begun after the result: the records do say when
+    ({"start_date": "2025-12-05"}, False, []),
+    ({"start_date": "2025-12-05", "end_date": "2025-12-12"}, False, []),
+    # Stopped long before it
+    ({"end_date": "2020-03-01", "status": "discontinued"}, False, []),
+    # Stopped in the days before it
+    ({"end_date": "2025-11-28", "status": "discontinued"}, True, [("2025-11-28", "Prednisone stopped")]),
+    ({"status": "discontinued"}, True, []),
+])
+def test_only_a_medicine_without_a_day_is_called_that(dates, says, changes):
+    found = before_a_high_sugar(medications=[{"name": "Prednisone", "dosage": "40 mg", **dates}])
+    assert ("When Prednisone was started isn't in your records." in found["correlation_summary"]["discuss_because"]) is says
+    assert [(change["date"], change["detail"]) for change in found["events_by_source"]["medication_changes"]] == changes
 
 
 @pytest.mark.parametrize("test, days", [

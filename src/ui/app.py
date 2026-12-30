@@ -1617,9 +1617,6 @@ def _build_demo_profile():
                 {"question": "Should I be using a continuous glucose monitor (CGM) given my insulin therapy?",
                  "context": "Currently on basal insulin with suboptimal control. CGM may help optimize dosing and catch hypoglycemia.",
                  "priority": "moderate"},
-                {"question": "Should gabapentin dose be adjusted given my declining kidney function?",
-                 "context": "Gabapentin is renally cleared. eGFR 78 is still above the 60 threshold for dose adjustment, but trending down.",
-                 "priority": "low"},
             ],
         },
     }
