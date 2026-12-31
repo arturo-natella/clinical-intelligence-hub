@@ -493,16 +493,30 @@ def static_files(filename):
 
 # ── Vault / Session ───────────────────────────────────────────
 
+def _without_range_sources(timeline):
+    """The timeline without what its labs say about whose range they carry.
+
+    Copies of the sample saved before 2026-12-30 do not say it.
+    """
+    labs = timeline.get("labs") if isinstance(timeline, dict) else None
+    if not isinstance(labs, list):
+        return timeline
+    return {**timeline, "labs": [
+        {key: value for key, value in lab.items() if key != "reference_range_source"}
+        if isinstance(lab, dict) else lab for lab in labs]}
+
+
 def _matches_builtin_demo_profile(profile: dict | None) -> bool:
     """Identify only the exact sample patient: as an older release saved it, or as it opens today."""
     if not isinstance(profile, dict):
         return False
 
     # Its days move on with the years, so a copy opened in an earlier year counts too.
+    timeline = _without_range_sources(profile.get("clinical_timeline"))
     opened = [_sample_to_open(date(year, 12, 31)) for year in range(2025, date.today().year + 1)]
     return any(
         profile.get("demographics") == sample.get("demographics")
-        and profile.get("clinical_timeline") == sample.get("clinical_timeline")
+        and timeline == _without_range_sources(sample.get("clinical_timeline"))
         for sample in (_build_demo_profile(), *opened)
     )
 
@@ -1152,6 +1166,8 @@ def _sample_to_open(today: date | None = None) -> dict:
             for item in sample[part][field]:
                 for old, new in names.items():
                     item[new] = item[old]
+    for lab in sample["clinical_timeline"]["labs"]:
+        lab["reference_range_source"] = "record"  # its invented lab reports print their ranges
     medicines = []
     for med in sample["clinical_timeline"]["medications"]:
         for dose, until in _SAMPLE_EARLIER_DOSES.get(med["name"], []):

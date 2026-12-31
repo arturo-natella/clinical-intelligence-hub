@@ -182,8 +182,10 @@ here. The owner approved the design above and has not reviewed these.
   each with the measured values and the record's flag: "HbA1c: 7.8 → 8.2 %, flagged in the
   record." Under it: "The range stored with each of these is the same as the app's own table, so
   the app cannot tell if the record printed it."
-- Eight of the sample patient's eighteen tests are in that section. Recording where a range came
-  from when a record is read would end this; it is not built.
+- Eight of the sample patient's eighteen tests were in that section. Since 2026-12-30 a result
+  says whose range it carries (`2026-12-30-where-a-range-came-from-design.md`): one the record
+  printed is always compared, and one the app filled in has a section of its own. The section
+  above is left for records saved before that. The opened sample has none of either.
 
 **Lab lines**
 

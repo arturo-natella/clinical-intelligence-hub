@@ -82,7 +82,7 @@ class GeminiFallback:
             )
 
             result = json.loads(response.text)
-            return self._parse_results(result, source_file)
+            return self._parse_results(result, source_file, redacted_text)
 
         except json.JSONDecodeError as e:
             logger.warning(
@@ -105,10 +105,17 @@ class GeminiFallback:
             return []
         if chunk_chars <= 0:
             raise ValueError("chunk_chars must be positive")
-        return [
-            redacted_text[start:start + chunk_chars]
-            for start in range(0, len(redacted_text), chunk_chars)
-        ]
+        chunks = []
+        while redacted_text:
+            end = chunk_chars
+            if end < len(redacted_text):
+                # At a line's end or a space, so no number is cut in two.
+                window = max(0, end - 200)
+                end = (redacted_text.rfind("\n", window, end) + 1
+                       or redacted_text.rfind(" ", window, end) + 1 or end)
+            chunks.append(redacted_text[:end])
+            redacted_text = redacted_text[end:]
+        return chunks
 
     def analyze_complex_document(self, redacted_text: str,
                                  source_file: str) -> Optional[str]:
@@ -197,7 +204,7 @@ entities from this PII-redacted medical document into strict JSON.
 
 Extract these categories:
 1. **medications** — name, generic_name, dosage, frequency, route, status (active/discontinued/prn), reason, start_date, end_date (YYYY-MM-DD, or YYYY-MM or YYYY when the text gives no more)
-2. **labs** — name, loinc_code (only when explicitly present), value (numeric), value_text (non-numeric), unit, flag (High/Low/Normal/Critical), test_date (YYYY-MM-DD)
+2. **labs** — name, loinc_code (only when explicitly present), value (numeric), value_text (non-numeric), unit, reference_low (numeric), reference_high (numeric), flag (High/Low/Normal/Critical), test_date (YYYY-MM-DD)
 3. **diagnoses** — name, date_diagnosed (YYYY-MM-DD), status (Active/Resolved/Chronic/Ruled out)
 4. **procedures** — name, procedure_date (YYYY-MM-DD), outcome
 5. **allergies** — allergen, reaction, severity (Mild/Moderate/Severe/Life-threatening)
@@ -206,6 +213,7 @@ Extract these categories:
 
 Rules:
 - Classify by the clinical item, not the source section heading: a single laboratory test on a specimen (blood, urine, stool, or a swab), including one done at the point of care such as urine glucose, urine protein, or rapid strep, belongs in labs even if listed under Procedures. If the record gives only a status for such a test (ordered, declined, cancelled, completed, due), keep it under procedures with that status as the outcome. Panels such as urinalysis, CBC, or a metabolic or lipid panel stay in procedures; their component tests with results go in labs. Keep specimen collection, injections, and other interventions in procedures.
+- For each lab, take reference_low and reference_high only from a reference range printed beside that result. When none is printed, still extract the lab and leave both fields null. Never fill them from general medical knowledge or typical ranges.
 - Extract EVERY clinical entity, no matter how minor
 - Conditions listed under a "Pertinent Negatives" heading, or explicitly negated ("denies", "no history of", "negative for", "ruled out"), are conditions the patient does NOT have — set their status to "Ruled out", never "Active"
 - Use null for fields you cannot determine
@@ -220,7 +228,7 @@ Output strictly valid JSON with the 7 keys above."""
 
     # ── Result Parsing ──────────────────────────────────────
 
-    def _parse_results(self, result: dict, source_file: str) -> dict:
+    def _parse_results(self, result: dict, source_file: str, text: str = None) -> dict:
         """Parse Gemini JSON output into Pydantic models."""
         from src.extraction.text_extractor import TextExtractor
 
@@ -232,7 +240,7 @@ Output strictly valid JSON with the 7 keys above."""
         }
 
         # Override provenance to show Gemini as source
-        extractor._merge_results(results, result, source_file, None)
+        extractor._merge_results(results, result, source_file, None, text)
 
         # Fix provenance to indicate Gemini model
         for category in results.values():

@@ -148,6 +148,7 @@ class LabResult(BaseModel):
     unit: Optional[str] = None
     reference_low: Optional[float] = None
     reference_high: Optional[float] = None
+    reference_range_source: Optional[str] = None  # "record" printed it, "app" filled it in, None: not known
     flag: Optional[str] = None              # "High", "Low", "Critical", "Normal"
     test_date: Optional[date] = None
     ordering_provider: Optional[str] = None

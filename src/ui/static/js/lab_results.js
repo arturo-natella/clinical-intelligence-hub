@@ -215,11 +215,18 @@ var LabResults = {
         return !!key && LabResults._NOT_FLAGGED.indexOf(key) === -1;
     },
 
-    // A test reported as a number: it has a range, or a unit other than a count per field.
+    // What a microscope counts, where "None" is an answer. Kept the same in record_categories.py.
+    _COUNTED: new RegExp("\\b(?:cells?|casts?|crystals?|bacteria|yeasts?|mucus|epithelial|rbcs?|wbcs?|" +
+        "erythrocytes?|leukocytes?|trichomonas|parasites?|ova|sperm\\w*)\\b", "i"),
+
+    // A test reported as a number: its unit is no count per field, or without a unit it has a
+    // range and isn't counted from zero under a microscope. "Crystals None 0-1" is a finding,
+    // "LDL None <100" and "INR None 0.8-1.1" are blanks.
     _measured: function(lab) {
-        if (lab.reference_low != null || lab.reference_high != null) return true;
         var unit = LabResults._text(lab.unit).toLowerCase();
-        return !!unit && !/hpf|lpf|field/.test(unit);
+        if (unit) return !/hpf|lpf|field/.test(unit);
+        if (lab.reference_low == null && lab.reference_high == null) return false;
+        return !!lab.reference_low || !LabResults._COUNTED.test(LabResults._text(lab.name || lab.test_name));
     },
 
     // The result text, or "" for a blank written as text: "null", "-", or

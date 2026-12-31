@@ -416,12 +416,22 @@ def flag_direction(lab) -> str:
     return ""
 
 
+# What a microscope counts, where "None" is an answer. Kept the same in lab_results.js.
+_COUNTED = re.compile(r"\b(?:cells?|casts?|crystals?|bacteria|yeasts?|mucus|epithelial|rbcs?|wbcs?|"
+                      r"erythrocytes?|leukocytes?|trichomonas|parasites?|ova|sperm\w*)\b", re.I)
+
+
 def _measured(lab) -> bool:
-    """A test reported as a number: it has a range, or a unit other than a count per field."""
-    if _field(lab, "reference_low") is not None or _field(lab, "reference_high") is not None:
-        return True
+    """A test reported as a number: its unit is no count per field, or without a unit it has a
+    range and isn't counted from zero under a microscope. "Crystals None 0-1" is a finding,
+    "LDL None <100" and "INR None 0.8-1.1" are blanks, which must not hide an older result."""
     unit = _text(_field(lab, "unit")).lower()
-    return bool(unit) and not re.search(r"hpf|lpf|field", unit)
+    if unit:
+        return not re.search(r"hpf|lpf|field", unit)
+    low, high = _field(lab, "reference_low"), _field(lab, "reference_high")
+    if low is None and high is None:
+        return False
+    return bool(low) or not _COUNTED.search(_text(_field(lab, "name") or _field(lab, "test_name")))
 
 
 def _own_text(lab) -> str:

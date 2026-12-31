@@ -1733,6 +1733,7 @@ var App = {
             date: true,
             reference_low: true,
             reference_high: true,
+            reference_range_source: true,
             typical_range: true,
             outside: true,
             newest: true,

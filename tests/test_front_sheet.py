@@ -834,6 +834,7 @@ def _headings(text):
 
 
 _OWN = "Not compared: the range on file may be the app's own"
+_APPS = "Not compared: the range on file is the app's own"
 
 
 def test_a_range_the_app_filled_in_on_opening_is_not_told_as_the_records(monkeypatch, tmp_path):
@@ -844,10 +845,10 @@ def test_a_range_the_app_filled_in_on_opening_is_not_told_as_the_records(monkeyp
         _lab("Zonulin", 60, "2025-10-01", 0, 50, unit="ng/mL")]}})
     assert profile["clinical_timeline"]["labs"][0]["reference_high"] == 100, "the load step fills the range in"
     text = _built(labs=profile["clinical_timeline"]["labs"])
-    assert _section(text, _OWN) == {
-        "heading": _OWN, "lines": [{"text": "Glucose: 105 mg/dL.", "mark": None, "source": None}],
-        "note": "The range stored with each of these is the same as the app's own table, "
-                "so the app cannot tell if the record printed it.", "urgent": False}
+    assert _section(text, _APPS) == {
+        "heading": _APPS, "lines": [{"text": "Glucose: 105 mg/dL.", "mark": None, "source": None}],
+        "note": "The app filled these ranges in from its own table, so nothing is measured against them.",
+        "urgent": False}
     assert _LISTED not in _headings(text)
     assert _lines(text, _AWAY) == ["Potassium: 5.4, range 3.5 to 5.1 mEq/L, first result on file.",
                                    "Zonulin: 60, range 0 to 50 ng/mL, first result on file."]
@@ -856,7 +857,10 @@ def test_a_range_the_app_filled_in_on_opening_is_not_told_as_the_records(monkeyp
 @pytest.mark.parametrize("low, high", [(70, 100), (70.0, 100.0), ("70", "100")])
 def test_the_apps_range_is_recognized_however_it_is_stored(low, high):
     lab = _lab("Glucose", 105, "2025-10-01", low, high)
-    assert _lines(_built(labs=[lab]), _OWN) == ["Glucose: 105 mg/dL."]
+    assert _section(_built(labs=[lab]), _OWN) == {
+        "heading": _OWN, "lines": [{"text": "Glucose: 105 mg/dL.", "mark": None, "source": None}],
+        "note": "The range stored with each of these is the same as the app's own table, "
+                "so the app cannot tell if the record printed it.", "urgent": False}
     # By its code when it has one, whatever its name.
     coded = {**lab, "name": "GLU", "loinc_code": "2345-7"}
     assert _lines(_built(labs=[coded]), _OWN) == ["GLU: 105 mg/dL."]
@@ -1846,6 +1850,66 @@ def test_the_show_button_is_as_large_as_the_date_box():
     styles = Path("src/ui/static/styles.css").read_text()
     rule = re.search(r"\.visit-prep-since-row \.btn \{(.*?)\}", styles, re.S)[1]
     assert "font-size: 16px" in rule and "min-height: 48px" in rule
+
+
+# Whose range it is, when the stored result says so
+
+
+def _from(source, *args, **kwargs):
+    return {**_lab(*args, **kwargs), "reference_range_source": source}
+
+
+def test_a_range_the_record_printed_is_compared_even_when_it_equals_the_apps():
+    text = _built(labs=[_from("record", "Glucose", 90, "2025-06-01", 70, 100),
+                        _from("record", "Glucose", 105, "2025-10-01", 70, 100)])
+    assert _lines(text, _AWAY) == ["Glucose: 90 → 105, range 70 to 100 mg/dL."]
+    assert _OWN not in _headings(text) and _APPS not in _headings(text)
+
+
+@pytest.mark.parametrize("low, high", [(70, 100), (60, 110)])  # (60, 110): from an older table
+def test_a_range_the_app_filled_in_is_never_told_as_the_records(low, high):
+    text = _built(labs=[_from("app", "Glucose", 90, "2025-06-01", low, high),
+                        _from("app", "Glucose", 105, "2025-10-01", low, high, flag="H")])
+    assert _section(text, _APPS) == {
+        "heading": _APPS,
+        "lines": [{"text": "Glucose: 90 → 105 mg/dL, flagged in the record.", "mark": None, "source": None}],
+        "note": "The app filled these ranges in from its own table, so nothing is measured against them.",
+        "urgent": False}
+    assert _OWN not in _headings(text) and _AWAY not in _headings(text)
+    assert f"{low} to {high}" not in _all_text(text)
+
+
+def test_what_is_known_and_what_is_not_are_listed_apart():
+    text = _built(labs=[_from("app", "Glucose", 105, "2025-10-01", 70, 100),
+                        _lab("Potassium", 4.1, "2025-10-01", 3.5, 5.0, unit="mEq/L")])
+    assert _lines(text, _APPS) == ["Glucose: 105 mg/dL."]
+    assert _lines(text, _OWN) == ["Potassium: 4.1 mEq/L."]
+
+
+def test_an_earlier_result_with_a_range_the_app_filled_in_is_not_compared():
+    before = _from("app", "Glucose", 130, "2025-06-01", 70, 100)
+    assert _lines(_built(labs=[before, _from("record", "Glucose", 120, "2025-10-01", 70, 100)]), _AWAY) == [
+        "Glucose: 120, range 70 to 100 mg/dL. Before it: 130 (Jun 2025). The range stored with that result is "
+        "the app's own, so the two are not compared."]
+
+
+@pytest.mark.parametrize("order", [1, -1])
+def test_of_two_copies_the_one_whose_range_the_record_printed_is_told(order):
+    copies = [_from("record", "Glucose", 105, "2025-10-01", 70, 100), _from("app", "Glucose", 105, "2025-10-01", 70, 100),
+              _lab("Glucose", 105, "2025-10-01", 70, 100)][::order]
+    assert _lines(_built(labs=copies), _AWAY) == ["Glucose: 105, range 70 to 100 mg/dL, first result on file."]
+    # Without it, the copy nobody can tell apart may still be the record's.
+    rest = [lab for lab in copies if lab.get("reference_range_source") != "record"]
+    assert _headings(_built(labs=rest))[0] == _OWN
+
+
+def test_the_opened_samples_results_are_all_compared():
+    today = date(2025, 12, 20)
+    labs = ui._sample_to_open(today)["clinical_timeline"]["labs"]
+    found = slv.lab_changes(labs, "2025-09-01", today)
+    assert found["app_range"] == []
+    away = {line["name"]: line for line in found["moved_away"]}
+    assert away["HbA1c"]["range"] == "4 to 5.6 %" and away["HbA1c"]["before"]["value"] == "7.8"
 
 
 # Where the chart of labs, medicines and symptoms is

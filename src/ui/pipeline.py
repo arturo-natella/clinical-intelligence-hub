@@ -47,7 +47,7 @@ from src.models import (
     Procedure,
     is_negated_status,
 )
-from src.standardization.loinc import CODES_VERSION, repair_saved_lab_codes
+from src.standardization.loinc import CODES_VERSION, range_source, repair_saved_lab_codes
 from src.standardization.record_categories import (
     fold_listings,
     lab_flag,
@@ -1191,6 +1191,7 @@ class Pipeline:
 
     def _standardize_lab(self, lab: LabResult, saved_by_old_matcher: bool = False) -> LabResult:
         """Attach local LOINC identity/reference metadata when confidently known."""
+        before = lab.reference_low, lab.reference_high
         lab.loinc_code, lab.reference_low, lab.reference_high = self._loinc().standardize(
             lab.name,
             code=lab.loinc_code,
@@ -1198,20 +1199,27 @@ class Pipeline:
             reference_low=lab.reference_low,
             reference_high=lab.reference_high,
             saved_by_old_matcher=saved_by_old_matcher,
+            printed=lab.reference_range_source == "record",
         )
+        lab.reference_range_source = range_source(
+            before, (lab.reference_low, lab.reference_high), lab.reference_range_source)
         return lab
 
-    def _fill_from_duplicate(self, stored: LabResult, incoming: LabResult, printed: tuple):
+    def _fill_from_duplicate(self, stored: LabResult, incoming: LabResult):
         """Keep what a second copy of one result adds: its flag, and the range
-        its lab printed in place of one taken from the seed. The first copy's
-        provenance stays."""
+        its lab printed in place of one that is, or may be, the seed's. The same
+        range printed again says whose it is. The first copy's provenance stays."""
         if not lab_flag(stored) and lab_flag(incoming):
             stored.flag = incoming.flag
+        if incoming.reference_range_source != "record" or stored.reference_range_source == "record":
+            return
+        printed = (incoming.reference_low, incoming.reference_high)
         seed = self._loinc().lookup_by_code(stored.loinc_code) if stored.loinc_code else None
         seed_range = (seed["reference_low"], seed["reference_high"]) if seed else None
         current = (stored.reference_low, stored.reference_high)
-        if printed != (None, None) and current in ((None, None), seed_range):
+        if stored.reference_range_source == "app" or current in ((None, None), seed_range, printed):
             stored.reference_low, stored.reference_high = printed
+            stored.reference_range_source = "record"
 
     def _load_profile(self) -> PatientProfile:
         """Load the saved profile, redoing lab codes an older matcher saved, once.
@@ -1289,12 +1297,15 @@ class Pipeline:
                         negated += 1
                         continue
                     if key == "labs":
-                        printed = (parsed.reference_low, parsed.reference_high)
+                        # A range here before the app's table is asked is one the reader found.
+                        has_range = (parsed.reference_low, parsed.reference_high) != (None, None)
+                        if parsed.reference_range_source != "app":
+                            parsed.reference_range_source = "record" if has_range else None
                         parsed = self._standardize_lab(parsed)
                     fp = self._index_key(existing_fps, parsed, key)
                     if fp in existing_fps:
                         if key == "labs":
-                            self._fill_from_duplicate(existing_fps[fp], parsed, printed)
+                            self._fill_from_duplicate(existing_fps[fp], parsed)
                         elif key == "medications":
                             self._fill_medicine(existing_fps[fp], parsed)
                         skipped += 1

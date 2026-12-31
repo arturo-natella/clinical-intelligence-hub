@@ -1072,6 +1072,23 @@ NONE_CASES = [
     ({"value_text": "Nil", "reference_low": 3.5, "reference_high": 5.1}, False, "Result not recorded"),
     ({"value_text": "None", "unit": "/HPF"}, True, "None /HPF"),
     ({"value_text": "None"}, True, "None"),
+    # A range beside a count per field leaves the finding. Without a unit the name decides:
+    # what is counted under a microscope can be "None", and a missing LDL can't.
+    ({"value_text": "None", "unit": "/lpf", "reference_low": 0, "reference_high": 2}, True, "None /lpf"),
+    ({"value_text": "None", "unit": "/hpf", "reference_low": 0, "reference_high": 0,
+      "reference_range_source": "app"}, True, "None /hpf"),
+    ({"name": "Crystals", "value_text": "None", "reference_low": 0, "reference_high": 1,
+      "reference_range_source": "record"}, True, "None"),
+    ({"test_name": "WBC, Urine", "value_text": "Nil", "reference_high": 5}, True, "Nil"),
+    ({"name": "White Blood Cells", "value_text": "None", "reference_low": 4.5, "reference_high": 11}, False,
+     "Result not recorded"),
+    ({"name": "LDL Cholesterol", "value_text": "None", "reference_high": 100,
+      "reference_range_source": "record"}, False, "Result not recorded"),
+    ({"name": "Direct Bilirubin", "value_text": "None", "reference_low": 0, "reference_high": 0.3}, False,
+     "Result not recorded"),
+    ({"value_text": "None", "reference_low": 0, "reference_high": 1}, False, "Result not recorded"),
+    ({"value_text": "None", "unit": "mmol/L", "reference_low": 0, "reference_high": 1,
+      "reference_range_source": "record"}, False, "Result not recorded"),
     ({"value_text": "null"}, False, "Result not recorded"),
     ({"value_text": "-"}, False, "Result not recorded"),
 ]
